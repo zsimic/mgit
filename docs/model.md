@@ -30,8 +30,9 @@ GroomPlan(Checkout)    Report ─┬─> notes: str, Pulled, Deleted ─> Delete
   cleanup base, remote deletion. The base is `origin/<default>`, the local default branch without it.
 - `Branch.cleanup` (a `BranchCleanup`, or None) asks `refs.cleanup.absorbed()` about the local
   ref, then about the upstream ref when that one must go too (on `origin`, not the default branch,
-  base on `origin`). Verdicts are computed on first ask and cached per commit, so a branch and its
-  upstream at the same commit cost one check; nothing is written back into `Branch`.
+  base on `origin`). A branch and a live upstream at the same commit share a cached verdict.
+  A gone upstream on `origin` can qualify for an [extra check](./git-reads.md#a-squash-finished-in-another-checkout),
+  so that verdict is cached separately.
   `Absorbed.SQUASHED` (squash, rebase or cherry-pick) shows as "squash-merged" in `mgit b`,
   `MERGED` as "merged".
 - `Branch.rewrite` explains a divergence (`↑1 ↓1`) where both sides hold the same commits, one

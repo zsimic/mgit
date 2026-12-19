@@ -187,6 +187,51 @@ def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
     assert " patch-id " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
 
 
+@pytest.mark.parametrize("case", ["inserted", "replaced", "reordered", "restored", "unpublished", "still-published"])
+def test_groom_stale_branch_finished_elsewhere(cli, git, case):
+    repos = git.seeded_set()
+    work, other = repos.work, repos.seed
+    work.checkout("-b", "topic")
+    work.commit_file("README.md", "first\nsecond", "review docs")
+    work.push("-u", "origin", "topic")
+
+    # The second machine pushes one more commit. The first never fetches it before the squash and deletion.
+    other.run_git("fetch")
+    other.checkout("topic")
+    other.add_file("extra.txt", "more work")
+    final = {
+        "replaced": "first\nextra\nreplaced",
+        "reordered": "second\nextra\nfirst",
+        "restored": "first\n# README\nsecond",  # Contains both new lines but lost the local deletion
+    }
+    other.commit_file("README.md", final.get(case, "first\nextra\nsecond"), "finish review")
+    other.push("origin", "topic")
+    other.checkout("main")
+    other.run_git("merge", "--squash", "topic")
+    other.commit("squash topic")
+    other.push("origin", "main")
+    if case != "still-published":
+        other.push("origin", "--delete", "topic")
+
+    if case == "unpublished":
+        work.commit_file("local.txt", "mine", "local work merges cleanly but changes the base")
+
+    cli.run("-v g work")
+    assert cli.succeeded
+    if case == "inserted":
+        assert " diff --name-only " in cli.logged.stderr  # merge-tree conflicted despite the shared lines
+        assert stdout_lines(cli) == ["main  switched to main ↓1; deleted topic †"]
+        assert not work.has_branch("topic")
+
+    elif case == "still-published":
+        assert work.current_branch == "topic"
+        assert work.run_git("ls-remote", "--heads", "origin", "refs/heads/topic")
+
+    else:
+        assert stdout_lines(cli) == ["topic ↑gone  nothing to groom"]
+        assert work.current_branch == "topic"
+
+
 def test_groom_keeps_partially_landed_branch(cli, git):
     work = git.seeded("work")
     make_absorbed_branch_that_main_changed_since(work, "partial", gone=True)

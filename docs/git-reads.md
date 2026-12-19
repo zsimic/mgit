@@ -15,7 +15,8 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git status --porcelain=v2 --branch -z` | `Worktree` | first `snapshot.worktree` |
 | `git for-each-ref --merged=<base>` | `Cleanup` | first cleanup verdict asked |
 | `git merge-tree --write-tree` | `Cleanup` | each branch (or upstream) tip not listed by `--merged`, when asked about |
-| `git log --name-only` (twice), `git log -p` + `git patch-id` | `Cleanup` | each commit whose `merge-tree` conflicts: see below |
+| `git diff --name-only`, then blob diffs | `Cleanup`, `Conflict` | conflicts on a local branch whose upstream on `origin` is gone, with a remote base |
+| `git log --name-only` (twice), `git log -p` + `git patch-id` | `Cleanup` | conflicts still unresolved after the above |
 | `git merge-base`, `git commit-tree`, then the same | `Cleanup` | then, for one with more than one commit of its own (per the first `git log`): the squash check |
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
 | `git log --left-right <branch>...<upstream>`, author, dates, parents | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
@@ -29,6 +30,15 @@ Every read happens on first access to the class it feeds, and its result lives a
   of its own: each entry type is split into its known number of fields.
 - The squash check's throwaway commit has fixed author, committer and dates
   (`Cleanup.squash_env`): the same object on every run, not a new dangling one each time.
+
+## A squash finished in another checkout
+
+The last push may never have been fetched here. The squash can touch more files than the local
+tip, and even an insertion among the local lines can make `merge-tree` conflict. `Cleanup._extended`
+compares the conflicted tree with the base to catch any other file the branch would change.
+`Conflict` uses the three blobs from Git's merge stages. Insertions alone could restore a local
+deletion, so both diffs against the ancestor must edit the same line ranges. Each range must keep
+the local additions in order, including repeats. A rewritten line needs separate patch-id evidence.
 
 ## Patch-ids without `git cherry`
 

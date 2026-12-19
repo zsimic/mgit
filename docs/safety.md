@@ -25,12 +25,13 @@ worker. What it did shows as notes on the status line ("switched to main ↓3; d
    anything not on the base is left alone, and a current branch that isn't groomable (or a
    detached `HEAD`) is no reason to fail.
 3. "Groomable" means absorbed into the base, `origin/<default>` (the local default branch without
-   it): merged, or its changes landed under other commits. Cheapest check first: a
-   `git merge-tree` leaving the base's tree unchanged (a clean merge that changes it means the
-   branch brings something, or the base reverted it: kept); when the merge conflicts (the base
-   changed the same lines since), patch-ids ([git reads](./git-reads.md)): every commit has an
-   equivalent on the base (rebased, cherry-picked), or all its changes since the fork point, as
-   one commit, do (squash-merged). A branch with only part of its changes on the base stays. When
+   it). A clean `git merge-tree` must leave the base's tree unchanged. A change means the branch
+   brings something or would undo a revert. For conflicts there are two ways to show the work landed.
+   With a gone `origin` upstream and a remote base, another checkout may have added lines before
+   squashing. Every conflicting file must preserve the same edits with only extra lines inserted
+   ([git reads](./git-reads.md)), and merging the other files must leave the base unchanged.
+   Otherwise mgit checks patch-ids for equivalent commits on the base, individually (rebase,
+   cherry-pick) or as one (squash). A branch with only part of its changes on the base stays. When
    one of these per-branch reads fails, the verdict is "not absorbed": the branch stays. A failed
    `for-each-ref --merged` fails the whole checkout instead, before any deletion. The default
    branch, and any a remote's `HEAD` points to, never go.

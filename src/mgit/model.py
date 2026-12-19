@@ -8,6 +8,7 @@ from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import batched
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
@@ -90,13 +91,78 @@ class Absorbed(enum.Enum):
     SQUASHED = "squashed"  # Its changes are on the base under other commits: squash-merged, rebased, cherry-picked
 
 
+@dataclass(frozen=True)
+class Conflict:
+    """The three blobs of a regular file in a conflicted merge-tree"""
+
+    path: str
+    fork: str
+    base: str
+    topic: str
+
+    @classmethod
+    def parse(cls, entries: tuple[str, ...]) -> Conflict | None:
+        """Require all three stages at one path with the same regular file mode"""
+        blobs = []
+        mode = entries[0].partition(" ")[0]
+        path = entries[0].partition("\t")[2]
+        if len(entries) != 3 or mode not in ("100644", "100755") or not path:
+            return None
+
+        for stage, entry in enumerate(entries, 1):
+            info, _, name = entry.partition("\t")
+            fields = info.split()
+            if name != path or len(fields) != 3 or fields[0] != mode or fields[2] != str(stage):
+                return None
+
+            blobs.append(fields[1])
+
+        return cls(path, *blobs)
+
+    def extended(self, git: Git) -> bool:
+        """The same edits, with extra lines inserted on the base, even inside a replacement"""
+        # Let git compare the bytes first (our text reads normalize line endings). Binary files report "-".
+        stats = git.run("diff", "--no-ext-diff", "--no-textconv", "--numstat", self.topic, self.base)
+        if not stats.ok or stats.stdout.split("\t")[1:2] != ["0"]:
+            return False
+
+        # Insertions alone could restore something the branch deleted. Check the edits at their original positions.
+        topic = self._hunks(git, self.topic)
+        base = self._hunks(git, self.base)
+        if not topic or topic == base or topic.keys() != base.keys():
+            return False
+
+        for region, lines in topic.items():
+            if lines != base[region]:
+                # A subsequence within the same old range. Consume each match once, including repeated lines.
+                remaining = iter(base[region])
+                if not lines or not all(line in remaining for line in lines):
+                    return False
+
+        return True
+
+    def _hunks(self, git: Git, tip: str) -> dict[str, list[str]]:
+        """Added lines keyed by the exact range removed from the common ancestor, including zero-length ranges"""
+        run = git.run("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "--inter-hunk-context=0", self.fork, tip)
+        hunks: dict[str, list[str]] = {}
+        if run.ok:
+            for chunk in run.stdout.split("\n@@ -")[1:]:
+                header, *lines = chunk.rstrip("\n").split("\n")
+                if not all(line.startswith(("+", "-")) for line in lines):  # Including a missing final newline
+                    return {}
+
+                hunks[header.partition(" ")[0]] = [line for line in lines if line.startswith("+")]
+
+        return hunks
+
+
 class Cleanup:
-    """Which refs are absorbed into `base`: computed on first ask, cached per commit"""
+    """Which refs are absorbed into `base`: cached per commit and eligibility for the stale branch check"""
 
     def __init__(self, git: Git, base: Ref):
         self.git = git
         self.base = base
-        self._verdicts: dict[str, Absorbed | None] = {}  # By oid: a ref and its upstream often point to the same commit
+        self._verdicts: dict[tuple[str, bool], Absorbed | None] = {}
 
     def __repr__(self):
         return f"Cleanup({self.base.name})"
@@ -107,12 +173,13 @@ class Cleanup:
         fmt = "--format=%(objectname)"
         return set(self.git.lines("for-each-ref", f"--merged={self.base.refname}", fmt, LOCAL_PREFIX, REMOTE_PREFIX))
 
-    def absorbed(self, ref: Ref) -> Absorbed | None:
+    def absorbed(self, ref: Ref, *, gone: bool = False) -> Absorbed | None:
         """How `ref` was absorbed into `base`, None if it brings something `base` doesn't have"""
-        if ref.oid not in self._verdicts:
-            self._verdicts[ref.oid] = self._verdict(ref)
+        key = ref.oid, gone
+        if key not in self._verdicts:
+            self._verdicts[key] = self._verdict(ref, gone)
 
-        return self._verdicts[ref.oid]
+        return self._verdicts[key]
 
     # Fixed identity and dates: the throwaway commit of the squash check is the same object on every run
     squash_env: ClassVar[dict[str, str]] = {
@@ -126,7 +193,7 @@ class Cleanup:
     literal: ClassVar[dict[str, str]] = {"GIT_LITERAL_PATHSPECS": "1"}  # Paths are paths, not patterns
     max_paths: ClassVar[int] = 1000  # Past this many, compare with every base commit: a command line has its limits
 
-    def _verdict(self, ref: Ref) -> Absorbed | None:
+    def _verdict(self, ref: Ref, gone: bool) -> Absorbed | None:
         if ref.oid in self.merged:
             return Absorbed.MERGED
 
@@ -138,8 +205,28 @@ class Cleanup:
         if run.exit_code != 1:  # 1: conflicts, anything else is an error
             return None
 
+        # A stale local tip: another checkout may have added lines before squashing and deleting the upstream.
+        if gone and self._extended(run.lines):
+            return Absorbed.SQUASHED
+
         # Conflicts, the base may have changed the same lines since: look for commits with the same patch on the base
         return self._landed(ref)
+
+    def _extended(self, merge: list[str]) -> bool:
+        """Every conflict extends the local edits, and nothing else in the merge changes the base"""
+        if len(merge) < 4:
+            return False
+
+        conflicts = {}
+        for entries in batched(merge[1:], 3, strict=False):
+            conflict = Conflict.parse(entries)
+            if not conflict or conflict.path in conflicts:
+                return False
+
+            conflicts[conflict.path] = conflict
+
+        diff = self.git.run("diff", "--name-only", "--no-renames", "--ignore-submodules=none", self.base.tree, merge[0])
+        return diff.ok and set(diff.lines) == conflicts.keys() and all(c.extended(self.git) for c in conflicts.values())
 
     def _landed(self, ref: Ref) -> Absorbed | None:
         """`ref`'s commits each have an equivalent on the base (rebased, cherry-picked), or all of them as one commit
@@ -375,11 +462,12 @@ class Branch:
         if self.protected or not cleanup:
             return None
 
-        absorbed = cleanup.absorbed(self.ref)
+        upstream = self.upstream
+        gone = bool(upstream and upstream.gone and upstream.remote == self.refs.remote and not cleanup.base.is_local)
+        absorbed = cleanup.absorbed(self.ref, gone=gone)
         if not absorbed:
             return None
 
-        upstream = self.upstream
         if not upstream or not upstream.ref or upstream.ref.is_local:
             return BranchCleanup(self.name, absorbed is Absorbed.SQUASHED, None)  # Nothing to delete on a remote
 
