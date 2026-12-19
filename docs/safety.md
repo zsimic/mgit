@@ -15,8 +15,8 @@ pull's own fetch reveals a divergence, it stops with nothing touched ("can't pul
 ## `groom`
 
 It lives in `GroomPlan` (`src/mgit/model.py`), and runs on a workspace too, one checkout per
-worker. What it did shows as notes on the status line ("switched to main ↓3; deleted x †↥, y †", `↥`
-when its upstream went too), what stopped it as a problem below.
+worker. What it did shows as notes on the status line ("switched to main ↓3; deleted x †↥, y †",
+`↥` when its upstream went too), what stopped it as a problem below.
 
 1. It always fetches first (`git fetch --all --prune`), and stops if that fails.
 2. Then it deletes every groomable branch (the `†` ones), wherever `HEAD` is. A branch with
@@ -28,8 +28,10 @@ when its upstream went too), what stopped it as a problem below.
    branch brings something, or the base reverted it: kept); when the merge conflicts (the base
    changed the same lines since), patch-ids ([git reads](./git-reads.md)): every commit has an
    equivalent on the base (rebased, cherry-picked), or all its changes since the fork point, as
-   one commit, do (squash-merged). A branch with only part of its changes on the base stays. The default branch,
-   and any a remote's `HEAD` points to, never go.
+   one commit, do (squash-merged). A branch with only part of its changes on the base stays. When
+   one of these per-branch reads fails, the verdict is "not absorbed": the branch stays. A failed
+   `for-each-ref --merged` fails the whole checkout instead, before any deletion. The default
+   branch, and any a remote's `HEAD` points to, never go.
 4. Its upstream goes too when it still exists: then it must be on `origin`, not be the default
    branch, and be absorbed as well, or the branch stays.
 5. A groomable current branch is left first: check out the default branch, then pull it following

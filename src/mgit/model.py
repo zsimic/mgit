@@ -164,8 +164,11 @@ class Cleanup:
         if patch_ids and set(patch_ids.values()) <= landed(*set(commits.values())):
             return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
 
+        if len(commits) < 2:  # A single commit was just compared on its own
+            return None
+
         fork = self.git.run("merge-base", self.base.refname, ref.refname)
-        if len(commits) > 1 and fork.ok:
+        if fork.ok:
             message = "mgit squash check"
             squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
             if squashed.ok:

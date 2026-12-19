@@ -41,6 +41,7 @@ class CliCommand(ABC):
         assert cls.__doc__  # noqa: S101, internal error
         return cls.__doc__.splitlines()[0]
 
+    # Hooks take their argument positionally (`/`): named `_parser` here (unused), `parser` in overrides
     @classmethod  # noqa: B027 - optional hook
     def add_arguments(cls, _parser: argparse.ArgumentParser, /):
         """Add command-specific arguments."""
@@ -93,7 +94,7 @@ class FolderTargetCommand(CliCommand, ABC):
 
     def run_multi(self, console: Console, workspace: Workspace) -> bool:
         def row(checkout: Checkout) -> tuple[list[Text], bool]:
-            # Runs in a worker thread: acting, and reading the snapshot to build the row's cells (docs/model.md)
+            # Runs in a worker thread: acting, and reading the snapshot to build the row's cells (docs/speed.md)
             report = Report()
             self.act(checkout, report)
             return render.StatusLine(checkout.snapshot, report).cells, not report.problems

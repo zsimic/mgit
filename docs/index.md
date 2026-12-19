@@ -45,5 +45,3 @@ environment, and the GitHub workflows only call them.
 - [Pull and groom](./safety.md) — the guarantees of the commands that change a checkout.
 - [Output](./output.md) — what the renderer draws, and why it looks that way.
 - [Speed](./speed.md) — checkouts in parallel, few and cheap git calls.
-- [Type checker findings](./typecheck-findings.md) — what introducing multiple type checkers found
-  and fixed, in the code before the rewrite (its names are gone, the lessons hold).

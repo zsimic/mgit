@@ -14,14 +14,19 @@ uv sync  # creates ./.venv, with mgit installed in editable mode
 
 ## Running the tests
 
-`.venv/bin/pytest` for quick iterations, `tox` for the whole thing: the same environments CI runs.
-Its `envlist` tests on the oldest supported Python only, to keep local runs fast. `tox -l` lists
+`.venv/bin/pytest` for quick iterations, `tox` for the whole thing (CI calls its environments).
+Its `envlist` tests on the Python tox runs on (`py`): with `uvx --with tox-uv tox`, the one uv
+picks, newest first; `uvx --python 3.13 ...` or `tox -e py313` for another one. `tox -l` lists
 every environment, and `tox.ini` is the authority on what each one does.
 
-For coverage, run `tox`, then open `.tox/test-reports/htmlcov/index.html`.
+For coverage, run `tox -e py,coverage` (or several versions: `tox -e py313,py315,coverage`), then
+open `.tox/test-reports/htmlcov/index.html`.
 
 ## Before you open a PR
 
-`tox -e style` must pass, `tox -e reformat` applies the mechanical fixes. Each type checker has a
-tox environment named after it (`tox -e <typechecker>`): the ones CI runs (see `.github/workflows/`)
-must pass too, the others are a second opinion.
+Plain `tox` must pass: its `envlist` is what both workflows run, so to make a check gate, or stop
+gating, edit `envlist` only. `tox -e reformat` applies the mechanical fixes for `style`. Type
+checkers left out of `envlist` are a second opinion (`tox -e <typechecker>`).
+
+Ruff rules are listed with `select`, not `extend-select`: that one adds to ruff's default rules,
+which grow across ruff releases, and once failed `style` on a rule nobody had added.
