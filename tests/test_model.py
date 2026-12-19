@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import http.server
 import logging
 import os
 import signal
@@ -10,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
 from mgit.model import (
     Absorbed,
     Change,
@@ -17,13 +17,8 @@ from mgit.model import (
     FileChange,
     find_target,
     Freshness,
-    Git,
-    GitPrompted,
-    GitRun,
     Head,
-    MgitError,
     Refs,
-    short_path,
     Upstream,
     Workspace,
     Worktree,
@@ -667,19 +662,7 @@ def test_workspace_run(cli, git):  # noqa: ARG001
     assert results[3] == "branch-c"
 
 
-class AuthRequired(http.server.BaseHTTPRequestHandler):
-    """Answers every request with a demand for credentials, which git would want to prompt for"""
-
-    def do_GET(self):
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="mgit-test"')
-        self.end_headers()
-
-    def log_message(self, format: str, *args: object):  # noqa: A002, quiet
-        pass
-
-
-def test_git_never_prompts(cli, git, monkeypatch):  # noqa: ARG001
+def test_git_never_prompts(cli, git, monkeypatch, auth_url):  # noqa: ARG001
     repo = git.init("repo")
     g = Git(repo.cwd)
 
@@ -697,19 +680,12 @@ def test_git_never_prompts(cli, git, monkeypatch):  # noqa: ARG001
     assert not g.run("-c", "alias.tty=!: </dev/tty", "tty").ok
 
     # A server asking for credentials: git can't ask, mgit stops right away
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthRequired)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/repo.git"
-        with pytest.raises(GitPrompted) as exc:
-            g.run("-c", "credential.helper=", "ls-remote", url)
+    with pytest.raises(GitPrompted) as exc:
+        g.run("-c", "credential.helper=", "ls-remote", auth_url)
 
-        assert exc.value.message.startswith("oops! git is asking questions, check with git directly:\n")
-        assert f"ls-remote {url}" in exc.value.message
-        assert "terminal prompts disabled" in exc.value.message
-
-    finally:
-        server.shutdown()
+    assert exc.value.message.startswith("oops! git is asking questions, check with git directly:\n")
+    assert f"ls-remote {auth_url}" in exc.value.message
+    assert "terminal prompts disabled" in exc.value.message
 
     # ssh can't confirm an unknown host key without a terminal
     run = GitRun(("fetch",), 128, "", "Host key verification failed.\nfatal: Could not read from remote repository.\n")

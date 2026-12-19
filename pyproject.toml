@@ -31,7 +31,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "runez<6",
+    "rich<16",
 ]
 dynamic = ["version"]
 
@@ -44,6 +44,7 @@ Source = "https://github.com/zsimic/mgit"
 [dependency-groups]
 test = [
     "pytest-cov",
+    "runez<6",  # Its `cli` fixture drives the CLI in tests
 ]
 dev = [
     { include-group = "test" },

@@ -1,6 +1,12 @@
+"""`mgit groom` keeps every guarantee listed in docs/proposed/groom.md"""
+
 import pytest
 
-from mgit.git import GitDir
+from mgit.model import Checkout
+
+
+def stdout_lines(cli) -> list[str]:
+    return [line.rstrip() for line in str(cli.logged.stdout).splitlines()]
 
 
 def make_stale_tracked_branch(work, branch="stale", merged=True):
@@ -22,6 +28,7 @@ def make_cleanable_remote_branch(work, branch="published", squash=False):
     if squash:
         work.run_git("merge", "--squash", branch)
         work.commit(f"squash {branch}")
+
     else:
         work.run_git("merge", "--no-ff", branch, "-m", f"merge {branch}")
 
@@ -35,16 +42,14 @@ def test_groom_deletes_stale_tracked_branch(cli, git):
 
     cli.run("g work")
     assert cli.succeeded
-    assert "Checked out main branch" in cli.logged
-    assert "Deleted branch stale" in cli.logged
-    assert "main ✅ was up-to-date" in cli.logged
+    assert stdout_lines(cli) == ["main  checked out main; up to date; deleted stale"]
     assert work.current_branch == "main"
     assert not work.has_branch("stale")
 
-    # 2nd groom: no-op
+    # 2nd groom: on the default branch, only fetches
     cli.run("g work")
     assert cli.succeeded
-    assert "main ✅ already on default branch" in cli.logged
+    assert stdout_lines(cli) == ["main  already on default branch"]
 
 
 def test_groom_only_deletes_the_branch_being_groomed(cli, git):
@@ -54,18 +59,14 @@ def test_groom_only_deletes_the_branch_being_groomed(cli, git):
     make_stale_tracked_branch(work, branch="clean-me")
 
     cli.run("g work")
-
     assert cli.succeeded
-    assert "Deleted branch clean-me" in cli.logged
-    assert "Deleted branch leave-me" not in cli.logged
-    assert "leave-me" not in cli.logged
+    assert stdout_lines(cli) == ["main  +1✓  checked out main; up to date; deleted clean-me"]
     assert not work.has_branch("clean-me")
     assert work.has_branch("leave-me")
 
     cli.run("g work")
     assert cli.succeeded
-    assert "main ✅ [+1🪦] already on default branch" in cli.logged
-    assert "leave-me" not in cli.logged
+    assert stdout_lines(cli) == ["main  +1✓  already on default branch"]
     assert work.has_branch("leave-me")
 
 
@@ -74,9 +75,8 @@ def test_groom_deletes_cleanable_local_only_current_branch(cli, git):
     work.checkout("-b", "local-only")
 
     cli.run("g work")
-
     assert cli.succeeded
-    assert "Deleted branch local-only" in cli.logged
+    assert "deleted local-only" in cli.logged.stdout
     assert not work.has_branch("local-only")
 
 
@@ -84,10 +84,10 @@ def test_groom_on_default_branch_only_fetches_and_reports(cli, git):
     work = git.seeded("work")
     work.write_file("scratch.txt", "pending")
 
-    cli.run("g work")
-
+    cli.run("-v g work")
     assert cli.succeeded
-    assert "already on default branch" in cli.logged
+    assert stdout_lines(cli)[0] == "main  ?1  already on default branch"
+    assert "fetch --all --prune" in cli.logged.stderr
     assert work.current_branch == "main"
 
 
@@ -97,10 +97,8 @@ def test_groom_deletes_cleanable_current_remote_branch(cli, git, squash):
     make_cleanable_remote_branch(work, squash=squash)
 
     cli.run(f"g {work.cwd.name}")
-
     assert cli.succeeded
-    assert "Deleted remote branch origin/published" in cli.logged
-    assert "Deleted branch published" in cli.logged
+    assert stdout_lines(cli) == ["main  checked out main; up to date; deleted origin/published; deleted published"]
     assert work.current_branch == "main"
     assert not work.has_branch("published")
     assert not work.run_git("ls-remote", "--heads", "origin", "refs/heads/published")
@@ -112,21 +110,18 @@ def test_groom_does_not_delete_remote_branch_that_advanced_after_fetch(cli, git,
     make_cleanable_remote_branch(work)
     racer = git.clone(repos.remote_url, "racer")
     racer.checkout("-b", "published", "origin/published")
+    checkout = Checkout.checkout
 
-    checkout_default_branch = GitDir.checkout_default_branch
-
-    def advance_remote_after_checkout(git_dir):
-        report = checkout_default_branch(git_dir)
+    def advance_remote_after_checkout(self, branch):
+        run = checkout(self, branch)
         racer.commit_file("late.txt", "not merged", "advance published")
         racer.push("origin", "published")
-        return report
+        return run
 
-    monkeypatch.setattr(GitDir, "checkout_default_branch", advance_remote_after_checkout)
+    monkeypatch.setattr(Checkout, "checkout", advance_remote_after_checkout)
     cli.run("g work")
-
     assert cli.failed
-    assert "git push --force-with-lease=refs/heads/published:" in cli.logged
-    assert "--delete origin refs/heads/published failed:" in cli.logged
+    assert "can't delete origin/published: ! [rejected] (delete) -> published (stale info)" in stdout_lines(cli)
     assert work.has_branch("published")
     assert work.run_git("ls-remote", "--heads", "origin", "refs/heads/published")
 
@@ -142,9 +137,8 @@ def test_groom_refuses_published_branch_with_unmerged_remote_work(cli, git):
     racer.push("origin", "published")
 
     cli.run("g work")
-
     assert cli.failed
-    assert "Remote branch origin/published can't be cleaned automatically" in cli.logged
+    assert stdout_lines(cli)[-1] == "can't groom: origin/published can't be cleaned"
     assert work.current_branch == "published"
     assert work.has_branch("published")
     assert work.run_git("ls-remote", "--heads", "origin", "refs/heads/published")
@@ -156,9 +150,8 @@ def test_groom_refuses_pending_changes(cli, git):
     work.write_file("scratch.txt", "pending")
 
     cli.run("groom work")
-
     assert cli.failed
-    assert "can't groom: pending changes" in cli.logged
+    assert stdout_lines(cli)[-1] == "can't groom: pending changes"
     assert work.current_branch == "stale"
     assert work.has_branch("stale")
 
@@ -168,8 +161,37 @@ def test_groom_refuses_uncleanable_current_branch(cli, git):
     make_stale_tracked_branch(work, branch="unmerged", merged=False)
 
     cli.run("g work")
-
     assert cli.failed
-    assert "Branch unmerged can't be cleaned" in cli.logged
+    assert stdout_lines(cli)[-1] == "can't groom: unmerged isn't merged"
     assert work.current_branch == "unmerged"
     assert work.has_branch("unmerged")
+
+    work.checkout("--detach")
+    cli.run("g work")
+    assert cli.failed
+    assert stdout_lines(cli)[-1] == "can't groom: not on a branch"
+
+
+def test_groom_stops_on_local_commits_on_default_branch(cli, git):
+    # The pull is conservative (choice 14): local commits on the default branch stop groom before any deletion
+    work = git.seeded("work")
+    work.commit_file("local.txt", "local", "Local work on main")
+    work.checkout("--no-track", "-b", "done", "origin/main")
+
+    cli.run("g work")
+    assert cli.failed
+    assert stdout_lines(cli)[-1] == "can't pull: local commits"
+    assert work.current_branch == "main"
+    assert work.has_branch("done")
+
+
+def test_groom_stops_when_fetch_fails(cli, git):
+    work = git.seeded("work")
+    make_stale_tracked_branch(work)
+    work.remote("set-url", "origin", "missing.git")
+
+    cli.run("g work")
+    assert cli.failed
+    assert "fetch failed: 'missing.git' does not appear to be a git repository" in stdout_lines(cli)
+    assert work.current_branch == "stale"
+    assert work.has_branch("stale")

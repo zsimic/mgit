@@ -16,9 +16,10 @@ them when the code shows a better way, and add new ones as they come up.
 5. **`runez` is test-only**: in the `test` dependency group of `pyproject.toml`, tests keep its
    `cli` fixture. The runtime has small helpers instead (paths shown with `~`, durations like
    `4w6d`, plural).
-6. **`-v`** logs each git command run, which documents what each operation does: stdlib `logging`
-   with `rich.logging.RichHandler` (~9 ms more to import), leaving room for more `LOG.debug()`
-   lines beyond git runs. `-v` sets the level to debug.
+6. **`-v`** logs each git command run, which documents what each operation does: stdlib `logging`,
+   a plain handler on stderr (`DEBUG git -C <path> <args>`), leaving room for more `LOG.debug()`
+   lines beyond git runs. Not `RichHandler`: it wraps long lines at the terminal width, which breaks
+   grepping them and counting them in tests.
 7. **`fetch`** shows exactly what `mgit` shows, freshly fetched. A failed fetch is a problem of that
    checkout, always in red: git's message in full for one checkout, the short form on its row in a
    workspace. The short form (`GitRun.error`) is git's line saying why ("git@github.com: Permission
@@ -26,8 +27,8 @@ them when the code shows a better way, and add new ones as they come up.
    to push some refs": an unknown error just gets its first meaningful line, capped by `rich`.
 8. **`Head` lives in `Refs`** (`%(HEAD)`, `symbolic-ref` on an unborn branch), so `mgit b` never
    runs `git status`.
-9. **`Report`**: notes in the order added, and problems, each with a short form ("can't pull:
-   remote gone") and an optional detail (git's error). One checkout shows problems on their own
+9. **`Report`**: notes in the order added, and problems (`Problem`: what failed, a short reason,
+   git's full message if any), each with a short form ("can't pull: remote gone") and a full one. One checkout shows problems on their own
    lines, detail included; a workspace shows the short form in red on the checkout's line. The
    exit code is non-zero when any checkout had a problem.
 10. **One remote**: `origin`, a constant on `Refs` (default branch, cleanup base, remote cleanup
@@ -47,11 +48,14 @@ them when the code shows a better way, and add new ones as they come up.
     its first fetch: "never fetched" counts as stale (today's fallback to `HEAD`'s mtime is gone, it
     changes with every checkout). A linked worktree counts fetches run from the main checkout too.
 14. **`pull` is conservative**: it pulls only when nothing local can be affected, the user tidies
-    up first otherwise. Checked from the snapshot before running anything: on a branch, upstream
-    configured and present (covers "no remotes"), no pending change (staged, modified, untracked,
-    conflicted), no merge, rebase, cherry-pick or revert in progress (marker files in the git dir),
-    no local commits ahead. Then `git pull --ff-only`: if the pull's own fetch reveals a divergence,
-    it stops with nothing touched ("can't pull: diverged").
+    up first otherwise. Checked from the snapshot before running anything (`Snapshot.pull_blocker`),
+    in order: on a branch ("HEAD detached"), with commits, upstream configured ("no upstream",
+    covers "no remotes") and present ("remote gone"), no merge, rebase, cherry-pick or revert in
+    progress (marker files in the git dir, "merge in progress" says more than the pending changes
+    that come with it), no pending change ("pending changes", untracked included), no local commits
+    ahead ("local commits"). Then `git pull --ff-only` (`Checkout.safe_pull()`): if the pull's own
+    fetch reveals a divergence, it stops with nothing touched ("can't pull: diverged"). Notes
+    "pulled" or "up to date".
 15. **Speed**: still open. Parallel workspace runs, then plain `mgit` fetching what's stale within
     a time budget? See [speed](./speed.md) for measurements and options.
 16. **Symbols**: the neutral set in [symbols](./symbols.md).

@@ -8,15 +8,15 @@ Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                                                ├─> Ref (all, by refname)
                                                ├─> Branch ─> Upstream ─> Ref
                                                └─> Cleanup (lazy) ─> BranchCleanup
-GroomPlan(Checkout)    Report    render (rich): Style, status line, branch list, legend
+GroomPlan(Checkout)    Report ─> Problem    render (rich): Style, StatusLine, file lines, tables, legend
 ```
 
 | Class | Owns | Answers |
 | --- | --- | --- |
 | `Git` | path, subprocess calls (never prompting), debug log of each run | `run()`, checked `output()` and `lines()`, `interrupt_all()` |
 | `GitRun` | args, exit code, stdout, stderr of one run | `ok`, `lines`, short `error` (the line saying why), full `detail`, `prompted` |
-| `Checkout` (was `GitDir`) | path, its `Git`, git dirs (read from `.git`, dir or file, on first use), the current `Snapshot` | `containing(path)`; `fetch()`, `checkout()`, `pull()`, `delete()`: each returns its `GitRun` and drops the snapshot |
-| `Snapshot` | lazily built parts, one moment of the checkout | `freshness`, `worktree`, `refs` |
+| `Checkout` (was `GitDir`) | path, its `Git`, git dirs (read from `.git`, dir or file, on first use), the current `Snapshot` | `containing(path)`; `fetch()`, `checkout()`, `pull()`, `delete()`: each returns its `GitRun` and drops the snapshot; `safe_pull(report)` (14) |
+| `Snapshot` | lazily built parts, one moment of the checkout | `freshness`, `worktree`, `refs`, `operation` in progress, `pull_blocker` (14) |
 | `Freshness` | mtime of the newest `FETCH_HEAD`, none if never fetched | `age`, `is_stale` (never fetched, or over 12 h) |
 | `Worktree` (was `GitStatus`) | `FileChange`s, upstream name, ahead/behind | `is_clean`, `counts` by `Change`, `ahead`, `behind`, `gone` |
 | `FileChange` | path, git's two status letters, rename origin, conflicted or not | `kind`: a `Change` (added, modified, deleted, untracked, conflicted), `short_status` |
@@ -27,9 +27,10 @@ GroomPlan(Checkout)    Report    render (rich): Style, status line, branch list,
 | `Upstream` | remote (`.` when local), remote-side branch, tracking `Ref` or none | `gone` |
 | `Cleanup` | base `Ref`, oids merged into it, verdict per commit | `absorbed(ref)`: `Absorbed.MERGED`, `.SQUASHED`, or none |
 | `BranchCleanup` | local branch name, forced or not, the `Upstream` to delete (none when gone or local) | `remote_command` (leased), `local_command`: run by `Checkout.delete()`, remote first |
-| `GroomPlan` | a `Checkout` and the `BranchCleanup` decided before acting | `check()`, `run()` |
+| `GroomPlan` | a `Checkout` | `check(report)`: the `BranchCleanup`, or why not; `run(report)` |
 | `Workspace` (was `ProjectDir`) | the `Checkout`s directly inside a folder, by name | `scan(path)`, `run(fn)`: in parallel, results in order, an `MgitError` stops only its checkout |
-| `Report` (was `GitRunReport`) | headline, problems, progress, notes | |
+| `Report` (was `GitRunReport`) | notes in the order added, `Problem`s | `failed(what, run)`: records a failed `GitRun` |
+| `Problem` | what failed, short reason, git's full message | `short` (workspace row), `full` (one checkout) |
 
 ## How they collaborate
 

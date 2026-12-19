@@ -1,8 +1,10 @@
 # What `groom` guarantees
 
-`mgit groom` is the one command that deletes things, so the rewrite keeps its behavior. Today it
-lives in `GroomCommand.run_single()` (`src/mgit/cli.py`), and `tests/test_groom.py` pins it: those
-tests carry over, adapted to the new names and output.
+`mgit groom` is the one command that deletes things, so the rewrite keeps its behavior. It lives
+in `GroomPlan` (`src/mgit/model.py`), and `tests/test_groom.py` pins it. The race test (6.)
+monkeypatches `Checkout.checkout()` to push in between; `test_checkout_delete` covers the lease at
+the model level too. What it did shows as notes on the final status line ("checked out main; up to
+date; deleted origin/x; deleted x"), what stopped it as a problem below, in full.
 
 1. It always fetches first (`git fetch --all --prune`), and stops if that fails.
 2. On the default branch it does nothing more: it reports "already on default branch", pending
@@ -28,8 +30,5 @@ tests carry over, adapted to the new names and output.
 
 ## Open
 
-- The race test (6.) monkeypatches `GitDir.checkout_default_branch` to push in between: the rewrite
-  needs an equivalent seam, `Checkout.checkout()` presumably. `test_checkout_delete` already covers
-  the lease at the model level, pushing between the snapshot and `Checkout.delete()`.
 - `groom` applies to one checkout at a time, a workspace is refused: grooming several at once may
   come later, not part of the rewrite.

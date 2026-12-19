@@ -7,12 +7,18 @@ import sys
 from abc import ABC, abstractmethod
 from importlib.metadata import version
 from pathlib import Path
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
-import runez
+from rich.text import Text
 
-from mgit import ProjectDir, Reporter
-from mgit.git import GitDir
+from mgit import render
+from mgit.git import LOG, MgitError
+from mgit.model import Checkout, find_target, GroomPlan, Report
+
+if TYPE_CHECKING:
+    from rich.console import Console
+
+    from mgit.model import Workspace
 
 
 def command_name_from_class(cls: type) -> str:
@@ -45,12 +51,14 @@ class CliCommand(ABC):
         """Create a command from parsed CLI arguments."""
 
     @abstractmethod
-    def run(self):
-        """Run the command."""
+    def run(self, console: Console) -> bool:
+        """Run the command, telling whether everything went well (the exit code is non-zero otherwise)"""
 
 
 class FolderTargetCommand(CliCommand, ABC):
-    folder: Path | None = None
+    """A command applying to one checkout, or to every checkout of a workspace"""
+
+    single_only = False  # Refuse workspaces
 
     def __init__(self, folder: Path | None):
         self.folder = folder
@@ -63,41 +71,45 @@ class FolderTargetCommand(CliCommand, ABC):
     def from_namespace(cls, namespace: argparse.Namespace) -> FolderTargetCommand:
         return cls(folder=namespace.folder)
 
-    @staticmethod
-    def current_checkout() -> Path | None:
-        current = Path.cwd()
-        for candidate in (current, *current.parents):
-            if (candidate / ".git").is_dir():
-                return candidate
+    def run(self, console: Console) -> bool:
+        target = find_target(self.folder)
+        if isinstance(target, Checkout):
+            return self.run_single(console, target)
 
-    def target(self) -> GitDir | ProjectDir:
-        if self.folder is None:
-            current = self.current_checkout()
-            if current:
-                return GitDir(current)
+        if self.single_only:
+            raise MgitError(f"{self.command_name()} only supports one git checkout")
 
-        folder = (self.folder or Path(".")).expanduser().absolute()
-        Reporter.abort_if(not folder.is_dir(), f"No folder '{runez.short(folder)}'")
-        if (folder / ".git").is_dir():
-            return GitDir(folder)
+        return self.run_multi(console, target)
 
-        return ProjectDir(folder)
+    def act(self, checkout: Checkout, report: Report):
+        """What the command does to `checkout` before its status is shown (nothing, by default)"""
 
-    def run(self):
-        """Run the command."""
-        target = self.target()
-        if isinstance(target, GitDir):
-            return self.run_single(target)
+    def run_single(self, console: Console, checkout: Checkout) -> bool:
+        report = Report()
+        self.act(checkout, report)
+        console.print(render.checkout_status(checkout.snapshot, report))
+        return not report.problems
 
-        return self.run_multi(target)
+    def run_multi(self, console: Console, workspace: Workspace) -> bool:
+        def row(checkout: Checkout) -> tuple[list[Text], bool]:
+            # Runs in a worker thread: acting, and reading the snapshot to build the row's cells (speed.md)
+            report = Report()
+            self.act(checkout, report)
+            return render.StatusLine(checkout.snapshot, report).cells, not report.problems
 
-    @abstractmethod
-    def run_single(self, git: GitDir):
-        """Run this command for one git dir."""
+        rows = []
+        ok = True
+        for checkout, result in zip(workspace.checkouts, workspace.run(row), strict=True):
+            if isinstance(result, MgitError):
+                rows.append((checkout.name, render.error_cells(result)))
+                ok = False
 
-    def run_multi(self, _project_dir: ProjectDir, /) -> None:
-        """Run this command for all git dirs in `project_dir`."""
-        Reporter.abort(f"{self.command_name()} only supports one git checkout")
+            else:
+                rows.append((checkout.name, result[0]))
+                ok = ok and result[1]
+
+        console.print(render.workspace_table(rows))
+        return ok
 
 
 COMMANDS: list[type[CliCommand]] = []
@@ -124,16 +136,6 @@ class StatusCommand(FolderTargetCommand):
 
     short_name = "s"
 
-    def run_single(self, git: GitDir):
-        print(git.status_line())
-        details = git.status_details()
-        if details:
-            print(details)
-
-    def run_multi(self, project_dir: ProjectDir):
-        for git in project_dir.git_dirs:
-            print(project_dir.prefixed_line(git, git.status_line()))
-
 
 @cli_command
 class FetchCommand(FolderTargetCommand):
@@ -141,36 +143,18 @@ class FetchCommand(FolderTargetCommand):
 
     short_name = "f"
 
-    def run_single(self, git: GitDir):
-        report = git.fetch_now(abort_on_failure=True)
-        print(git.status_line(report))
-        details = git.status_details()
-        if details:
-            print(details)
-
-    def run_multi(self, project_dir: ProjectDir):
-        for git in project_dir.git_dirs:
-            report = git.fetch_now()
-            print(project_dir.prefixed_line(git, git.status_line(report)))
+    def act(self, checkout: Checkout, report: Report):
+        report.failed("fetch failed", checkout.fetch())
 
 
 @cli_command
 class PullCommand(FolderTargetCommand):
-    """Pull with rebase when the worktree is safe."""
+    """Pull (fast-forward only) when nothing local can be affected, then show status."""
 
     short_name = "p"
 
-    def run_single(self, git: GitDir):
-        report = git.pull(abort_on_failure=True).require_success("pull")
-        print(git.status_line(report))
-        details = git.status_details()
-        if details:
-            print(details)
-
-    def run_multi(self, project_dir: ProjectDir):
-        for git in project_dir.git_dirs:
-            report = git.pull()
-            print(project_dir.prefixed_line(git, git.status_line(report)))
+    def act(self, checkout: Checkout, report: Report):
+        checkout.safe_pull(report)
 
 
 @cli_command
@@ -178,13 +162,16 @@ class MainCommand(FolderTargetCommand):
     """Checkout the default branch."""
 
     short_name = "m"
+    single_only = True
 
-    def run_single(self, git: GitDir):
-        report = git.checkout_default_branch()
-        print(git.status_line(report))
-        details = git.status_details()
-        if details:
-            print(details)
+    def act(self, checkout: Checkout, report: Report):
+        refs = checkout.snapshot.refs
+        default = refs.default_branch
+        if refs.head.branch == default:
+            report.note("already on default branch")
+
+        elif not report.failed(f"can't check out {default}", checkout.checkout(default)):
+            report.note(f"checked out {default}")
 
 
 @cli_command
@@ -206,29 +193,30 @@ class BranchesCommand(FolderTargetCommand):
     def from_namespace(cls, namespace: argparse.Namespace) -> FolderTargetCommand:
         return cls(folder=namespace.folder, with_legend=namespace.legend)
 
-    def print_legend(self):
+    def print_legend(self, console: Console):
         if self.with_legend:
-            print(f"\n{Reporter.legend()}")
+            console.print()
+            console.print(render.Style.legend())
 
-    def run_single(self, git: GitDir):
-        details = git.branch_details()
-        if details:
-            print(details)
+    def run_single(self, console: Console, checkout: Checkout) -> bool:
+        console.print(render.branch_table(checkout.snapshot))
+        self.print_legend(console)
+        return True
 
-        self.print_legend()
+    def run_multi(self, console: Console, workspace: Workspace) -> bool:
+        ok = True
+        tables = workspace.run(lambda checkout: render.branch_table(checkout.snapshot, indent="  "))
+        for checkout, table in zip(workspace.checkouts, tables, strict=True):
+            console.print(Text(f"{checkout.name}:", style=render.Style.current))
+            if isinstance(table, MgitError):
+                console.print(Text(f"  {table.message.splitlines()[0]}", style=render.Style.problem))
+                ok = False
 
-    def run_multi(self, project_dir: ProjectDir):
-        show_names = len(project_dir.git_dirs) > 1
-        for git in project_dir.git_dirs:
-            if show_names:
-                print(f"{git.basename}:")
+            else:
+                console.print(table)
 
-            indent = "  " if show_names else ""
-            details = git.branch_details(indent=indent)
-            if details:
-                print(details)
-
-        self.print_legend()
+        self.print_legend(console)
+        return ok
 
 
 @cli_command
@@ -241,8 +229,9 @@ class LegendCommand(CliCommand):
     def from_namespace(cls, _namespace: argparse.Namespace) -> LegendCommand:
         return cls()
 
-    def run(self):
-        print(Reporter.legend())
+    def run(self, console: Console) -> bool:
+        console.print(render.Style.legend())
+        return True
 
 
 @cli_command
@@ -250,40 +239,10 @@ class GroomCommand(FolderTargetCommand):
     """Fetch, return to default branch, pull, and clean the groomed branch."""
 
     short_name = "g"
+    single_only = True
 
-    def run_single(self, git: GitDir):
-        report = git.fetch_now(abort_on_failure=True)
-        refs = git.lazy_refs
-        current_branch = refs.current
-        default_branch = refs.default_branch
-        if current_branch == default_branch:
-            report.add(note="already on default branch")
-            print(git.status_line(report))
-            return
-
-        git.lazy_status.require_clean("groom")
-        local_cleanup = git.cleanable_local_branch(current_branch, include_current=True)
-        if not local_cleanup:
-            Reporter.abort(f"Branch {refs.represented_branch(current_branch)} can't be cleaned")
-
-        current_info = refs.local_branch(current_branch)
-        upstream = current_info.upstream if current_info else None
-        remote_cleanup = None
-        if upstream and current_info and current_info.has_remote:
-            remote_cleanup = git.cleanable_current_remote_branch()
-            if not remote_cleanup:
-                Reporter.abort(f"Remote branch {upstream.remote}/{refs.represented_branch(upstream.branch)} can't be cleaned automatically")
-
-        git.checkout_default_branch()
-        print(f"Checked out {git.lazy_refs.represented_branch(default_branch)} branch")
-        report = git.pull(abort_on_failure=True).require_success("groom")
-        if remote_cleanup:
-            git.delete_remote_branch(remote_cleanup)
-            print(f"Deleted remote branch {remote_cleanup.remote}/{git.lazy_refs.represented_branch(remote_cleanup.branch)}")
-
-        git.delete_local_branch(local_cleanup)
-        print(f"Deleted branch {git.lazy_refs.represented_branch(local_cleanup.name)}")
-        print(git.status_line(report))
+    def act(self, checkout: Checkout, report: Report):
+        GroomPlan(checkout).run(report)
 
 
 class CommandHelpFormatter(argparse.HelpFormatter):
@@ -362,6 +321,20 @@ def normalized_cli_args(args: list[str]) -> list[str]:
     return global_args + command_args
 
 
+def setup_logging(verbose: bool):
+    """`-v` shows each git command run (choice 6), on stderr: plain lines, never wrapped, easy to grep"""
+    for handler in list(LOG.handlers):
+        LOG.removeHandler(handler)
+
+    if verbose:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+        LOG.addHandler(handler)
+
+    LOG.propagate = not verbose  # Shown once, by the handler above
+    LOG.setLevel(logging.DEBUG if verbose else logging.WARNING)
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="mgit",
@@ -369,7 +342,7 @@ def main():
         description="Inspect and update git checkouts.",
         formatter_class=CommandHelpFormatter,
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose logging.")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Show each git command run.")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="Control ANSI color output.")
     parser.add_argument("--version", action="version", version=f"mgit {version('mgit')}")
     subparsers = parser.add_subparsers(dest="command", title="Commands", metavar="COMMAND")
@@ -379,7 +352,12 @@ def main():
 
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
     command = namespace.command_type.from_namespace(namespace)
-    with runez.ActivateColors(None if namespace.color == "auto" else namespace.color == "always"):
-        runez.date.DEFAULT_DURATION_SPAN = -2
-        runez.log.setup(debug=namespace.verbose, level=logging.INFO, console_format="%(levelname)s %(message)s", locations=None)
-        command.run()
+    color = None if namespace.color == "auto" else namespace.color == "always"
+    setup_logging(namespace.verbose)
+    try:
+        if not command.run(render.console(color)):
+            sys.exit(1)
+
+    except MgitError as e:
+        render.console(color, stderr=True).print(Text(e.message, style=render.Style.problem))
+        sys.exit(e.exit_code)

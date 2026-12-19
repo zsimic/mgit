@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import http.server
+import logging
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -132,6 +135,39 @@ class SeededRepoSet:
         return str(self.remote.cwd)
 
 
+@pytest.fixture(autouse=True)
+def _reset_logging():
+    """`main()` sets the `mgit` logger up for `-v`: put it back as it was, for `caplog` in the next test"""
+    yield
+    log = logging.getLogger("mgit")
+    for handler in list(log.handlers):
+        log.removeHandler(handler)
+
+    log.propagate = True
+    log.setLevel(logging.NOTSET)
+
+
 @pytest.fixture
 def git():
     return TempGitRepo
+
+
+class AuthRequired(http.server.BaseHTTPRequestHandler):
+    """Answers every request with a demand for credentials, which git would want to prompt for"""
+
+    def do_GET(self):
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="mgit-test"')
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object):  # noqa: A002, quiet
+        pass
+
+
+@pytest.fixture
+def auth_url():
+    """URL of a git repo over http that asks for credentials"""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthRequired)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/repo.git"
+    server.shutdown()

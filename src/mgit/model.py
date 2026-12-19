@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
 import enum
-import logging
-import os
-import signal
-import subprocess
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -16,219 +10,16 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING, TypeVar
 
+from mgit.git import Git, GitPrompted, MgitError, short_path
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-LOG = logging.getLogger("mgit")
+    from mgit.git import GitRun
+
 T = TypeVar("T")
 LOCAL_PREFIX = "refs/heads/"
 REMOTE_PREFIX = "refs/remotes/"
-
-
-class MgitError(Exception):
-    """Stops the current operation: `main()` prints the message to stderr and exits with `exit_code`"""
-
-    def __init__(self, message: str, exit_code: int = 1):
-        super().__init__(message)
-        self.message = message
-        self.exit_code = exit_code
-
-
-class GitPrompted(MgitError):
-    """git wanted to ask something: never expected (choice 18), the whole command stops, even in a workspace"""
-
-    def __init__(self, run: GitRun, path: Path):
-        command = f"git -C {short_path(path)} {run.command}"
-        super().__init__(f"oops! git is asking questions, check with git directly:\n  {command}\n{run.detail}")
-
-
-def short_path(path: Path | str) -> str:
-    """`path` with the home folder shown as `~`"""
-    path = Path(path)
-    home = Path.home()
-    if path == home:
-        return "~"
-
-    if path.is_relative_to(home):
-        return f"~/{path.relative_to(home)}"
-
-    return str(path)
-
-
-class GitRun:
-    """Outcome of one git command"""
-
-    # What git and ssh say when they can't ask: credentials over https, confirming an unknown (or changed) host key
-    prompt_markers = ("terminal prompts disabled", "Host key verification failed")
-
-    # Lines that only say something failed, when another line says why (push header, git's generic remote failures)
-    noise = (
-        "To ",
-        "and the repository exists",
-        "error: failed to push some refs",
-        "fatal: Could not read from remote repository",
-        "Please make sure you have the correct access rights",
-    )
-
-    def __init__(self, args: tuple[str, ...], exit_code: int, stdout: str, stderr: str):
-        self.args = args
-        self.exit_code = exit_code
-        self.stdout = stdout
-        self.stderr = stderr
-
-    def __repr__(self):
-        return f"git {self.command}: exit {self.exit_code}"
-
-    @property
-    def command(self) -> str:
-        return " ".join(self.args)
-
-    @property
-    def ok(self) -> bool:
-        return self.exit_code == 0
-
-    @property
-    def output(self) -> str:
-        return self.stdout.strip()
-
-    @property
-    def lines(self) -> list[str]:
-        """Non-empty lines of stdout, kept as git printed them"""
-        return [line for line in self.stdout.splitlines() if line]
-
-    @property
-    def detail(self) -> str | None:
-        """git's own explanation of a failure, unabridged"""
-        if not self.ok:
-            return (self.stderr or self.stdout).strip() or f"git exited with code {self.exit_code}"
-
-    @property
-    def error(self) -> str | None:
-        """One-line summary of a failure, the line saying why: short enough for a workspace row (render caps it)"""
-        detail = self.detail
-        if detail is None:
-            return None
-
-        lines = [" ".join(line.split()).rstrip(".") for line in detail.splitlines() if line.strip()]
-        lines = [line for line in lines if not line.startswith(self.noise)] or lines
-        for line in lines:
-            prefix, separator, message = line.partition(":")
-            if separator and prefix in ("error", "fatal", "git", "ssh"):
-                return message.strip()
-
-        return lines[0]
-
-    @property
-    def prompted(self) -> bool:
-        """Failed because git (or ssh) wanted to ask something
-
-        A key needing a passphrase isn't recognizable: ssh skips it, and fails like for any denied access.
-        """
-        return not self.ok and any(marker in self.stderr for marker in self.prompt_markers)
-
-    def checked(self) -> GitRun:
-        """This run, raising `MgitError` if it failed"""
-        if not self.ok:
-            raise MgitError(f"git {self.command} failed:\n{self.detail}")
-
-        return self
-
-
-class Git:
-    """Runs git commands in one checkout, logging each run at debug level (shown with `-v`)
-
-    git never prompts (choice 18): no terminal, no askpass helper, nothing on stdin. A run that wanted to ask
-    raises `GitPrompted`. ssh agents and git credential helpers work as usual.
-    """
-
-    _running: ClassVar[set[subprocess.Popen[str]]] = set()  # Across threads, see `interrupt_all()`
-    _lock: ClassVar[threading.Lock] = threading.Lock()
-
-    def __init__(self, path: Path):
-        self.path = path
-
-    def __repr__(self):
-        return f"Git({short_path(self.path)})"
-
-    @staticmethod
-    def env() -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if k != "SSH_ASKPASS"}
-        env["GIT_ASKPASS"] = ""  # Set, but empty: git then skips `core.askPass` and `SSH_ASKPASS` too
-        env["GIT_TERMINAL_PROMPT"] = "0"
-        env["GCM_INTERACTIVE"] = "never"  # Git Credential Manager
-        env["SSH_ASKPASS_REQUIRE"] = "never"
-        return env
-
-    def run(self, *args: str) -> GitRun:
-        """Run git with `args`, failures are returned for the caller to report"""
-        LOG.debug("git -C %s %s", short_path(self.path), " ".join(args))
-        cmd = ["git", "-C", str(self.path), *args]
-        # A new session has no controlling terminal: ssh can't ask for anything either
-        popen = subprocess.Popen(  # noqa: S603
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=self.env(),
-            start_new_session=True,
-        )
-        with popen as proc, self._tracked(proc):
-            try:
-                stdout, stderr = proc.communicate()
-
-            except BaseException:  # Ctrl-C: in its own session, git didn't get it
-                self._interrupt(proc)
-                raise
-
-        run = GitRun(args, proc.returncode, stdout, stderr)
-        if run.prompted:
-            raise GitPrompted(run, self.path)
-
-        return run
-
-    @classmethod
-    @contextlib.contextmanager
-    def _tracked(cls, proc: subprocess.Popen[str]):
-        with cls._lock:
-            cls._running.add(proc)
-
-        try:
-            yield
-
-        finally:
-            with cls._lock:
-                cls._running.discard(proc)
-
-    @classmethod
-    def interrupt_all(cls):
-        """Interrupt every git still running, from any thread"""
-        with cls._lock:
-            running = list(cls._running)
-
-        for proc in running:
-            cls._interrupt(proc)
-
-    @staticmethod
-    def _interrupt(proc: subprocess.Popen[str]):
-        """What Ctrl-C would have done: SIGINT to git and its children (ssh, ...), git then removes its lock files"""
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGINT)
-
-        try:
-            proc.wait(timeout=5)
-
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-
-    def output(self, *args: str) -> str:
-        """Stripped stdout of git with `args`, raising `MgitError` if it fails"""
-        return self.run(*args).checked().output
-
-    def lines(self, *args: str) -> list[str]:
-        """Non-empty stdout lines of git with `args`, raising `MgitError` if it fails"""
-        return self.run(*args).checked().lines
 
 
 @dataclass(frozen=True)
@@ -655,6 +446,47 @@ class Snapshot:
     def worktree(self) -> Worktree:
         return Worktree(self.checkout.git)
 
+    # Marker git leaves in the git dir while an operation waits for the user, and the operation's name
+    operation_markers = (
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    )
+
+    @cached_property
+    def operation(self) -> str | None:
+        """Operation in progress (merge, rebase, ...), waiting for the user to finish it"""
+        git_dir = self.checkout.git_dir
+        return next((name for marker, name in self.operation_markers if (git_dir / marker).exists()), None)
+
+    @property
+    def pull_blocker(self) -> str | None:
+        """Why pulling could affect something local (choice 14), None when it can't"""
+        refs = self.refs
+        current = refs.current
+        if refs.head.is_detached:
+            return "HEAD detached"
+
+        if not current:
+            return "no commits yet"
+
+        if not current.upstream:
+            return "no upstream"
+
+        if current.upstream.gone:
+            return "remote gone"
+
+        if self.operation:  # Says more than "pending changes", which usually come with it
+            return f"{self.operation} in progress"
+
+        if not self.worktree.is_clean:
+            return "pending changes"
+
+        if self.worktree.ahead:
+            return "local commits"
+
 
 class Checkout:
     """A git working tree (main, linked worktree, or submodule), and the current snapshot of its state
@@ -729,6 +561,24 @@ class Checkout:
     def pull(self) -> GitRun:
         """Fast-forward only: stops with nothing touched when the branch diverged from its upstream"""
         return self._change("pull", "--ff-only")
+
+    def safe_pull(self, report: Report) -> bool:
+        """Pull only when nothing local can be affected (choice 14), telling whether it did; why not goes in `report`"""
+        blocker = self.snapshot.pull_blocker
+        if blocker:
+            report.problem("can't pull", blocker)
+            return False
+
+        before = self.snapshot.refs.head.oid
+        run = self.pull()
+        if not run.ok:
+            # The pull's own fetch can reveal a divergence: `--ff-only` then stops, with nothing touched
+            reason = "diverged" if "Not possible to fast-forward" in run.stderr else run.error
+            report.problem("can't pull", reason, run.detail)
+            return False
+
+        report.note("pulled" if self.snapshot.refs.head.oid != before else "up to date")
+        return True
 
     def delete(self, cleanup: BranchCleanup) -> GitRun:
         """Delete the upstream first, then the local branch: a refused remote deletion keeps the local branch too"""
@@ -808,3 +658,121 @@ def find_target(folder: Path | None) -> Checkout | Workspace:
         return Checkout(folder)
 
     return Workspace.scan(folder)
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Something that went wrong for a checkout: `what` failed, `reason` says why in a few words, `detail` in full"""
+
+    what: str  # "fetch failed", "can't pull", ...
+    reason: str | None = None  # "pending changes", or git's line saying why (`GitRun.error`)
+    detail: str | None = None  # git's own message, unabridged
+
+    @property
+    def short(self) -> str:
+        """For a workspace row"""
+        return f"{self.what}: {self.reason}" if self.reason else self.what
+
+    @property
+    def full(self) -> str:
+        """For one checkout: the short form, then git's whole message when there is one"""
+        if self.detail:
+            return f"{self.short}\n{self.detail}"
+
+        return self.short
+
+
+class Report:
+    """What a command has to say about a checkout, beyond its status: notes, and problems (choice 9)"""
+
+    def __init__(self) -> None:
+        self.notes: list[str] = []  # In the order added
+        self.problems: list[Problem] = []
+
+    def __repr__(self):
+        return f"Report({len(self.notes)} notes, {len(self.problems)} problems)"
+
+    def note(self, text: str):
+        self.notes.append(text)
+
+    def problem(self, what: str, reason: str | None = None, detail: str | None = None):
+        self.problems.append(Problem(what, reason, detail))
+
+    def failed(self, what: str, run: GitRun) -> bool:
+        """Record a problem if `run` failed, telling whether it did"""
+        if not run.ok:
+            self.problem(what, run.error, run.detail)
+
+        return not run.ok
+
+
+class GroomPlan:
+    """`mgit groom` on one checkout: everything is checked before anything changes (see docs/proposed/groom.md)"""
+
+    def __init__(self, checkout: Checkout):
+        self.checkout = checkout
+
+    def __repr__(self):
+        return f"GroomPlan({self.checkout.name})"
+
+    def check(self, report: Report) -> BranchCleanup | None:
+        """How to delete the current branch, None (with the reason in `report`) when it can't be"""
+        snapshot = self.checkout.snapshot
+        refs = snapshot.refs
+        current = refs.current
+        if not snapshot.worktree.is_clean:
+            report.problem("can't groom", "pending changes")
+            return None
+
+        if not current:
+            report.problem("can't groom", "not on a branch")
+            return None
+
+        cleanup = current.cleanup
+        if cleanup:
+            return cleanup
+
+        upstream = current.upstream
+        local_absorbed = refs.cleanup and refs.cleanup.absorbed(current.ref)
+        if local_absorbed and upstream and upstream.ref:
+            report.problem("can't groom", f"{upstream.ref.name} can't be cleaned")
+
+        else:
+            report.problem("can't groom", f"{current.name} isn't merged")
+
+        return None
+
+    def run(self, report: Report):
+        """Fetch, check, then: checkout the default branch, pull it, delete the branch (upstream first)"""
+        checkout = self.checkout
+        if report.failed("fetch failed", checkout.fetch()):
+            return
+
+        refs = checkout.snapshot.refs
+        default = refs.default_branch
+        if refs.head.branch == default:
+            report.note("already on default branch")
+            return
+
+        cleanup = self.check(report)
+        if not cleanup:
+            return
+
+        if report.failed(f"can't check out {default}", checkout.checkout(default)):
+            return
+
+        report.note(f"checked out {default}")
+        if not checkout.safe_pull(report):  # Local commits on the default branch stop it here, before any deletion
+            return
+
+        run = checkout.delete(cleanup)
+        upstream = cleanup.upstream
+        if upstream and upstream.ref:
+            if run.args == cleanup.remote_command:  # Refused: someone pushed since the fetch, the local branch stays
+                report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
+                return
+
+            report.note(f"deleted {upstream.ref.name}")
+
+        if not report.failed(f"can't delete {cleanup.name}", run):
+            report.note(f"deleted {cleanup.name}")

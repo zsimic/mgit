@@ -8,20 +8,20 @@ proposal now is (no history to keep).
 The rewrite as a checklist: check a box when the step is merged, and [graduate](./index.md) its
 docs at the same time. Numbers in parentheses point to [design choices](./decisions.md).
 
-## Next step: start with `model.py`
+## Next step: docs and README
 
-New code goes in `src/mgit/model.py`, alongside today's code: `cli.py` and the current tests keep
-working untouched until the commands switch over to the model, then the old code is deleted in one
-go. `Git` lives in `model.py` until then, and moves to `git.py` once the old one is gone
-(choice 11). Each class comes with tests driving it against throwaway repos (the
-`tests/conftest.py` fixtures), the [groom](./groom.md) guarantees among the first. Order: the boxes
-of the Model section below, top to bottom.
+The commands run on the model now, the old code is gone: `src/mgit/git.py` (`Git`, the bottom
+layer), `model.py`, `render.py`, `cli.py`. Boxes get checked once merged.
+
+[design.md](../design.md) and [today](./today.md) still describe the deleted code, and the README
+shows the old output: next is the wrap up below (README, docs graduated), with the
+[output](./output.md) ideas picked along the way. [Speed](./speed.md) comes after, measured on the
+new code.
 
 ## Before switching the commands over
 
-- [ ] Settle [speed](./speed.md) (15), pick the [output](./output.md) ideas to adopt.
 - [ ] CLI tests rewritten for the new output, git calls counted from `-v`, a seam for the
-      [groom](./groom.md) race test (12).
+      [groom](./groom.md) race test (12). Done: `tests/test_cli.py`, `tests/test_groom.py`.
 
 ## Model
 
@@ -42,23 +42,25 @@ of the Model section below, top to bottom.
 - [ ] `Workspace`: linked worktrees and submodules recognized ([bug 2](./bugs.md)), checkouts run
       in parallel ([speed](./speed.md), 15). In progress: in `model.py`, tested in
       `tests/test_model.py`.
-- [ ] Errors: `main()` prints `MgitError` and exits (4); the exception type itself came with `Git`,
-      whose checked runs raise it.
 
 ## Output and commands
 
 - [ ] Rendering with `rich` (3, 9, 16): `Style`, status line, branch list, legend, `Report`.
+      Done: `render.py` (tested in `tests/test_render.py`), `Report` and `Problem` in `model.py`.
 - [ ] Thin commands, `--color` and `-v` wired to the console (6, 7); conservative `pull` (14).
       Workspace rows built inside `Workspace.run()`'s workers, printed by the main thread
       ([speed](./speed.md)). A failed fetch always in red: full for one checkout, short on a
-      workspace row (7).
-- [ ] `GroomPlan`, keeping every [groom](./groom.md) guarantee.
-- [ ] Adopted [output](./output.md) ideas, automatic fetch of stale checkouts if adopted (15).
+      workspace row (7). `main()` prints `MgitError` in red and exits (4). Done: `cli.py`, the
+      old code deleted, `Git` moved to `git.py`.
+- [ ] `GroomPlan`, keeping every [groom](./groom.md) guarantee. Done, in `model.py`.
+- [ ] Pick the [output](./output.md) ideas to adopt, and adopt them.
+- [ ] Settle [speed](./speed.md) (15): measure, then decide on an automatic fetch of stale
+      checkouts.
 
 ## Wrap up
 
-- [ ] Dependencies in `pyproject.toml`: `rich` in, `runez` moved to the `test` group (5); type
-      checkers pass.
+- [ ] Dependencies in `pyproject.toml`: `runez` moved to the `test` group (5), `rich` in; type
+      checkers pass. Done.
 - [ ] Every [scratch case](./bugs.md) reproduced as a test, no `_tmp/` mention left in the docs.
 - [ ] README: output samples, symbols, commands.
 - [ ] Docs graduated: object model page, `design.md` replaced, `docs/proposed/` deleted.

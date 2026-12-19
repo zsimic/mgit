@@ -4,10 +4,34 @@ import os
 import time
 from pathlib import Path
 
-import runez
-
 from mgit.cli import normalized_cli_args
-from mgit.git import GitDir, GitRefs
+
+
+def stdout_lines(cli) -> list[str]:
+    return [line.rstrip() for line in str(cli.logged.stdout).splitlines()]
+
+
+def git_calls(cli) -> list[str]:
+    """git commands shown by `-v`, without the `DEBUG git -C <path>` prefix"""
+    return [line.split(" ", 4)[4] for line in str(cli.logged.stderr).splitlines() if line.startswith("DEBUG git -C ")]
+
+
+def make_fetched(repo, hours_ago=0.0):
+    """Give `repo` a `FETCH_HEAD`, dated `hours_ago`"""
+    repo.run_git("fetch")
+    when = time.time() - hours_ago * 3600
+    os.utime(repo.cwd / ".git" / "FETCH_HEAD", (when, when))
+
+
+def make_gone_branch(repo, branch, merged=True):
+    """A branch pushed then deleted from the remote: cleanable when it has nothing of its own"""
+    repo.checkout("-b", branch, "main")
+    if not merged:
+        repo.commit_file(f"{branch}.txt", "in progress", f"{branch} work")
+
+    repo.push("-u", "origin", branch)
+    repo.push("origin", "--delete", branch)
+    repo.checkout("main")
 
 
 def test_command_help(cli):
@@ -32,7 +56,7 @@ def test_cli_arg_normalization():
     assert normalized_cli_args(["l"]) == ["legend"]
 
 
-def test_abort_reporting(cli, git):
+def test_errors(cli, git):
     cli.run("--color")
     assert cli.failed
     assert "argument --color: expected one argument" in cli.logged.stderr
@@ -43,168 +67,95 @@ def test_abort_reporting(cli, git):
 
     cli.run("--color never missing")
     assert cli.failed
-    assert "No folder" in cli.logged
+    assert "No folder '" in cli.logged.stderr
+    assert "missing'" in cli.logged.stderr  # Not wrapped
 
     Path("folder").mkdir()
     cli.run("folder")
     assert cli.failed
-    assert "no git folders" in cli.logged
+    assert "folder: no git checkouts" in cli.logged.stderr
 
     git.init("folder/repo")
     cli.run("main folder")
     assert cli.failed
-    assert "main only supports one git checkout" in cli.logged
+    assert "main only supports one git checkout" in cli.logged.stderr
+
+    cli.run("groom folder")
+    assert cli.failed
+    assert "groom only supports one git checkout" in cli.logged.stderr
 
 
-def test_single_status_shows_pending_paths_and_discovers_parent_checkout(cli, git):
+def test_status_single(cli, git):
     repo = git.init("repo")
     repo.write_file("README.md", "changed")
-    repo.write_file("new.txt", "new")
+    repo.write_file("new file.txt", "new")
 
     cli.run("repo")
     assert cli.succeeded
-    assert "main ✅ ✏️1 🆕1" in cli.logged
-    assert "README.md" in cli.logged
-    assert "new.txt" in cli.logged
+    assert stdout_lines(cli) == ["main  ~1 ?1", "   M README.md", "  ?? new file.txt"]
 
-    cli.run("fetch repo")
-    assert cli.succeeded
-
-    (repo.cwd / "foo").mkdir()
-    os.chdir(repo.cwd / "foo")
+    # Without a folder: the checkout we're in, from any of its subfolders
+    (repo.cwd / "sub").mkdir()
+    os.chdir(repo.cwd / "sub")
     cli.run()
     assert cli.succeeded
-    assert "README.md" in cli.logged
-    assert "new.txt" in cli.logged
+    assert stdout_lines(cli)[0] == "main  ~1 ?1"
 
     cli.run(".")
     assert cli.failed
-    assert "repo/foo: no git folders" in cli.logged
+    assert "repo/sub: no git checkouts" in cli.logged.stderr
 
 
-def test_status_line_summarizes_stale_and_cleanable_branches(cli, git):
+def test_status_branches_and_age(cli, git):
     repo = git.seeded("repo")
-    repo.checkout("-b", "stale")
-    repo.push("-u", "origin", "stale")
-    repo.checkout("main")
-    repo.push("origin", "--delete", "stale")
-    old_time = time.time() - (13 * 60 * 60 + 60)
-    for name in ("FETCH_HEAD", "HEAD"):
-        path = repo.cwd / ".git" / name
-        if path.exists():
-            os.utime(path, (old_time, old_time))
-
-    cli.run("repo")
-
-    assert cli.succeeded
-    assert "main ☑️ [+1🪦] ⌛13h" in cli.logged
-
-
-def test_status_line_partitions_other_branches(cli, git):
-    repo = git.seeded("repo")
-    for branch in ("foo", "bar"):
-        repo.checkout("-b", branch, "main")
-        repo.push("-u", "origin", branch)
-        repo.checkout("main")
-        repo.push("origin", "--delete", branch)
-
-    repo.checkout("-b", "baz", "main")
-    repo.commit_file("baz.txt", "pending", "baz work")
-    repo.checkout("main")
+    make_gone_branch(repo, "foo")
+    make_gone_branch(repo, "bar")
+    make_gone_branch(repo, "baz", merged=False)
+    make_fetched(repo, hours_ago=13.01)
 
     cli.run("repo")
     assert cli.succeeded
-    assert "main ✅ [+2🪦+1]" in cli.logged
+    assert stdout_lines(cli) == ["main  +2✓ +1  13h"]
 
     repo.checkout("foo")
-    cli.run("repo")
-    assert cli.succeeded
-    assert "foo 🪦 [+1🪦+1]" in cli.logged
-
-
-def test_dirty_cleanable_status_keeps_tombstone(cli, git):
-    repo = git.seeded("repo")
-    repo.checkout("-b", "cleanable")
-    repo.push("-u", "origin", "cleanable")
-    repo.checkout("main")
-    repo.push("origin", "--delete", "cleanable")
-    repo.checkout("cleanable")
     repo.write_file("scratch.txt", "pending")
-
-    cli.run("repo")
-
-    assert cli.succeeded
-    assert "cleanable 🪦 🆕1" in cli.logged
-
-
-def test_verbose_enables_debug_logging(cli, git):
-    git.init("repo")
-
     cli.run("repo")
     assert cli.succeeded
-    assert "DEBUG Running:" not in cli.logged
+    assert stdout_lines(cli)[0] == "foo✓ ↑gone  +1✓ +1  ?1  13h"
 
+    repo.checkout("baz")
+    cli.run("repo")
+    assert stdout_lines(cli)[0] == "baz ↑gone  +2✓  ?1  13h"  # Unmerged: not cleanable
+
+
+def test_verbose(cli, git):
+    repo = git.seeded("repo")
+    for branch in ("done-a", "done-b"):
+        repo.branch(branch)
+
+    cli.run("repo")
+    assert cli.succeeded
+    assert "DEBUG" not in cli.logged
+
+    # Each git command run is shown: one `for-each-ref`, one `--merged` for all cleanup verdicts, one `status`
     cli.run("-v repo")
     assert cli.succeeded
-    assert "DEBUG Running:" in cli.logged
+    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "status", "for-each-ref"]
+    assert git_calls(cli)[2].startswith("for-each-ref --merged=refs/remotes/origin/main ")
+
+    cli.run("-v b repo")
+    assert cli.succeeded
+    assert len(git_calls(cli)) == 2  # No `git status` for the branch list (choice 8)
 
 
-def test_legend_describes_display_symbols(cli):
+def test_legend(cli):
     cli.run("legend")
-
     assert cli.succeeded
-    assert "✅ repo freshly fetched (within 30 seconds)" in cli.logged
-    assert "☑️ repo not freshly fetched (more than 30 seconds ago)" in cli.logged
-    assert "⌛ repo fetch notably stale (more than 12 hours ago)" in cli.logged
-    assert "💾 branch present locally" in cli.logged
-    assert "☁️ configured upstream present in fetched remote refs" in cli.logged
-    assert "🪦 cleanable branch" in cli.logged
-    assert "👻 detached HEAD" in cli.logged
-    assert "[+N🪦+N] cleanable and remaining local branches" in cli.logged
+    assert "✓          cleanable branch: merged, or squash-merged" in stdout_lines(cli)
+    assert "↑gone      upstream gone from the remote" in stdout_lines(cli)
 
 
-def test_branches_workspace_lists_local_branches(cli, git):
-    git.init("workspace/one")
-    two = git.init("workspace/two")
-    two.checkout("-b", "topic")
-    two.commit_file("topic.txt", "in progress", "topic work")
-
-    cli.run("branches workspace")
-
-    assert cli.succeeded
-    assert "workspace:" not in cli.logged
-    assert "one:" in cli.logged
-    assert "two:" in cli.logged
-    assert "* topic" in cli.logged
-    assert "topic💾" in cli.logged
-    assert "[current]" in cli.logged
-    assert "[default]" in cli.logged
-    assert "[cleanable]" not in cli.logged
-
-
-def test_branches_can_append_legend(cli, git):
-    git.init("repo")
-
-    cli.run("branches --legend repo")
-    assert cli.succeeded
-    assert "* main [default] [current]\n\n✅ repo freshly fetched" in str(cli.logged.stdout)
-
-    cli.run("b -l repo")
-    assert cli.succeeded
-    assert "💾 branch present locally" in cli.logged
-
-
-def test_branches_fall_back_to_symbolic_head_for_unborn_repo(cli, git):
-    git.init("repo", include_readme=False)
-
-    cli.run("-v branches repo")
-
-    assert cli.succeeded
-    assert "* main [default] [current]" in cli.logged
-    assert "symbolic-ref --quiet --short HEAD" in cli.logged
-
-
-def test_branches_distinguish_cleanable_and_in_progress_refs(cli, git):
+def test_branches(cli, git):
     repo = git.seeded("repo")
     repo.checkout("-b", "done")
     repo.commit_file("done.txt", "complete", "done work")
@@ -215,282 +166,187 @@ def test_branches_distinguish_cleanable_and_in_progress_refs(cli, git):
     repo.checkout("-b", "remote-work", "main")
     repo.commit_file("remote.txt", "in progress", "remote work")
     repo.push("-u", "origin", "remote-work")
+    repo.checkout("-b", "remote-only", "main")
+    repo.commit_file("remote-only.txt", "published", "remote only")
+    repo.push("-u", "origin", "remote-only")
     repo.checkout("-b", "local-work", "main")
+    repo.branch("-D", "remote-only")
     repo.commit_file("local.txt", "not pushed", "local work")
 
     cli.run("branches repo")
-
     assert cli.succeeded
-    lines = {
-        name: next(line for line in str(cli.logged.stdout).splitlines() if name in line) for name in ("done", "local-work", "remote-work")
-    }
-    assert "done💾☁️🪦" in lines["done"]
-    assert "[cleanable]" in lines["done"]
-    assert "* local-work💾" in lines["local-work"]
-    assert "[current]" in lines["local-work"]
-    assert "☁️" not in lines["local-work"]
-    assert "🪦" not in lines["local-work"]
-    assert "remote-work💾☁️" in lines["remote-work"]
-    assert "🪦" not in lines["remote-work"]
+    assert stdout_lines(cli) == [
+        "  done        origin/done        ✓",
+        "* local-work",
+        "  main        origin/main",
+        "  remote-work origin/remote-work",
+    ]
 
-    git_dir = GitDir(repo.cwd)
-    refs = git_dir.lazy_refs
-    main = refs.all_branches["main"]
-    assert "protected" not in main.__dict__
-    assert main.protected
-    assert main.__dict__["protected"]
-    done = refs.all_branches["done"]
-    assert done.local_merged is None
-    assert done.cleanable
-    assert refs.local_branch_names == ["done", "local-work", "main", "remote-work"]
-    assert done.parent is refs
-    assert done.parent.parent is git_dir
-    assert done.local_ref == "refs/heads/done"
-    assert done.remote_ref == "refs/remotes/origin/done"
-    assert done.local_oid
-    assert done.remote_oid == done.local_oid
-    assert done.local_tree
-    assert done.remote_tree == done.local_tree
-    assert done.local_merged
-    assert done.remote_merged
-    assert main.parent is refs
-    assert main.remote_ref == "refs/remotes/origin/main"
-    assert refs.cleanable_base() is main
-    assert main.protected
-
-
-def test_refs_include_remote_only_branches(cli, git):
-    repo = git.seeded("repo")
-    repo.checkout("-b", "remote-only")
-    repo.commit_file("remote.txt", "published", "remote work")
-    repo.push("-u", "origin", "remote-only")
-    repo.checkout("main")
-    repo.branch("-D", "remote-only")
-
-    refs = GitDir(repo.cwd).lazy_refs
-    remote_only = refs.all_branches["origin/remote-only"]
-
-    assert not remote_only.has_local
-    assert remote_only.has_remote
-    assert remote_only.remote == "origin"
-    assert remote_only.remote_ref == "refs/remotes/origin/remote-only"
-
-    cli.run("branches repo")
+    cli.run("b -l repo")
     assert cli.succeeded
-    assert "remote-only" not in cli.logged
+    assert stdout_lines(cli)[4:6] == ["", "✓          cleanable branch: merged, or squash-merged"]
 
 
-def test_branches_batch_normal_merge_proofs(cli, git):
-    repo = git.seeded("repo")
-    for branch in ("done-a", "done-b"):
-        repo.checkout("-b", branch, "main")
+def test_branches_workspace_and_unborn(cli, git):
+    git.init("workspace/one", include_readme=False)
+    two = git.init("workspace/two")
+    two.checkout("-b", "topic")
+    two.commit_file("topic.txt", "in progress", "topic work")
 
-    repo.checkout("main")
-
-    cli.run("-v branches repo")
-
+    cli.run("-v branches workspace")
     assert cli.succeeded
-    output = str(cli.logged)
-    merged_commands = {line for line in output.splitlines() if "for-each-ref --merged=" in line}
-    assert len(merged_commands) == 1
-    assert " git -C repo remote" not in output
-    assert "symbolic-ref" not in output
-    assert "merge-base --is-ancestor" not in output
-    assert "merge-tree" not in output
-    assert "rev-parse" not in output
+    assert stdout_lines(cli) == ["one:", "  * main", "two:", "    main", "  * topic"]
+    assert "symbolic-ref --short HEAD" in git_calls(cli)  # Unborn branch
 
 
-def test_unmerged_branch_with_gone_upstream_is_not_cleanable(cli, git):
-    repo = git.seeded("repo")
-    repo.checkout("-b", "not-done")
-    repo.commit_file("work.txt", "in progress", "unmerged work")
-    repo.push("-u", "origin", "not-done")
-    repo.checkout("main")
-    repo.push("origin", "--delete", "not-done")
-    repo.checkout("not-done")
-
-    cli.run("repo")
-
-    assert cli.succeeded
-    assert "not-done ✅" in cli.logged
-    assert "🪦" not in cli.logged
-
-
-def test_branch_names_are_styled_consistently(cli, git):
+def test_colors(cli, git):
     repo = git.seeded("repo")
     repo.checkout("-b", "topic")
-    repo.commit_file("topic.txt", "in progress", "topic work")
-    repo.push("-u", "origin", "topic")
-    repo.checkout("main")
-    repo.checkout("-b", "cleanable")
-    repo.push("-u", "origin", "cleanable")
-    repo.checkout("topic")
-    repo.push("origin", "--delete", "cleanable")
-    with runez.ActivateColors(True):
-        default_name = runez.bold(runez.green("main"))
-        topic_name = runez.bold("topic")
-        cleanable_name = runez.bold(runez.orange("cleanable"))
 
-    cli.run("--color always branches repo")
-    assert cli.succeeded
-    assert default_name in cli.logged
-    assert topic_name in cli.logged
-    assert cleanable_name in cli.logged
+    cli.run("repo")
+    assert "\x1b[" not in cli.logged.stdout  # Not a terminal
 
     cli.run("--color always repo")
+    assert "\x1b[1mtopic\x1b[0m\x1b[32m✓\x1b[0m" in cli.logged.stdout  # Current branch bold, cleanable green
+
+    cli.run("--color always b repo")
+    assert "\x1b[1;32mmain" not in cli.logged.stdout  # `main` isn't the current branch: green, not bold
+    assert "\x1b[32mmain" in cli.logged.stdout
+
+    cli.run("--color always nope")
+    assert "\x1b[31mNo folder" in cli.logged.stderr
+
+
+def test_fetch(cli, git, auth_url):
+    # Scratch case "fetch shows behind": `mgit f` shows what `mgit` shows, freshly fetched
+    repos = git.seeded_set("repo")
+    for i in range(3):
+        repos.seed.commit_file(f"s{i}.txt", "s", f"Seed {i}")
+
+    repos.seed.push()
+    cli.run("repo")
+    assert stdout_lines(cli) == ["main"]
+
+    cli.run("f repo")
     assert cli.succeeded
-    assert f"{topic_name} ✅" in cli.logged
-    assert "[+1🪦]" in cli.logged
+    assert stdout_lines(cli) == ["main ↓3"]
 
-    cli.run("--color always pull repo")
-    assert cli.succeeded
-    assert f"{topic_name} ✅" in cli.logged
+    # A failed fetch: in full for one checkout, short on a workspace row, red, exit code 1
+    repos.work.remote("set-url", "origin", "missing.git")
+    cli.run("f repo")
+    assert cli.failed
+    assert stdout_lines(cli)[:2] == ["main ↓3", "fetch failed: 'missing.git' does not appear to be a git repository"]
+    assert "fatal: 'missing.git' does not appear to be a git repository" in stdout_lines(cli)
+    assert "Please make sure you have the correct access rights" in stdout_lines(cli)
 
-    cli.run("--color always main repo")
-    assert cli.succeeded
-    assert f"checked out {default_name}" in cli.logged
+    cli.run("--color always f .")
+    assert cli.failed
+    assert "\x1b[31mfetch failed: 'missing.git' does not appear" in cli.logged.stdout
+    assert "Please make sure" not in cli.logged.stdout
 
-    repo.checkout("cleanable")
-    cli.run("--color always repo")
-    assert cli.succeeded
-    assert f"{cleanable_name} 🪦" in cli.logged
+    # git asking questions stops everything
+    repos.work.remote("set-url", "origin", auth_url)
+    repos.work.run_git("config", "credential.helper", "")
+    cli.run("f repo")
+    assert cli.failed
+    assert "oops! git is asking questions, check with git directly:" in cli.logged.stderr
+    assert "terminal prompts disabled" in cli.logged.stderr
 
-    cli.run("--color always fetch repo")
-    assert cli.succeeded
-    assert f"{cleanable_name} 🪦" in cli.logged
 
-
-def test_pull_workspace_recaps_each_checkout(cli, git):
+def test_pull(cli, git):
     foo_source = git.seeded_set("foo-source")
     bar_source = git.seeded_set("bar-source")
     foo = git.clone(foo_source.remote_url, "workspace/foo")
     git.clone(bar_source.remote_url, "workspace/bar-baz")
     detached = git.clone(foo_source.remote_url, "workspace/detached")
     detached.checkout("--detach", "HEAD")
-    git.init("workspace/broken")
+    git.init("workspace/no-remote")
     foo_source.seed.commit_file("next.txt", "next", "next")
     foo_source.seed.push()
     foo.run_git("fetch")
 
     cli.run("workspace")
     assert cli.succeeded
-    assert "workspace:" not in cli.logged
-    assert "foo: main ✅ 1 behind" in cli.logged
-    assert "detached: HEAD 👻" in cli.logged
-    assert "HEAD detached" not in cli.logged
+    assert stdout_lines(cli)[2] == "      foo  main ↓1"
 
-    cli.run("fetch workspace")
-    assert cli.succeeded
-
+    # Problems: short, on the checkout's row, and the exit code says something went wrong
     cli.run("pull workspace")
-    assert cli.succeeded
-    assert "foo: main ✅ was 1 behind" in cli.logged
-    assert "bar-baz: main ✅ was up-to-date" in cli.logged
-    assert "broken: main ✅ can't pull; no remotes" in cli.logged
-    assert "detached: HEAD 👻 can't pull; HEAD detached" in cli.logged
-    assert "HEAD detached; HEAD detached" not in cli.logged
+    assert cli.failed
+    lines = stdout_lines(cli)
+    assert lines[0] == "  bar-baz  main      up to date"
+    assert lines[1].startswith(" detached  @")
+    assert lines[1].endswith("can't pull: HEAD detached")
+    assert lines[2] == "      foo  main      pulled"
+    assert lines[3] == "no-remote  main      can't pull: no upstream"
     assert foo.run_git("rev-parse", "HEAD") == foo.run_git("rev-parse", "origin/main")
     assert detached.current_branch == ""
 
-    # Single fails with exit code != 0
-    cli.run("pull workspace/broken")
-    assert cli.failed
-    assert "can't pull; no remotes" in cli.logged
 
-    cli.run("pull workspace/detached")
-    assert cli.failed
-    assert "can't pull; HEAD detached" in cli.logged
-    assert detached.current_branch == ""
-
-
-def test_pull_refuses_untracked_changes(cli, git):
-    repo = git.seeded("repo")
+def test_pull_refusals(cli, git):
+    repos = git.seeded_set("repo")
+    repo = repos.work
     repo.write_file("scratch.txt", "pending")
-
     cli.run("pull repo")
-
     assert cli.failed
-    assert "can't pull; pending changes" in cli.logged
+    assert stdout_lines(cli)[-1] == "can't pull: pending changes"
 
+    (repo.cwd / "scratch.txt").unlink()
+    repo.commit_file("local.txt", "local", "Local work")
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli) == ["main ↑1", "can't pull: local commits"]
 
-def test_pull_refuses_branch_with_gone_upstream(cli, git):
-    repo = git.seeded("repo")
-    repo.checkout("-b", "gone")
-    repo.push("-u", "origin", "gone")
+    # A cherry-pick that turned out empty waits for the user, the worktree clean
+    repo.run_git("reset", "--hard", "origin/main")
+    repo.checkout("-b", "other")
+    repo.commit_file("x.txt", "x", "Add x")
     repo.checkout("main")
-    repo.push("origin", "--delete", "gone")
+    repo.commit_file("x.txt", "x", "Add x again")
+    repo.run_git("cherry-pick", "other", check=False)
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli)[-1] == "can't pull: cherry-pick in progress"
+    repo.run_git("cherry-pick", "--abort")
+
+    make_gone_branch(repo, "gone")
     repo.checkout("gone")
-
     cli.run("pull repo")
-
     assert cli.failed
-    assert "can't pull; remote branch gone" in cli.logged
+    assert stdout_lines(cli)[-1] == "can't pull: remote gone"
 
-
-def test_single_pull_failure_shows_full_git_error(cli, git):
-    repo = git.seeded("repo")
-    repo.remote("set-url", "origin", "missing.git")
-
+    # Upstream rewritten: only the pull's own fetch can tell, `--ff-only` stops with nothing touched
+    repo.checkout("main")
+    repo.run_git("reset", "--hard", "origin/main")
+    head = repo.run_git("rev-parse", "HEAD")
+    repos.seed.run_git("pull")
+    repos.seed.run_git("commit", "--amend", "-m", "Rewritten")
+    repos.seed.push("--force")
     cli.run("pull repo")
-
     assert cli.failed
-    assert "git pull --rebase failed:" in cli.logged
-    assert "fatal: 'missing.git' does not appear to be a git repository" in cli.logged
-    assert "Please make sure you have the correct access rights" in cli.logged
+    assert "can't pull: diverged" in stdout_lines(cli)
+    assert "fatal: Not possible to fast-forward, aborting." in stdout_lines(cli)
+    assert repo.run_git("rev-parse", "HEAD") == head
+
+    # The pull fetched: now `mgit` knows the branch diverged
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli) == ["main ↑1 ↓1  +2", "can't pull: local commits"]
 
 
-def test_workspace_pull_failure_is_compact(cli, git):
-    source = git.seeded_set("source")
-    repo = git.clone(source.remote_url, "workspace/repo")
-    repo.remote("set-url", "origin", "missing.git")
-
-    cli.run("pull workspace")
-
-    assert cli.succeeded
-    assert "repo: main ✅ can't pull; 'missing.git' does not appear to be a git repository; was up-to-date" in cli.logged
-    assert "fatal:" not in cli.logged
-    assert "Please make sure" not in cli.logged
-
-
-def test_main_checks_out_default_branch(cli, git):
-    repo = git.init("repo")
-    repo.checkout("-b", "feature")
-
-    cli.run("m repo")
-
-    assert cli.succeeded
-    assert repo.current_branch == "main"
-
-
-def test_main_only_evaluates_cleanability_for_reported_snapshot(cli, git, monkeypatch):
-    repo = git.seeded("repo")
-    repo.checkout("-b", "feature")
-    evaluated = []
-    evaluate_cleanability = GitRefs.evaluate_cleanability
-
-    def track_evaluation(refs):
-        if not refs._cleanup_evaluated:
-            evaluated.append(refs.current)
-
-        return evaluate_cleanability(refs)
-
-    monkeypatch.setattr(GitRefs, "evaluate_cleanability", track_evaluation)
-
-    cli.run("-v main repo")
-
-    assert cli.succeeded
-    assert repo.current_branch == "main"
-    assert evaluated == ["main"]
-
-
-def test_main_prefers_main_over_master_without_remote_head(cli, git):
+def test_main(cli, git):
     repo = git.seeded("repo")
     repo.branch("master")
     repo.push("origin", "master")
-    repo.run_git("remote", "set-head", "origin", "--delete")
+    repo.run_git("remote", "set-head", "origin", "--delete")  # Without `origin/HEAD`: `main` over `master`
     repo.checkout("-b", "feature")
 
-    cli.run("m repo")
-
+    # Cleanup verdicts are computed only for the snapshot shown, after the checkout
+    cli.run("-v m repo")
     assert cli.succeeded
+    assert stdout_lines(cli) == ["main  +2✓  checked out main"]
     assert repo.current_branch == "main"
+    assert sum("--merged=" in call for call in git_calls(cli)) == 1
+
+    cli.run("m repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main  +2✓  already on default branch"]
