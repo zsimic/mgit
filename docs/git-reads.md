@@ -18,6 +18,7 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git log --name-only` (twice), `git log -p` + `git patch-id` | `Cleanup` | each commit whose `merge-tree` conflicts: see below |
 | `git merge-base`, `git commit-tree`, then the same | `Cleanup` | then, for one with more than one commit of its own (per the first `git log`): the squash check |
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
+| `git log --left-right <branch>...<upstream>`, author, dates, parents | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
 | `git rev-list --count <before>..<after>` | `Pulled` note | after a pull that moved `HEAD`, for `pulled ↓3` (or `switched to main ↓3`) |
 
 - `Head` comes from `%(HEAD)` in `for-each-ref`, not from `git status`, a worktree scan, slow in

@@ -157,9 +157,9 @@ def test_workspace_table(cli, git):  # noqa: ARG001
     ]
 
     # Long names get cut, the longest first, so that notes and problems stay readable
-    long_branch = Text("newt-pave-campaign-3342-ghe-corp")
-    rows = [("pytest-nflx-testcontainers-cloud", [Text(), Text(), Text(), long_branch, Text("can't pull: remote gone")])]
-    assert lines_of(render.workspace_table(rows), width=60) == ["pytest-nflx-testco…  newt-pave-campaig…  can't pull: remote…"]
+    long_branch = Text("bulk-upgrade-campaign-3342-final")
+    rows = [("acme-integration-test-containers", [Text(), Text(), Text(), long_branch, Text("can't pull: remote gone")])]
+    assert lines_of(render.workspace_table(rows), width=60) == ["acme-integration-t…  bulk-upgrade-camp…  can't pull: remote…"]
 
 
 def test_workspace_progress(cli, git):  # noqa: ARG001

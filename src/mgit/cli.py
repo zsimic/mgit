@@ -260,7 +260,21 @@ class CommandHelpFormatter(argparse.HelpFormatter):
         return super()._format_action(action)
 
 
-def add_command_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser], command: type[CliCommand]):
+def add_global_arguments(parser: argparse.ArgumentParser, with_defaults: bool):
+    """Options accepted before the command, and after it: there without defaults, not to override those given before it"""
+    verbose, color = (False, "auto") if with_defaults else (argparse.SUPPRESS, argparse.SUPPRESS)
+    parser.add_argument("-v", "--verbose", action="store_true", default=verbose, help="Show each git command run.")
+    parser.add_argument("--color", choices=("auto", "always", "never"), default=color, help="Control ANSI color output.")
+    parser.add_argument(
+        "--no-color", action="store_const", const="never", dest="color", default=argparse.SUPPRESS, help="Same as `--color never`."
+    )
+
+
+def add_command_parser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    command: type[CliCommand],
+    global_options: argparse.ArgumentParser,
+):
     aliases = [command.short_name] if command.short_name else []
     parser = subparsers.add_parser(
         command.command_name(),
@@ -268,6 +282,7 @@ def add_command_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         description=command.summary(),
         formatter_class=CommandHelpFormatter,
         help=command.summary(),
+        parents=[global_options],
         prog=f"mgit {command.command_name()}",
     )
     parser._action_groups[0].title = "Arguments"
@@ -280,7 +295,7 @@ def split_global_args(args: list[str]) -> tuple[list[str], list[str]]:
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg in {"--help", "-v", "--verbose", "--version"}:
+        if arg in {"--help", "-v", "--verbose", "--version", "--no-color"}:
             global_args.append(arg)
             i += 1
             continue
@@ -347,13 +362,14 @@ def main():
         description="Inspect and update git checkouts.",
         formatter_class=CommandHelpFormatter,
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="Show each git command run.")
-    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="Control ANSI color output.")
+    add_global_arguments(parser, with_defaults=True)
     parser.add_argument("--version", action="version", version=f"mgit {version('mgit')}")
+    global_options = argparse.ArgumentParser(add_help=False)
+    add_global_arguments(global_options, with_defaults=False)
     subparsers = parser.add_subparsers(dest="command", title="Commands", metavar="COMMAND")
     subparsers.required = True
     for command in COMMANDS:
-        add_command_parser(subparsers, command)
+        add_command_parser(subparsers, command, global_options)
 
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
     command = namespace.command_type.from_namespace(namespace)

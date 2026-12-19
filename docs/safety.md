@@ -9,8 +9,10 @@ It pulls only when nothing local can be affected, the user tidies up first other
 `Snapshot.pull_blocker` checks, before running anything: on a branch, with commits, with an
 upstream (which covers "no remotes") still present, no merge, rebase, cherry-pick or revert in
 progress (said before "pending changes", which come with it), no pending change (untracked
-included), no local commits ahead. Then `git pull --ff-only` (`Checkout.safe_pull()`): if the
-pull's own fetch reveals a divergence, it stops with nothing touched ("can't pull: diverged").
+included), no local commits ahead (said "amended after push", "rewritten after push", "upstream
+force-pushed" or "tangled: ..." when a `Rewrite` explains the divergence: a pull isn't the fix).
+Then `git pull --ff-only` (`Checkout.safe_pull()`): if the pull's own fetch reveals a divergence,
+it stops with nothing touched ("can't pull: diverged").
 
 ## `groom`
 

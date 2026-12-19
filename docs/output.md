@@ -17,6 +17,12 @@ terminal wins: check changes there, not only in tests.
   `HEAD`. `†` marks a branch `groom` would delete, a space away from the name so a double-click
   selects the name alone; in `groom`'s notes, `↥` after it says the branch got deleted from the
   remote too. A pull's note says how many commits it brought (`pulled ↓3`), `↓-` for none.
+- A word explains a divergence that is a rewrite (`Rewrite`): `↑1 ↓1 amended` (or `rewritten`) in
+  purple, rewritten here, `force-pushed` in teal, rewritten upstream, the count of the commits
+  replaced dim (`↓1` after `amended`): what doesn't really count. `tangled` in red, nothing dim,
+  when both sides hold commits that matter. After the sync on one checkout and in `mgit b`, first
+  of the remarks on a workspace row (its sync column stays compact). A plain divergence, no word:
+  `↑1 ↓1` says it all.
 - Ages show their most significant unit only (`13h`, `4w`), nothing under a minute; the fetch age
   only for a branch with an upstream (what a fetch updates).
 

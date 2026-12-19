@@ -16,7 +16,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from mgit.model import Change, Deleted, Pulled, Stage
+from mgit.model import Change, Deleted, Pulled, Rewrite, Stage
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -60,6 +60,13 @@ class Style:
         Change.UNTRACKED: ("?", "dim"),
         Change.CONFLICTED: ("!", "bold red"),  # Bold: needs attention, unlike a deletion
     }
+    rewrites: ClassVar[dict[Rewrite, str]] = {  # After `↑1 ↓1`: which side rewrote, local purple, remote teal
+        Rewrite.AMENDED: ahead,
+        Rewrite.REWRITTEN: ahead,
+        Rewrite.FORCE_PUSHED: behind,
+        Rewrite.TANGLED: problem,  # Red: a force-push would drop someone's commits
+    }
+    superseded = "dim"  # The count of commits a rewrite replaced: `↓1` after `amended`
     stages: ClassVar[dict[Stage, str]] = {  # Symbol color in the file lines, as git colors its letters
         Stage.STAGED: "green",
         Stage.PARTIAL: "yellow",
@@ -82,6 +89,8 @@ class Style:
             (groomed, "groomed, from the remote too"),
             (Text.assemble(("(+3", cls.note), (cls.cleanable_symbol, cls.cleanable), (")", cls.note)), "other branches, some groomable"),
             (sync_text(1, 2), "commits ahead of, behind upstream"),
+            (rewrite_text(Rewrite.AMENDED), "amended or rewritten after push, or force-pushed upstream"),
+            (rewrite_text(Rewrite.TANGLED), "rewritten on one side, new commits on the other"),
             (sync_text(gone=True), "upstream gone from the remote"),
             (changes, "files added, modified, renamed, deleted, untracked, conflicted"),
             (stages, "per file: staged, partially staged, not staged"),
@@ -131,17 +140,24 @@ def age_text(seconds: float) -> Text:
     return Text(duration(seconds), style=style)
 
 
-def sync_text(ahead: int = 0, behind: int = 0, gone: bool = False, sep: str = " ") -> Text:
-    """`↑1 ↓3`: ahead purple (local state), behind teal (remote state); `↑gone` teal"""
+def rewrite_text(rewrite: Rewrite | None) -> Text:
+    """`amended` purple (rewritten here), `force-pushed` teal (rewritten upstream), `tangled` red, after the `↑1 ↓1` they explain"""
+    return Text(rewrite.value, style=Style.rewrites[rewrite]) if rewrite else Text()
+
+
+def sync_text(ahead: int = 0, behind: int = 0, gone: bool = False, sep: str = " ", rewrite: Rewrite | None = None) -> Text:
+    """`↑1 ↓3`: ahead purple (local state), behind teal (remote state), dim when a `rewrite` superseded them; `↑gone` teal"""
     if gone:
         return Text("↑gone", style=Style.behind)
 
     parts = []
     if ahead:
-        parts.append(Text(f"↑{ahead}", style=Style.ahead))
+        local_superseded = rewrite and rewrite.local_superseded
+        parts.append(Text(f"↑{ahead}", style=Style.superseded if local_superseded else Style.ahead))
 
     if behind:
-        parts.append(Text(f"↓{behind}", style=Style.behind))
+        upstream_superseded = rewrite and rewrite.upstream_superseded
+        parts.append(Text(f"↓{behind}", style=Style.superseded if upstream_superseded else Style.behind))
 
     return Text(sep).join(parts)
 
@@ -180,13 +196,13 @@ class StatusLine:
 
     @property
     def branch(self) -> Text:
-        """Single checkout: `topic † (+2†) ↑1 ↓3`, the branch, its `†`, other branches, ahead, behind or gone"""
+        """Single checkout: `topic † (+2†) ↑1 ↓3`, the branch, its `†`, other branches, ahead, behind or gone, `amended`"""
         others = self.others
         if others:
             others = Text().append("(", style=Style.note).append_text(others).append(")", style=Style.note)
 
         mark = branch_mark(self.snapshot.refs.current)
-        return Text(" ").join(text for text in (self.head, mark, others, self.sync) if text)
+        return Text(" ").join(text for text in (self.head, mark, others, self.sync, self.rewrite) if text)
 
     @property
     def head(self) -> Text:
@@ -208,7 +224,20 @@ class StatusLine:
             if current and current.cleanup:
                 return Text()  # Its `†` says it all
 
-        return sync_text(worktree.ahead, worktree.behind, worktree.gone, sep)
+        return sync_text(worktree.ahead, worktree.behind, worktree.gone, sep, self._rewrite)
+
+    @property
+    def _rewrite(self) -> Rewrite | None:
+        """Asked only when diverged: it costs a `git log`"""
+        worktree = self.snapshot.worktree
+        current = self.snapshot.refs.current
+        if current and worktree.ahead and worktree.behind:
+            return current.rewrite
+
+    @property
+    def rewrite(self) -> Text:
+        """`amended` when diverged because one side rewrote commits the other has"""
+        return rewrite_text(self._rewrite)
 
     @property
     def others(self) -> Text:
@@ -281,7 +310,7 @@ class StatusLine:
     @property
     def cells(self) -> list[Text]:
         """One per column of a workspace row: changes, age, `†` or else sync (`↑1↓3`), branch, then notes and problems"""
-        remarks = Text("; ").join(text for text in (self.notes, self.problems) if text)
+        remarks = Text("; ").join(text for text in (self.rewrite, self.notes, self.problems) if text)
         head = Text(" ").join(text for text in (self.head, self.others) if text)
         state = branch_mark(self.snapshot.refs.current) or self._sync("")  # Compact: `↑1↓3`
         return [self.changes, self.age, state, head, remarks]
@@ -469,8 +498,9 @@ class BranchRow:
             text.append(upstream.ref.name, style=Style.note)  # Not the usual `origin/<same name>`
 
         activity = branch.activity
-        sync = sync_text(activity.ahead, activity.behind) if activity else Text()
-        return Text(" ").join(part for part in (text, sync) if part)
+        rewrite = branch.rewrite if activity and activity.ahead and activity.behind else None
+        sync = sync_text(activity.ahead, activity.behind, rewrite=rewrite) if activity else Text()
+        return Text(" ").join(part for part in (text, sync, rewrite_text(rewrite)) if part)
 
     @staticmethod
     def standing(branch: Branch) -> Text:

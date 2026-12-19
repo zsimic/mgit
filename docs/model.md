@@ -10,6 +10,7 @@ Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                                                ├─> Ref (all, by refname)
                                                ├─> Branch ─┬─> Upstream ─> Ref
                                                │           ├─> BranchActivity (lazy, `mgit b`)
+                                               │           ├─> Rewrite (lazy, when diverged)
                                                │           └─> BranchCleanup (lazy)
                                                └─> Cleanup (lazy) ─> Absorbed (per commit)
 GroomPlan(Checkout)    Report ─┬─> notes: str, Pulled, Deleted ─> DeletedBranch
@@ -33,6 +34,14 @@ GroomPlan(Checkout)    Report ─┬─> notes: str, Pulled, Deleted ─> Delete
   upstream at the same commit cost one check; nothing is written back into `Branch`.
   `Absorbed.SQUASHED` (squash, rebase or cherry-pick) shows as "squash-merged" in `mgit b`,
   `MERGED` as "merged".
+- `Branch.rewrite` explains a divergence (`↑1 ↓1`) where both sides hold the same commits, one
+  side having rewritten them: amend and rebase keep a commit's author and author date, and give it a
+  new committer date. Matching author and author date make twins, the newer committer date tells
+  who rewrote: `AMENDED` (one commit each side, same parents) or `REWRITTEN` here, `FORCE_PUSHED`
+  upstream. `TANGLED` when the side that didn't rewrite also got commits without a twin: a
+  force-push would drop them. Twins are counted (same-second commits). None without any twin (a
+  plain divergence), or when same-second committer dates can't tell a side. Callers ask only when
+  both `↑` and `↓` are non-zero: its `git log` costs nothing to an undiverged branch.
 - `Report` collects what a command says beyond the status: notes in the order added (plain text,
   or `Pulled` and `Deleted`, which name branches for the renderer to color), and `Problem`s, each
   with a `short` form (a workspace row) and a `full` one (git's whole message, for one checkout).

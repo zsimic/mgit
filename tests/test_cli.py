@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from mgit.cli import normalized_cli_args
@@ -32,6 +33,16 @@ def make_gone_branch(repo, branch, merged=True):
     repo.push("-u", "origin", branch)
     repo.push("origin", "--delete", branch)
     repo.checkout("main")
+
+
+@contextmanager
+def minutes_later(monkeypatch, minutes):
+    """Commits made in this context are dated `minutes` from now: mgit tells commits, and rewrites, apart by their dates"""
+    with monkeypatch.context() as m:
+        date = f"@{int(time.time()) + minutes * 60} +0000"
+        m.setenv("GIT_AUTHOR_DATE", date)  # `--amend` keeps the original's author date regardless
+        m.setenv("GIT_COMMITTER_DATE", date)
+        yield
 
 
 def test_command_help(cli):
@@ -216,7 +227,9 @@ def test_color_option(cli, git, monkeypatch):
     monkeypatch.setenv("FORCE_COLOR", "1")
     cli.run("repo")
     assert "\x1b[" in cli.logged.stdout
-    cli.run("--color never repo")
+    cli.run("repo --color never")  # Global options are accepted after the command too
+    assert "\x1b[" not in cli.logged.stdout
+    cli.run("--no-color repo")
     assert "\x1b[" not in cli.logged.stdout
 
 
@@ -285,7 +298,7 @@ def test_pull(cli, git):
     assert detached.current_branch == ""
 
 
-def test_pull_refusals(cli, git):
+def test_pull_refusals(cli, git, monkeypatch):
     repos = git.seeded_set("repo")
     repo = repos.work
     repo.write_file("scratch.txt", "pending")
@@ -322,7 +335,9 @@ def test_pull_refusals(cli, git):
     repo.run_git("reset", "--hard", "origin/main")
     head = repo.run_git("rev-parse", "HEAD")
     repos.seed.run_git("pull")
-    repos.seed.run_git("commit", "--amend", "-m", "Rewritten")
+    with minutes_later(monkeypatch, 1):
+        repos.seed.run_git("commit", "--amend", "-m", "Rewritten")
+
     repos.seed.push("--force")
     cli.run("pull repo")
     assert cli.failed
@@ -330,10 +345,71 @@ def test_pull_refusals(cli, git):
     assert "fatal: Not possible to fast-forward, aborting." in stdout_lines(cli)
     assert repo.run_git("rev-parse", "HEAD") == head
 
-    # The pull fetched: now `mgit` knows the branch diverged
+    # The pull fetched: now `mgit` knows the branch diverged, the same commit on both sides, rewritten upstream
     cli.run("pull repo")
     assert cli.failed
-    assert stdout_lines(cli) == ["main (+2) ↑1 ↓1", "can't pull: local commits"]
+    assert stdout_lines(cli) == ["main (+2) ↑1 ↓1 force-pushed", "can't pull: upstream force-pushed"]
+
+
+def test_rewrites(cli, git, monkeypatch):
+    repos = git.seeded_set("repo")
+    repo = repos.work
+
+    # Pushed, then amended: rewritten here
+    repo.commit_file("fix.txt", "fix", "Fix")
+    repo.push()
+    repo.add_file("fix.txt", "better fix")
+    with minutes_later(monkeypatch, 1):
+        repo.run_git("commit", "--amend", "--no-edit")
+
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli) == ["main ↑1 ↓1 amended", "can't pull: amended after push"]
+
+    # More than an amend
+    with minutes_later(monkeypatch, 2):
+        repo.commit_file("more.txt", "more", "More")
+
+    cli.run("b repo")
+    assert stdout_lines(cli)[0].startswith("main  ↑2 ↓1 rewritten")
+
+    # Someone pushed on top of the original: a force-push would drop their commit
+    repos.seed.run_git("pull")
+    with minutes_later(monkeypatch, 3):
+        repos.seed.commit_file("other.txt", "other", "Other")
+
+    repos.seed.push()
+    repo.run_git("fetch")
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli) == ["main ↑2 ↓2 tangled", "can't pull: tangled: one side rewrote what the other built on"]
+
+    # Diverged with no rewrite: no word
+    repo.run_git("reset", "--hard", "origin/main")
+    with minutes_later(monkeypatch, 4):
+        repo.commit_file("local.txt", "local", "Local")
+
+    with minutes_later(monkeypatch, 5):
+        repos.seed.commit_file("upstream.txt", "upstream", "Upstream")
+
+    repos.seed.push()
+    repo.run_git("fetch")
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli) == ["main ↑1 ↓1", "can't pull: local commits"]
+
+    # Upstream force-pushed after a local commit on top of the original: tangled the other way
+    repo.run_git("reset", "--hard", "origin/main")
+    with minutes_later(monkeypatch, 6):
+        repo.commit_file("local.txt", "local", "Local")
+
+    with minutes_later(monkeypatch, 7):
+        repos.seed.run_git("commit", "--amend", "-m", "Upstream, reworded")
+
+    repos.seed.push("--force")
+    repo.run_git("fetch")
+    cli.run("repo")
+    assert stdout_lines(cli) == ["main ↑2 ↓1 tangled"]
 
 
 def test_main(cli, git):
