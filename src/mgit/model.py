@@ -8,7 +8,7 @@ from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import batched
+from itertools import batched, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
@@ -192,6 +192,7 @@ class Cleanup:
     }
     literal: ClassVar[dict[str, str]] = {"GIT_LITERAL_PATHSPECS": "1"}  # Paths are paths, not patterns
     max_paths: ClassVar[int] = 1000  # Past this many, compare with every base commit: a command line has its limits
+    max_squash_candidates: ClassVar[int] = 8  # Bound merge-tree calls for a branch touching one frequently edited file
 
     def _verdict(self, ref: Ref, gone: bool) -> Absorbed | None:
         if ref.oid in self.merged:
@@ -206,29 +207,31 @@ class Cleanup:
             return None
 
         # A stale local tip: another checkout may have added lines before squashing and deleting the upstream.
-        if gone and self._extended(run.lines):
+        conflicts = self._conflicts(self.base.tree, run.lines) if gone else []
+        if conflicts and all(c.extended(self.git) for c in conflicts):
             return Absorbed.SQUASHED
 
-        # Conflicts, the base may have changed the same lines since: look for commits with the same patch on the base
-        return self._landed(ref)
+        # The base may have changed the same lines since. Retry the insertion check in history only if
+        # merging today would change nothing outside the conflicts (in particular, undo no clean revert).
+        return self._landed(ref, retry_extensions=bool(conflicts))
 
-    def _extended(self, merge: list[str]) -> bool:
-        """Every conflict extends the local edits, and nothing else in the merge changes the base"""
+    def _conflicts(self, base: str, merge: list[str]) -> list[Conflict]:
+        """Regular file conflicts, only when nothing else in the merge changes this base"""
         if len(merge) < 4:
-            return False
+            return []
 
         conflicts = {}
         for entries in batched(merge[1:], 3, strict=False):
             conflict = Conflict.parse(entries)
             if not conflict or conflict.path in conflicts:
-                return False
+                return []
 
             conflicts[conflict.path] = conflict
 
-        diff = self.git.run("diff", "--name-only", "--no-renames", "--ignore-submodules=none", self.base.tree, merge[0])
-        return diff.ok and set(diff.lines) == conflicts.keys() and all(c.extended(self.git) for c in conflicts.values())
+        diff = self.git.run("diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, merge[0])
+        return list(conflicts.values()) if diff.ok and set(diff.lines) == conflicts.keys() else []
 
-    def _landed(self, ref: Ref) -> Absorbed | None:
+    def _landed(self, ref: Ref, *, retry_extensions: bool) -> Absorbed | None:
         """`ref`'s commits each have an equivalent on the base (rebased, cherry-picked), or all of them as one commit
         (squash-merged): what `git cherry` tells, computing patch-ids only for base commits that may match
 
@@ -237,11 +240,11 @@ class Cleanup:
         hundred that touch some of the same files, giant ones included (another 4.5 s).
         """
         commits = self._files(f"{self.base.refname}..{ref.refname}")
-        paths = sorted(set().union(*commits.values()))
+        paths = set().union(*commits.values())
         if not paths:
             return None
 
-        pathspec = ("--", *paths) if len(paths) <= self.max_paths else ()
+        pathspec = ("--", *sorted(paths)) if len(paths) <= self.max_paths else ()
         candidates = self._files(f"{ref.refname}..{self.base.refname}", *pathspec)
 
         def landed(*file_sets: frozenset[str]) -> set[str]:
@@ -251,6 +254,19 @@ class Cleanup:
         patch_ids = self._patch_ids(*commits)
         if patch_ids and set(patch_ids.values()) <= landed(*set(commits.values())):
             return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
+
+        if retry_extensions and patch_ids:
+            # A squash finished elsewhere can touch extra files. Test the whole branch at one candidate at a time.
+            earlier = (oid for oid, files in candidates.items() if oid != self.base.oid and paths <= files)
+            for oid in islice(earlier, self.max_squash_candidates):
+                merge = self.git.run("merge-tree", "--write-tree", "--no-messages", oid, ref.oid)
+                if merge.exit_code not in (0, 1):
+                    return None
+
+                if merge.exit_code == 1:
+                    conflicts = self._conflicts(oid, merge.lines)
+                    if conflicts and all(c.extended(self.git) for c in conflicts):
+                        return Absorbed.SQUASHED
 
         if len(commits) < 2:  # A single commit was just compared on its own
             return None

@@ -28,8 +28,9 @@ worker. What it did shows as notes on the status line ("switched to main ↓3; d
    it). A clean `git merge-tree` must leave the base's tree unchanged. A change means the branch
    brings something or would undo a revert. For conflicts there are two ways to show the work landed.
    With a gone `origin` upstream and a remote base, another checkout may have added lines before
-   squashing. Every conflicting file must preserve the same edits with only extra lines inserted
-   ([git reads](./git-reads.md)), and merging the other files must leave the base unchanged.
+   squashing. Every conflict must preserve the local edits with only extra lines inserted,
+   either at the current tip or at [one earlier squash](./git-reads.md#a-squash-finished-in-another-checkout).
+   Merging the other files must leave the base unchanged both now and at the candidate squash.
    Otherwise mgit checks patch-ids for equivalent commits on the base, individually (rebase,
    cherry-pick) or as one (squash). A branch with only part of its changes on the base stays. When
    one of these per-branch reads fails, the verdict is "not absorbed": the branch stays. A failed

@@ -34,15 +34,21 @@ Every read happens on first access to the class it feeds, and its result lives a
 ## A squash finished in another checkout
 
 The last push may never have been fetched here. The squash can touch more files than the local
-tip, and even an insertion among the local lines can make `merge-tree` conflict. `Cleanup._extended`
+tip, and even an insertion among the local lines can make `merge-tree` conflict. `Cleanup._conflicts`
 compares the conflicted tree with the base to catch any other file the branch would change.
 `Conflict` uses the three blobs from Git's merge stages. Insertions alone could restore a local
 deletion, so both diffs against the ancestor must edit the same line ranges. Each range must keep
-the local additions in order, including repeats. A rewritten line needs separate patch-id evidence.
+the local additions in order, including repeats.
+
+Later edits on the base can hide that evidence. If merging today changes only the conflicted
+files, `Cleanup._landed` can repeat the check at earlier commits touching every path the branch
+touched. One commit must account for the whole branch. Only the first eight matches in `git log`
+order are tried (`max_squash_candidates`), to bound the cost for a branch touching a busy file.
 
 ## Patch-ids without `git cherry`
 
-`Cleanup._landed()` answers what `git cherry <base> <ref>` would, faster. `git cherry` computes a
+The per-commit patch-id check in `Cleanup._landed()` speeds up `git cherry <base> <ref>`'s
+comparison. `git cherry` computes a
 patch-id for every base commit the branch doesn't have: 28,469 for a branch forked 19 months ago
 in a large repo, 2.5 s, run twice by the squash check. An equivalent commit touches exactly the
 same files, so `_landed()` lists the files of the base commits touching any of the branch's

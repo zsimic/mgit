@@ -187,11 +187,14 @@ def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
     assert " patch-id " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
 
 
-@pytest.mark.parametrize("case", ["inserted", "replaced", "reordered", "restored", "unpublished", "still-published"])
+@pytest.mark.parametrize(
+    "case", ["inserted", "revised", "partial-revert", "replaced", "reordered", "restored", "unpublished", "still-published"]
+)
 def test_groom_stale_branch_finished_elsewhere(cli, git, case):
     repos = git.seeded_set()
     work, other = repos.work, repos.seed
     work.checkout("-b", "topic")
+    work.add_file("guide.md", "reviewed")
     work.commit_file("README.md", "first\nsecond", "review docs")
     work.push("-u", "origin", "topic")
 
@@ -209,6 +212,12 @@ def test_groom_stale_branch_finished_elsewhere(cli, git, case):
     other.checkout("main")
     other.run_git("merge", "--squash", "topic")
     other.commit("squash topic")
+    if case in ("revised", "partial-revert"):
+        if case == "partial-revert":
+            other.run_git("rm", "guide.md")  # Merging topic would cleanly restore the removed file
+
+        other.commit_file("README.md", "first\nextra\nrevised", "edit docs after squash")
+
     other.push("origin", "main")
     if case != "still-published":
         other.push("origin", "--delete", "topic")
@@ -218,9 +227,10 @@ def test_groom_stale_branch_finished_elsewhere(cli, git, case):
 
     cli.run("-v g work")
     assert cli.succeeded
-    if case == "inserted":
+    if case in ("inserted", "revised"):
         assert " diff --name-only " in cli.logged.stderr  # merge-tree conflicted despite the shared lines
-        assert stdout_lines(cli) == ["main  switched to main ↓1; deleted topic †"]
+        pulled = 2 if case == "revised" else 1
+        assert stdout_lines(cli) == [f"main  switched to main ↓{pulled}; deleted topic †"]
         assert not work.has_branch("topic")
 
     elif case == "still-published":
