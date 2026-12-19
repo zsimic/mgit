@@ -13,9 +13,9 @@ included, which `git branch -d` doesn't recognize as merged.
 
 Handy when:
 
-- you come back to a project, or to `~/dev`, after a while
-- your PRs get squash-merged, and local branches pile up
-- many checkouts or worktrees, yours or coding agents', leave branches behind
+- you come back to a project, or to a folder full of projects, after a while
+- your PRs get merged/squashed, and local branches pile up
+- many checkouts or worktrees leave branches behind
 
 Plain `mgit` only reads: it never fetches or changes anything. It's not a git replacement, just
 the answer without typing five git commands.
