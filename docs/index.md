@@ -3,32 +3,47 @@
 The *inside view* of the mgit repo, for people (and coding agents) working **on** it. Users want
 the [README](../README.rst), which also says what each command does.
 
-mgit is an argparse CLI with `rich` as its only runtime dependency. All of it lives in
-`src/mgit/`, in layers, each importing only from the ones before it:
+mgit is an argparse CLI with `rich` as its only runtime dependency (`runez` is test-only, for its
+`cli` fixture). All of it lives in `src/mgit/`, in layers, each importing only from the ones before
+it (a group of classes gets its own module when it forms a layer, not to cap a file's length):
 
-- `git.py` — `Git` runs git (never letting it prompt), `GitRun` is the outcome of one run,
-  `MgitError` stops a command.
-- `model.py` — what mgit knows about a checkout: `Checkout`, its `Snapshot` (refs, worktree,
-  freshness, read lazily), cleanup verdicts, `Workspace`, `GroomPlan`. The object model and its
-  git reads are described in [proposed/model.md](./proposed/model.md) and
-  [proposed/git-reads.md](./proposed/git-reads.md) until they graduate.
-- `render.py` — turns the model into `rich` output: `Style` holds every color and symbol.
+- `git.py` — `Git` runs git, never letting it prompt, see [running git](./running-git.md).
+- `model.py` — what mgit knows about a checkout, see the [object model](./model.md) and the
+  [git reads](./git-reads.md) feeding it.
+- `render.py` — turns the model into `rich` output, see [output](./output.md).
 - `cli.py` — the commands. Each one is a `CliCommand` subclass registered with `@cli_command`: its
   name comes from the class name, `short_name` is its alias, the docstring's first line its help.
   Start reading at `main()`: `normalized_cli_args()` is why a bare `mgit`, or `mgit <folder>`,
-  means `status`; `find_target()` picks one checkout or a workspace folder.
+  means `status`; `find_target()` picks one checkout or a workspace folder. A command parses
+  arguments, asks the model, prints. Most are a `FolderTargetCommand` overriding `act()`: what to
+  do to a checkout before its status is shown, run in the worker threads on a workspace.
+
+## What drives the design
+
+- **One checkout first**: its output and speed come first. A workspace overview (`mgit ~/dev`) is
+  rarer: it runs the same model in parallel, never at the expense of the single checkout.
+- **One owner per concept**: a class holds what was parsed from git and answers questions about
+  it; callers ask it rather than reach into its fields.
+- **The model knows nothing about colors or symbols**: they all live in `render.Style`.
+- **One snapshot of a checkout at a time**, dropped whole by any change made to the checkout.
+- **git never prompts**: a run that would ask for anything fails at once.
+
+Not in scope: a git library (GitPython, pygit2, ...), caching between runs, remotes other than
+`origin`.
 
 Tests drive the CLI end to end against throwaway git repos created by the fixtures in
-`tests/conftest.py`.
-
-`tox.ini` is the hub: every check is a tox environment, and the GitHub workflows only call them.
+`tests/conftest.py`, counting git calls from the `-v` output. Model tests (`tests/test_model.py`)
+cover answers the CLI output is too coarse for. `tox.ini` is the hub: every check is a tox
+environment, and the GitHub workflows only call them.
 
 ## Pages
 
 - [Contributing](./contributing.md) — local setup, running tests and checks.
-- [Design notes](./design.md) — **stale**: the code before the rewrite, replaced by
-  [proposed/git-reads.md](./proposed/git-reads.md) once it graduates.
-- [Proposed redesign](./proposed/index.md) — the rewrite, implemented on this branch: object model,
-  output, design choices, and the [plan](./proposed/plan.md) for what's left.
+- [Object model](./model.md) — the classes, what each one owns, how they collaborate.
+- [Git reads](./git-reads.md) — which git command feeds which class, laziness, invalidation.
+- [Running git](./running-git.md) — no prompts ever, Ctrl-C, error summaries, `-v`.
+- [Pull and groom](./safety.md) — the guarantees of the commands that change a checkout.
+- [Output](./output.md) — what the renderer draws, and why it looks that way.
+- [Open](./open.md) — what's left: speed, output ideas, the README.
 - [Type checker findings](./typecheck-findings.md) — what introducing multiple type checkers found
   and fixed, in the code before the rewrite (its names are gone, the lessons hold).

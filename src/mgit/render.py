@@ -1,4 +1,4 @@
-"""Turns the model's answers into `rich` renderables, see docs/proposed/output.md
+"""Turns the model's answers into `rich` renderables, see docs/output.md
 
 The model knows nothing about colors or symbols: they all live here, in `Style`.
 Paths and git messages always go in `Text` objects: never formatted into markup, where `[` would be read as a tag.
@@ -371,7 +371,7 @@ class BranchRow:
         """Against the base: how it was absorbed when it can be groomed, else commits not on the base and behind it"""
         cleanup = branch.cleanup
         if cleanup:
-            return Text("squash-merged" if cleanup.force else "merged", style=Style.cleanable)
+            return Text("squash-merged" if cleanup.squashed else "merged", style=Style.cleanable)
 
         activity = branch.activity
         if branch.is_default or not activity or activity.unmerged is None:

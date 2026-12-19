@@ -80,10 +80,6 @@ def test_errors(cli, git):
     assert cli.failed
     assert "main only supports one git checkout" in cli.logged.stderr
 
-    cli.run("groom folder")
-    assert cli.failed
-    assert "groom only supports one git checkout" in cli.logged.stderr
-
 
 def test_status_single(cli, git):
     repo = git.init("repo")
@@ -145,7 +141,7 @@ def test_verbose(cli, git):
 
     cli.run("-v b repo")
     assert cli.succeeded
-    # No `git status` for the branch list (choice 8), one more `for-each-ref` for last commits and distances
+    # No `git status` for the branch list (docs/git-reads.md), one more `for-each-ref` for last commits and distances
     assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "for-each-ref", "for-each-ref"]
     assert "%(ahead-behind:refs/remotes/origin/main)" in git_calls(cli)[1]
 

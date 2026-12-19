@@ -1,0 +1,40 @@
+# Running git
+
+Every git command goes through `Git.run()` in `src/mgit/git.py`.
+
+## git never prompts
+
+There is no use case for a prompt: one means something's up, to check with `git` directly. With 8
+fetches running at once, prompts would also interleave on the terminal. So `Git.run()` gives git:
+
+- no controlling terminal (`start_new_session=True`): ssh can't ask either, without touching the
+  user's ssh config; stdin from `/dev/null`;
+- `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `SSH_ASKPASS_REQUIRE=never`;
+- `GIT_ASKPASS` set but empty, `SSH_ASKPASS` removed: git then skips `core.askPass` and
+  `SSH_ASKPASS` too, which an IDE's terminal sets.
+
+ssh agents and credential helpers work as usual. A run that wanted to ask ("terminal prompts
+disabled" from git, "Host key verification failed" from ssh) raises `GitPrompted`, which stops the
+whole command, workspace included. A key needing a passphrase can't be told apart (ssh skips it,
+then says "Permission denied"): that one is an ordinary failure of its checkout.
+`test_git_never_prompts` runs against a local http server asking for credentials (`auth_url`).
+
+## Ctrl-C
+
+In its own session, git doesn't get the terminal's SIGINT. `Git.run()` sends it to git's process
+group (git and its ssh) as the terminal would have: git removes its lock files on SIGINT, not on
+SIGKILL, used only if git is still there 5 s later. `Git.interrupt_all()` does the same for every
+git still running, from any thread: `Workspace.run()` calls it.
+
+## Failures
+
+`GitRun.detail` is git's message in full, shown for one checkout. `GitRun.error` is the line
+saying why, for a workspace row ("Permission denied (publickey)"): it skips git's generic "Could
+not read from remote repository", "failed to push some refs" and the like (`GitRun.noise`), and
+falls back to the first meaningful line. `rich` cuts it to the row's width, no character cap.
+
+## `-v`
+
+Logs each run as `DEBUG git -C <path> <args>` on stderr, with stdlib `logging` and a plain handler
+(`cli.setup_logging()`). Not `RichHandler`: it wraps long lines at the terminal width, which breaks
+grepping them, and counting them in tests (`git_calls()` in `tests/test_cli.py`).

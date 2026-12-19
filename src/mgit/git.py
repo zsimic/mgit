@@ -1,4 +1,4 @@
-"""Running git: the bottom layer, everything else builds on it (see docs/proposed/model.md)"""
+"""Running git: the bottom layer, everything else builds on it (see docs/running-git.md)"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class MgitError(Exception):
 
 
 class GitPrompted(MgitError):
-    """git wanted to ask something: never expected (choice 18), the whole command stops, even in a workspace"""
+    """git wanted to ask something: never expected (docs/running-git.md), the whole command stops, even in a workspace"""
 
     def __init__(self, run: GitRun, path: Path):
         command = f"git -C {short_path(path)} {run.command}"
@@ -126,7 +126,7 @@ class GitRun:
 class Git:
     """Runs git commands in one checkout, logging each run at debug level (shown with `-v`)
 
-    git never prompts (choice 18): no terminal, no askpass helper, nothing on stdin. A run that wanted to ask
+    git never prompts (docs/running-git.md): no terminal, no askpass helper, nothing on stdin. A run that wanted to ask
     raises `GitPrompted`. ssh agents and git credential helpers work as usual.
     """
 

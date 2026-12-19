@@ -241,7 +241,7 @@ def test_branch_activity(cli, git, monkeypatch):  # noqa: ARG001
 
 
 def cleanup_state(refs: Refs) -> dict[str, str]:
-    """Compact view of each local branch's cleanup: `-d` or `-D`, plus `+upstream` when the upstream goes too"""
+    """Compact view of each local branch's cleanup: `merged` or `squashed`, plus `+upstream` when the upstream goes too"""
     result = {}
     for name, branch in refs.branches.items():
         cleanup = branch.cleanup
@@ -249,7 +249,7 @@ def cleanup_state(refs: Refs) -> dict[str, str]:
             result[name] = "keep"
 
         else:
-            state = "-D" if cleanup.force else "-d"
+            state = "squashed" if cleanup.squashed else "merged"
             if cleanup.upstream:
                 state += f" +{cleanup.upstream.remote}/{cleanup.upstream.branch}"
 
@@ -298,13 +298,13 @@ def test_cleanup(cli, git, caplog):  # noqa: ARG001
 
     assert cleanup_state(refs) == {
         "ahead": "keep",  # Local is squashed, but the remote got more commits since
-        "fresh": "-d",
-        "gone": "-D",  # Upstream already deleted: only the local branch goes
-        "local-up": "-d",  # A local upstream isn't deleted
+        "fresh": "merged",
+        "gone": "squashed",  # Upstream already deleted: only the local branch goes
+        "local-up": "merged",  # A local upstream isn't deleted
         "main": "keep",  # Protected
-        "merged": "-d +origin/merged",
+        "merged": "merged +origin/merged",
         "open": "keep",
-        "squashed": "-D +origin/squashed",
+        "squashed": "squashed +origin/squashed",
         "tracks-main": "keep",  # Upstream is the default branch: never deleted, so the branch is kept
     }
 
@@ -326,7 +326,7 @@ def test_cleanup(cli, git, caplog):  # noqa: ARG001
 
     # Verdicts are cached: asking again runs nothing
     caplog.clear()
-    assert cleanup_state(refs)["squashed"] == "-D +origin/squashed"
+    assert cleanup_state(refs)["squashed"] == "squashed +origin/squashed"
     assert git_calls(caplog) == []
 
     squashed = refs.branch("squashed")
@@ -353,7 +353,7 @@ def test_cleanup(cli, git, caplog):  # noqa: ARG001
     assert fresh
     assert fresh.cleanup
     assert fresh.cleanup.remote_command is None
-    assert fresh.cleanup.local_command == ("branch", "--delete", "fresh")
+    assert fresh.cleanup.local_command == ("branch", "--delete", "--force", "fresh")
 
 
 def test_cleanup_without_remote(cli, git):  # noqa: ARG001
@@ -365,11 +365,11 @@ def test_cleanup_without_remote(cli, git):  # noqa: ARG001
     refs = Refs(Git(repo.cwd))
     assert refs.cleanup
     assert refs.cleanup.base == refs.ref("refs/heads/main")  # The local default branch, without `origin`
-    assert cleanup_state(refs) == {"fresh": "-d", "main": "keep", "topic": "keep"}
+    assert cleanup_state(refs) == {"fresh": "merged", "main": "keep", "topic": "keep"}
 
     repo.run_git("merge", "--squash", "topic")
     repo.commit("Squash topic")
-    assert cleanup_state(Refs(Git(repo.cwd))) == {"fresh": "-d", "main": "keep", "topic": "-D"}
+    assert cleanup_state(Refs(Git(repo.cwd))) == {"fresh": "merged", "main": "keep", "topic": "squashed"}
 
     # Without a base, nothing is cleanable
     empty = git.init("empty", include_readme=False)
@@ -493,7 +493,7 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     assert snapshot.freshness.age is not None
     assert snapshot.freshness.age < 60
 
-    # A failed fetch drops the snapshot too, and still touches `FETCH_HEAD` (choice 13)
+    # A failed fetch drops the snapshot too, and still touches `FETCH_HEAD` (docs/git-reads.md)
     repos.work.remote("set-url", "origin", str(repos.work.cwd.parent / "no-such-repo"))
     fetch_head = repos.work.cwd / ".git" / "FETCH_HEAD"
     os.utime(fetch_head, (1000, 1000))

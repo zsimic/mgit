@@ -1,4 +1,4 @@
-"""Object model of a git checkout, see docs/proposed/model.md"""
+"""Object model of a git checkout, see docs/model.md"""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ class BranchCleanup:
     """What deleting a cleanable branch takes: its upstream (if still there), and the local branch"""
 
     name: str
-    force: bool  # Squash-merged: git can't tell it's merged, `git branch -D` is needed
+    squashed: bool  # Its changes landed under other commits (`Absorbed.SQUASHED`), rather than merged
     upstream: Upstream | None  # Upstream to delete from its remote, None when gone or local
 
     @property
@@ -179,7 +179,10 @@ class BranchCleanup:
 
     @property
     def local_command(self) -> tuple[str, ...]:
-        return ("branch", "--delete", "--force", self.name) if self.force else ("branch", "--delete", self.name)
+        """Always forced: mgit proved it absorbed into the base, `git branch -d` would check against `HEAD` instead,
+        which may be behind the base, or another branch (`groom` deletes branches whichever one is checked out)
+        """
+        return ("branch", "--delete", "--force", self.name)
 
 
 @dataclass(frozen=True)
@@ -550,7 +553,7 @@ class Snapshot:
 
     @property
     def pull_blocker(self) -> str | None:
-        """Why pulling could affect something local (choice 14), None when it can't"""
+        """Why pulling could affect something local (docs/safety.md), None when it can't"""
         refs = self.refs
         current = refs.current
         if refs.head.is_detached:
@@ -650,7 +653,7 @@ class Checkout:
         return self._change("pull", "--ff-only")
 
     def safe_pull(self, report: Report) -> bool:
-        """Pull only when nothing local can be affected (choice 14), telling whether it did; why not goes in `report`"""
+        """Pull only when nothing local can be affected (docs/safety.md), telling whether it did; why not goes in `report`"""
         blocker = self.snapshot.pull_blocker
         if blocker:
             report.problem("can't pull", blocker)
@@ -770,7 +773,7 @@ class Problem:
 
 
 class Report:
-    """What a command has to say about a checkout, beyond its status: notes, and problems (choice 9)"""
+    """What a command has to say about a checkout, beyond its status: notes, and problems (docs/model.md)"""
 
     def __init__(self) -> None:
         self.notes: list[str] = []  # In the order added
@@ -794,7 +797,7 @@ class Report:
 
 
 class GroomPlan:
-    """`mgit groom` on one checkout: everything is checked before anything changes (see docs/proposed/groom.md)"""
+    """`mgit groom` on one checkout: delete every groomable branch (see docs/safety.md)"""
 
     def __init__(self, checkout: Checkout):
         self.checkout = checkout
@@ -802,64 +805,55 @@ class GroomPlan:
     def __repr__(self):
         return f"GroomPlan({self.checkout.name})"
 
-    def check(self, report: Report) -> BranchCleanup | None:
-        """How to delete the current branch, None (with the reason in `report`) when it can't be"""
+    def cleanups(self, report: Report) -> list[BranchCleanup]:
+        """Branches to delete, the current one first: it's kept (reason in `report`) when it has pending changes"""
         snapshot = self.checkout.snapshot
-        refs = snapshot.refs
-        current = refs.current
-        if not snapshot.worktree.is_clean:
-            report.problem("can't groom", "pending changes")
-            return None
+        current = snapshot.refs.current
+        result = [cleanup for branch in snapshot.refs.branches.values() if (cleanup := branch.cleanup)]
+        if current and current.cleanup:
+            result.sort(key=lambda cleanup: cleanup.name != current.name)
+            if not snapshot.worktree.is_clean:
+                report.problem(f"can't groom {current.name}", "pending changes")
+                result.pop(0)
 
-        if not current:
-            report.problem("can't groom", "not on a branch")
-            return None
-
-        cleanup = current.cleanup
-        if cleanup:
-            return cleanup
-
-        upstream = current.upstream
-        local_absorbed = refs.cleanup and refs.cleanup.absorbed(current.ref)
-        if local_absorbed and upstream and upstream.ref:
-            report.problem("can't groom", f"{upstream.ref.name} can't be cleaned")
-
-        else:
-            report.problem("can't groom", f"{current.name} isn't merged")
-
-        return None
+        return result
 
     def run(self, report: Report):
-        """Fetch, check, then: checkout the default branch, pull it, delete the branch (upstream first)"""
+        """Fetch, get on the default branch if the current one goes, pull it, then delete each groomable branch"""
         checkout = self.checkout
         if report.failed("fetch failed", checkout.fetch()):
             return
 
         refs = checkout.snapshot.refs
         default = refs.default_branch
-        if refs.head.branch == default:
-            report.note("already on default branch")
-            return
-
-        cleanup = self.check(report)
-        if not cleanup:
-            return
-
-        if report.failed(f"can't check out {default}", checkout.checkout(default)):
-            return
-
-        report.note(f"checked out {default}")
-        if not checkout.safe_pull(report):  # Local commits on the default branch stop it here, before any deletion
-            return
-
-        run = checkout.delete(cleanup)
-        upstream = cleanup.upstream
-        if upstream and upstream.ref:
-            if run.args == cleanup.remote_command:  # Refused: someone pushed since the fetch, the local branch stays
-                report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
+        cleanups = self.cleanups(report)
+        if cleanups and cleanups[0].name == refs.head.branch:
+            if report.failed(f"can't check out {default}", checkout.checkout(default)):
                 return
 
-            report.note(f"deleted {upstream.ref.name}")
+            report.note(f"checked out {default}")
+            if not checkout.safe_pull(report):  # Local commits on the default branch stop it here, before any deletion
+                return
 
-        if not report.failed(f"can't delete {cleanup.name}", run):
-            report.note(f"deleted {cleanup.name}")
+        elif refs.head.branch == default and not checkout.snapshot.pull_blocker:
+            checkout.safe_pull(report)  # Already there: pulled when nothing local is in the way, deletions don't depend on it
+
+        deleted = []
+        for cleanup in cleanups:
+            run = checkout.delete(cleanup)
+            upstream = cleanup.upstream
+            if upstream and upstream.ref:
+                if run.args == cleanup.remote_command:  # Refused: someone pushed since the fetch, the local branch stays
+                    report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
+                    continue
+
+                deleted.append(upstream.ref.name)
+
+            if not report.failed(f"can't delete {cleanup.name}", run):
+                deleted.append(cleanup.name)
+
+        if deleted:
+            report.note(f"deleted {', '.join(deleted)}")
+
+        elif not report.notes and not report.problems:
+            report.note("nothing to groom")

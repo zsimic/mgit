@@ -92,7 +92,7 @@ class FolderTargetCommand(CliCommand, ABC):
 
     def run_multi(self, console: Console, workspace: Workspace) -> bool:
         def row(checkout: Checkout) -> tuple[list[Text], bool]:
-            # Runs in a worker thread: acting, and reading the snapshot to build the row's cells (speed.md)
+            # Runs in a worker thread: acting, and reading the snapshot to build the row's cells (docs/model.md)
             report = Report()
             self.act(checkout, report)
             return render.StatusLine(checkout.snapshot, report).cells, not report.problems
@@ -235,10 +235,9 @@ class LegendCommand(CliCommand):
 
 @cli_command
 class GroomCommand(FolderTargetCommand):
-    """Fetch, return to default branch, pull, and clean the groomed branch."""
+    """Fetch, then delete every merged branch, local and remote."""
 
     short_name = "g"
-    single_only = True
 
     def act(self, checkout: Checkout, report: Report):
         GroomPlan(checkout).run(report)
@@ -321,7 +320,7 @@ def normalized_cli_args(args: list[str]) -> list[str]:
 
 
 def setup_logging(verbose: bool):
-    """`-v` shows each git command run (choice 6), on stderr: plain lines, never wrapped, easy to grep"""
+    """`-v` shows each git command run (docs/running-git.md), on stderr: plain lines, never wrapped, easy to grep"""
     for handler in list(LOG.handlers):
         LOG.removeHandler(handler)
 
