@@ -8,11 +8,11 @@ from rich.text import Text
 from mgit import render
 from mgit.git import GitRun, MgitError
 from mgit.model import Checkout, Report
-from mgit.render import duration, StatusLine, Style
+from mgit.render import duration, StatusLine
 
 
-def rendered(renderable, width=100, color=False) -> str:
-    console = render.console(color=color, width=width)
+def rendered(renderable, width=100) -> str:
+    console = render.console(color=False, width=width)
     with console.capture() as capture:
         console.print(renderable)
 
@@ -25,10 +25,15 @@ def lines_of(renderable, width=100) -> list[str]:
 
 def test_duration():
     assert duration(0) == "0s"
-    assert duration(330) == "5m30s"
+    assert duration(330) == "5m"  # The most significant unit only
     assert duration(13 * 3600 + 59) == "13h"
-    assert duration(2 * 86400 + 180) == "2d"  # The next unit only, when not zero
-    assert duration(34 * 86400 + 7200) == "4w6d"
+    assert duration(2 * 86400 + 180) == "2d"
+    assert duration(34 * 86400 + 7200) == "4w"
+    assert duration(230 * 7 * 86400) == "4y"
+
+    # Fetch and commit ages: nothing under a minute
+    assert render.age_text(59).plain == ""
+    assert render.age_text(3600).plain == "1h"
 
 
 def test_status(cli, git):  # noqa: ARG001
@@ -52,11 +57,13 @@ def test_status(cli, git):  # noqa: ARG001
 
     checkout = Checkout(work.cwd)
     assert lines_of(render.checkout_status(checkout.snapshot)) == [
-        "feature ↑1 ↓3  +1✓ +1  +1 ~1 ?1  4w6d",
+        "feature (+2†) ↑1 ↓3  +1 ~1 ?1  4w",
         "   M README.md",
         "  A  my file.txt",
         "  ?? notes [x].txt",
     ]
+    # Workspace row: compact sync in the `†` column (either-or)
+    assert [cell.plain for cell in StatusLine(checkout.snapshot).cells] == ["+1 ~1 ?1", "4w", "↑1↓3", "feature +2†", ""]
 
     # Problems: short on the line (workspace), in full below (one checkout), notes after the segments
     report = Report()
@@ -64,28 +71,22 @@ def test_status(cli, git):  # noqa: ARG001
     run = GitRun(("fetch",), 128, "", "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n")
     assert report.failed("fetch failed", run)
     status = StatusLine(checkout.snapshot, report)
-    line = "feature ↑1 ↓3  +1✓ +1  +1 ~1 ?1  4w6d  up to date"
+    line = "feature (+2†) ↑1 ↓3  +1 ~1 ?1  4w  up to date"
     assert str(status.line()) == f"{line}  fetch failed: git@github.com: Permission denied (publickey)"
-    assert lines_of(render.checkout_status(checkout.snapshot, report))[0] == "feature ↑1 ↓3  +1✓ +1  +1 ~1 ?1  4w6d  up to date"
+    assert lines_of(render.checkout_status(checkout.snapshot, report))[0] == "feature (+2†) ↑1 ↓3  +1 ~1 ?1  4w  up to date"
     assert lines_of(render.checkout_status(checkout.snapshot, report))[-3:] == [
         "fetch failed: git@github.com: Permission denied (publickey)",
         "git@github.com: Permission denied (publickey).",
         "fatal: Could not read from remote repository.",
     ]
 
-    # Branch table: current marked, default green, upstream shown, `✓` for cleanable
+    # Branch table: current marked, upstream and sync with it, standing against the base, last commit
     assert lines_of(render.branch_table(checkout.snapshot)) == [
-        "* feature origin/main",
-        "  fresh               ✓",
-        "  main    origin/main",
-        "  open",
+        "feature  origin/main ↑1 ↓3  1 unmerged, 3 behind  Feature",  # Upstream named: not `origin/feature`
+        "fresh †                     merged                Initial commit",
+        "main     ↓3                                       Initial commit",
+        "open                        1 unmerged, 3 behind  Open",
     ]
-
-    # In color: problems red, cleanable green, current bold
-    colored = rendered(status.line(), color=True)
-    assert "\x1b[31mfetch failed" in colored
-    assert "\x1b[32m✓" in colored
-    assert "\x1b[1mfeature" in colored
 
 
 def test_status_detached_gone_unborn(cli, git):  # noqa: ARG001
@@ -95,19 +96,22 @@ def test_status_detached_gone_unborn(cli, git):  # noqa: ARG001
     work.push("origin", "--delete", "topic")
     work.run_git("fetch", "--prune")
     checkout = Checkout(work.cwd)
-    assert str(StatusLine(checkout.snapshot).line()) == "topic✓ ↑gone"  # Cleanable: nothing of its own
-    assert lines_of(render.branch_table(checkout.snapshot)) == ["  main  origin/main", "* topic ↑gone       ✓"]
+    assert str(StatusLine(checkout.snapshot).line()) == "topic †"  # Cleanable: nothing of its own, no `↑gone` needed
+    assert lines_of(render.branch_table(checkout.snapshot)) == [
+        "main                    Initial commit",
+        "topic †  ↑gone  merged  Initial commit",
+    ]
 
     oid = work.run_git("rev-parse", "HEAD")
     work.checkout("--detach")
     checkout = Checkout(work.cwd)
-    assert str(StatusLine(checkout.snapshot).line()) == f"@{oid[:7]}  +1✓"
-    assert lines_of(render.branch_table(checkout.snapshot))[0] == f"* @{oid[:7]}"
+    assert str(StatusLine(checkout.snapshot).line()) == f"@{oid[:7]} (+1†)"
+    assert lines_of(render.branch_table(checkout.snapshot))[0].split() == [f"@{oid[:7]}", "detached"]
 
     empty = git.init("empty", include_readme=False)
     checkout = Checkout(empty.cwd)
     assert str(StatusLine(checkout.snapshot).line()) == "main"
-    assert lines_of(render.branch_table(checkout.snapshot)) == ["* main"]
+    assert lines_of(render.branch_table(checkout.snapshot)) == ["main  no commits yet"]
 
 
 def test_file_lines(cli, git):  # noqa: ARG001
@@ -132,24 +136,23 @@ def test_workspace_table(cli, git):  # noqa: ARG001
     mgit = Checkout(git.init("ws/mgit").cwd)
     runez = git.init("ws/runez")
     runez.write_file("README.md", "modified")
+    done = git.init("ws/done")
+    done.checkout("-b", "done")  # Nothing of its own: cleanable
+    done.write_file("README.md", "modified")
     report = Report()
     report.problem("can't pull", "remote gone, and a reason long enough to be cut to fit the width")
     rows = [
         ("mgit", StatusLine(mgit.snapshot).cells),
         ("runez", StatusLine(Checkout(runez.cwd).snapshot, report).cells),
+        ("done", StatusLine(Checkout(done.cwd).snapshot).cells),
         ("broken", render.error_cells(MgitError("git status failed:\nfatal: not a git repository"))),
     ]
     assert lines_of(render.workspace_table(rows), width=60) == [
-        "  mgit  main",
-        " runez  main  ~1  can't pull: remote gone, and a reason lon…",
-        "broken            git status failed:",
+        "  mgit       main",  # Each kind of marker in its column: changes, (age, sync,) `†`
+        " runez  ~1   main  can't pull: remote gone, and a reason lo…",
+        "  done  ~1 † done",
+        "broken             git status failed:",
     ]
-
-
-def test_legend():
-    lines = lines_of(Style.legend())
-    assert lines[0] == "✓          cleanable branch: merged, or squash-merged"
-    assert "+ ~ - ? !  files added, modified, deleted, untracked, conflicted" in lines
 
 
 def test_markup_is_not_interpreted():

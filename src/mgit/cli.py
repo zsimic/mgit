@@ -207,7 +207,7 @@ class BranchesCommand(FolderTargetCommand):
         ok = True
         tables = workspace.run(lambda checkout: render.branch_table(checkout.snapshot, indent="  "))
         for checkout, table in zip(workspace.checkouts, tables, strict=True):
-            console.print(Text(f"{checkout.name}:", style=render.Style.current))
+            console.print(Text(f"{checkout.name}:", style=render.Style.heading))
             if isinstance(table, MgitError):
                 console.print(Text(f"  {table.message.splitlines()[0]}", style=render.Style.problem))
                 ok = False

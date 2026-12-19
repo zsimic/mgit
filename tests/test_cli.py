@@ -115,17 +115,17 @@ def test_status_branches_and_age(cli, git):
 
     cli.run("repo")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  +2✓ +1  13h"]
+    assert stdout_lines(cli) == ["main (+3†)  13h"]
 
     repo.checkout("foo")
     repo.write_file("scratch.txt", "pending")
     cli.run("repo")
     assert cli.succeeded
-    assert stdout_lines(cli)[0] == "foo✓ ↑gone  +1✓ +1  ?1  13h"
+    assert stdout_lines(cli)[0] == "foo † (+2†)  ?1  13h"  # No `↑gone` when cleanable
 
     repo.checkout("baz")
     cli.run("repo")
-    assert stdout_lines(cli)[0] == "baz ↑gone  +2✓  ?1  13h"  # Unmerged: not cleanable
+    assert stdout_lines(cli)[0] == "baz (+2†) ↑gone  ?1  13h"  # Unmerged: not cleanable
 
 
 def test_verbose(cli, git):
@@ -140,18 +140,21 @@ def test_verbose(cli, git):
     # Each git command run is shown: one `for-each-ref`, one `--merged` for all cleanup verdicts, one `status`
     cli.run("-v repo")
     assert cli.succeeded
-    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "status", "for-each-ref"]
-    assert git_calls(cli)[2].startswith("for-each-ref --merged=refs/remotes/origin/main ")
+    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "for-each-ref", "status"]
+    assert git_calls(cli)[1].startswith("for-each-ref --merged=refs/remotes/origin/main ")
 
     cli.run("-v b repo")
     assert cli.succeeded
-    assert len(git_calls(cli)) == 2  # No `git status` for the branch list (choice 8)
+    # No `git status` for the branch list (choice 8), one more `for-each-ref` for last commits and distances
+    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "for-each-ref", "for-each-ref"]
+    assert "%(ahead-behind:refs/remotes/origin/main)" in git_calls(cli)[1]
 
 
 def test_legend(cli):
     cli.run("legend")
     assert cli.succeeded
-    assert "✓          cleanable branch: merged, or squash-merged" in stdout_lines(cli)
+    assert "main       default branch" in stdout_lines(cli)
+    assert "topic †    can be groomed: merged, squash-merged or rebased" in stdout_lines(cli)
     assert "↑gone      upstream gone from the remote" in stdout_lines(cli)
 
 
@@ -176,15 +179,15 @@ def test_branches(cli, git):
     cli.run("branches repo")
     assert cli.succeeded
     assert stdout_lines(cli) == [
-        "  done        origin/done        ✓",
-        "* local-work",
-        "  main        origin/main",
-        "  remote-work origin/remote-work",
+        "done †       merged      done work",
+        "local-work   1 unmerged  local work",
+        "main                     merge done",
+        "remote-work  1 unmerged  remote work",
     ]
 
     cli.run("b -l repo")
     assert cli.succeeded
-    assert stdout_lines(cli)[4:6] == ["", "✓          cleanable branch: merged, or squash-merged"]
+    assert stdout_lines(cli)[4:6] == ["", "main       default branch"]
 
 
 def test_branches_workspace_and_unborn(cli, git):
@@ -195,26 +198,30 @@ def test_branches_workspace_and_unborn(cli, git):
 
     cli.run("-v branches workspace")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["one:", "  * main", "two:", "    main", "  * topic"]
+    assert stdout_lines(cli) == [
+        "one:",
+        "  main  no commits yet",
+        "two:",
+        "  main               Initial commit",
+        "  topic  1 unmerged  topic work",
+    ]
     assert "symbolic-ref --short HEAD" in git_calls(cli)  # Unborn branch
 
 
-def test_colors(cli, git):
-    repo = git.seeded("repo")
-    repo.checkout("-b", "topic")
-
+def test_color_option(cli, git, monkeypatch):
+    # Whether there is color at all, not which colors: those get tweaked
+    git.init("repo")
     cli.run("repo")
     assert "\x1b[" not in cli.logged.stdout  # Not a terminal
-
     cli.run("--color always repo")
-    assert "\x1b[1mtopic\x1b[0m\x1b[32m✓\x1b[0m" in cli.logged.stdout  # Current branch bold, cleanable green
+    assert "\x1b[" in cli.logged.stdout
 
-    cli.run("--color always b repo")
-    assert "\x1b[1;32mmain" not in cli.logged.stdout  # `main` isn't the current branch: green, not bold
-    assert "\x1b[32mmain" in cli.logged.stdout
-
-    cli.run("--color always nope")
-    assert "\x1b[31mNo folder" in cli.logged.stderr
+    # `--color auto` (the default) colors on a terminal: `rich` honors FORCE_COLOR only in auto mode
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    cli.run("repo")
+    assert "\x1b[" in cli.logged.stdout
+    cli.run("--color never repo")
+    assert "\x1b[" not in cli.logged.stdout
 
 
 def test_fetch(cli, git, auth_url):
@@ -231,7 +238,7 @@ def test_fetch(cli, git, auth_url):
     assert cli.succeeded
     assert stdout_lines(cli) == ["main ↓3"]
 
-    # A failed fetch: in full for one checkout, short on a workspace row, red, exit code 1
+    # A failed fetch: in full for one checkout, short on a workspace row, exit code 1
     repos.work.remote("set-url", "origin", "missing.git")
     cli.run("f repo")
     assert cli.failed
@@ -239,9 +246,9 @@ def test_fetch(cli, git, auth_url):
     assert "fatal: 'missing.git' does not appear to be a git repository" in stdout_lines(cli)
     assert "Please make sure you have the correct access rights" in stdout_lines(cli)
 
-    cli.run("--color always f .")
+    cli.run("f .")
     assert cli.failed
-    assert "\x1b[31mfetch failed: 'missing.git' does not appear" in cli.logged.stdout
+    assert "fetch failed: 'missing.git' does not appear" in cli.logged.stdout
     assert "Please make sure" not in cli.logged.stdout
 
     # git asking questions stops everything
@@ -267,7 +274,7 @@ def test_pull(cli, git):
 
     cli.run("workspace")
     assert cli.succeeded
-    assert stdout_lines(cli)[2] == "      foo  main ↓1"
+    assert stdout_lines(cli)[2] == "      foo  ↓1 main"
 
     # Problems: short, on the checkout's row, and the exit code says something went wrong
     cli.run("pull workspace")
@@ -277,7 +284,7 @@ def test_pull(cli, git):
     assert lines[1].startswith(" detached  @")
     assert lines[1].endswith("can't pull: HEAD detached")
     assert lines[2] == "      foo  main      pulled"
-    assert lines[3] == "no-remote  main      can't pull: no upstream"
+    assert lines[3] == "no-remote  main      can't pull: no upstream"  # No upstream: no fetch age
     assert foo.run_git("rev-parse", "HEAD") == foo.run_git("rev-parse", "origin/main")
     assert detached.current_branch == ""
 
@@ -330,7 +337,7 @@ def test_pull_refusals(cli, git):
     # The pull fetched: now `mgit` knows the branch diverged
     cli.run("pull repo")
     assert cli.failed
-    assert stdout_lines(cli) == ["main ↑1 ↓1  +2", "can't pull: local commits"]
+    assert stdout_lines(cli) == ["main (+2) ↑1 ↓1", "can't pull: local commits"]
 
 
 def test_main(cli, git):
@@ -343,10 +350,10 @@ def test_main(cli, git):
     # Cleanup verdicts are computed only for the snapshot shown, after the checkout
     cli.run("-v m repo")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  +2✓  checked out main"]
+    assert stdout_lines(cli) == ["main (+2†)  checked out main"]
     assert repo.current_branch == "main"
     assert sum("--merged=" in call for call in git_calls(cli)) == 1
 
     cli.run("m repo")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  +2✓  already on default branch"]
+    assert stdout_lines(cli) == ["main (+2†)  already on default branch"]

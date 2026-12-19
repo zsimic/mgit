@@ -1,13 +1,13 @@
 # Speed
 
 `mgit f` exists because fetching is slow: plain `mgit` shows what the last fetch saw, and the
-stale note (`⌛` past 12h) only warns that nobody fetched in a while, so the picture may be old.
+fetch age (orange past 12h) only warns that nobody fetched in a while, so the picture may be old.
 Ideally, plain `mgit` would just show current information.
 
 ## Measured
 
-On `~/dev/nfpy` (71 checkouts). Today every workspace command handles one checkout after the
-other.
+On `~/dev/nfpy` (71 checkouts), with the code before the rewrite, which handled one checkout after
+the other. Workspace runs are parallel now (option 1): to measure again.
 
 | Command | Time | Git calls |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ other.
    so threads suffice), rows printed in name order. Fetch should drop to a few seconds, bounded by
    the slowest remote; status well under a second. Needs a concurrency cap to stay polite with the
    git server and ssh connection limits: `Workspace.run()` does this, 8 at a time
-   (`Workspace.max_workers`), to measure once the commands use it.
+   (`Workspace.max_workers`). Done, to measure.
 2. **Plain `mgit` fetches what's stale**: in parallel, only checkouts whose last fetch is older than
    a threshold, within a time budget; a checkout that didn't make it shows its old data, marked as
    such. `mgit f` becomes "fetch everything now" instead of a necessity.
@@ -28,8 +28,8 @@ other.
    behind for stale checkouts, so the *next* run is fresh (async shell prompts do this). Never
    waits, but its output lags one run, and processes outlive the command.
 
-Suggested: 1 first (no behavior change), then 2 with a short budget ([choice 15](./decisions.md),
-still open).
+Suggested: 1 first (no behavior change, done), then 2 with a short budget
+([choice 15](./decisions.md), still open).
 
 One checkout is the main use case ([choice 17](./decisions.md)): workspace speed matters, but
 second.

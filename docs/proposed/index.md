@@ -1,8 +1,9 @@
 # Proposed: a rewrite around a simple object model
 
 Working notes for rewriting `src/mgit/` around a small model of classes, to iterate on across
-sessions. **Nothing here is implemented yet**: the [parent docs](../index.md) describe the code as
-it is. Progress is tracked in the [plan](./plan.md).
+sessions. **Implemented**: the pages describe the code as it is, except [today](./today.md) (the
+code before the rewrite), [speed](./speed.md) (measured on the old code, still open) and the ideas
+not adopted yet in [output](./output.md). What's left is in the [plan](./plan.md).
 
 ## Goals
 
@@ -14,7 +15,7 @@ it is. Progress is tracked in the [plan](./plan.md).
 - `runez` leaves the runtime (tests keep it): `rich` for output, plain Python elsewhere.
 - One snapshot of the checkout at a time, dropped whole by any change made to the checkout.
 - git never prompts: a run that would ask for anything fails at once, reported like any failure.
-- CLI commands parse arguments, ask the model, print. `groom`'s checks move into a plan object.
+- CLI commands parse arguments, ask the model, print. `groom`'s checks live in a plan object.
 - [`groom` keeps its guarantees](./groom.md). The other commands and the output are open to
   improvement: see [output](./output.md).
 
@@ -35,7 +36,7 @@ plan is done.
 - [Git reads](./git-reads.md) — which git command feeds which class, laziness, invalidation.
 - [Groom](./groom.md) — the guarantees the rewrite keeps.
 - [Output](./output.md) — what `rich` makes possible, ideas to pick from.
-- [Symbols](./symbols.md) — neutral candidates to replace today's emoji.
+- [Symbols](./symbols.md) — the neutral symbols that replaced the emoji.
 - [Speed](./speed.md) — measurements, and how plain `mgit` could show current information.
 - [Design choices](./decisions.md) — the current answer to each design question.
 - [Bugs](./bugs.md) — misbehavior found in today's code, and the scratch cases to turn into tests.

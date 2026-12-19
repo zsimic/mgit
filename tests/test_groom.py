@@ -36,22 +36,6 @@ def make_cleanable_remote_branch(work, branch="published", squash=False):
     work.checkout(branch)
 
 
-def test_groom_deletes_stale_tracked_branch(cli, git):
-    work = git.seeded("work")
-    make_stale_tracked_branch(work)
-
-    cli.run("g work")
-    assert cli.succeeded
-    assert stdout_lines(cli) == ["main  checked out main; up to date; deleted stale"]
-    assert work.current_branch == "main"
-    assert not work.has_branch("stale")
-
-    # 2nd groom: on the default branch, only fetches
-    cli.run("g work")
-    assert cli.succeeded
-    assert stdout_lines(cli) == ["main  already on default branch"]
-
-
 def test_groom_only_deletes_the_branch_being_groomed(cli, git):
     work = git.seeded("work")
     make_stale_tracked_branch(work, branch="leave-me")
@@ -60,13 +44,14 @@ def test_groom_only_deletes_the_branch_being_groomed(cli, git):
 
     cli.run("g work")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  +1✓  checked out main; up to date; deleted clean-me"]
+    assert stdout_lines(cli) == ["main (+1†)  checked out main; up to date; deleted clean-me"]
+    assert work.current_branch == "main"
     assert not work.has_branch("clean-me")
     assert work.has_branch("leave-me")
 
     cli.run("g work")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  +1✓  already on default branch"]
+    assert stdout_lines(cli) == ["main (+1†)  already on default branch"]
     assert work.has_branch("leave-me")
 
 
@@ -102,6 +87,98 @@ def test_groom_deletes_cleanable_current_remote_branch(cli, git, squash):
     assert work.current_branch == "main"
     assert not work.has_branch("published")
     assert not work.run_git("ls-remote", "--heads", "origin", "refs/heads/published")
+
+
+def make_absorbed_branch_that_main_changed_since(work, how, gone=False):
+    """Branch `topic`, 2 commits, landed on main `how`, then main changed the same lines: `merge-tree` conflicts"""
+    work.checkout("-b", "topic")
+    work.commit_file("topic.txt", "first", "topic 1")
+    work.commit_file("topic.txt", "second", "topic 2")
+    work.push("-u", "origin", "topic")
+    work.checkout("main")
+    if how == "squash":
+        work.run_git("merge", "--squash", "topic")
+        work.commit("squash topic")
+
+    else:  # Each commit, as a rebase-merge would; "partial": only the first one
+        work.run_git("cherry-pick", "topic~1")
+        if how != "partial":
+            work.run_git("cherry-pick", "topic")
+
+    work.commit_file("topic.txt", "revised", "revise topic")
+    work.push("origin", "main")
+    if gone:
+        work.push("origin", "--delete", "topic")
+
+    work.checkout("topic")
+
+
+def loose_objects(work) -> str:
+    return work.run_git("count-objects").split(",")[0]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
+    work = git.seeded(f"work-{gone}")
+    make_absorbed_branch_that_main_changed_since(work, "squash", gone=gone)
+
+    cli.run(f"-v s {work.cwd.name}")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
+    assert " commit-tree " in str(cli.logged)  # Squash check, with a throwaway commit...
+    objects = loose_objects(work)
+    cli.run(f"s {work.cwd.name}")
+    assert loose_objects(work) == objects  # ... the same one on every run
+
+    cli.run(f"g {work.cwd.name}")
+    assert cli.succeeded
+    deleted = "deleted topic" if gone else "deleted origin/topic; deleted topic"
+    assert stdout_lines(cli) == [f"main  checked out main; up to date; {deleted}"]
+    assert not work.has_branch("topic")
+    assert not work.run_git("ls-remote", "--heads", "origin", "refs/heads/topic")
+
+
+def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
+    work = git.seeded("work")
+    make_absorbed_branch_that_main_changed_since(work, "rebase", gone=True)
+
+    cli.run(f"-v s {work.cwd.name}")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["topic †"]
+    assert " commit-tree " not in str(cli.logged)  # Each commit has its equivalent: no squash check needed
+
+    cli.run(f"g {work.cwd.name}")
+    assert cli.succeeded
+    assert not work.has_branch("topic")
+
+
+def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
+    # The squash commit is on main, its revert too: a clean merge that brings the changes back, nothing to groom
+    work = git.seeded("work")
+    make_cleanable_remote_branch(work, branch="topic", squash=True)
+    work.checkout("main")
+    work.run_git("revert", "--no-edit", "HEAD")
+    work.push("origin", "main")
+    work.push("origin", "--delete", "topic")
+    work.checkout("topic")
+
+    cli.run(f"-v s {work.cwd.name}")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["topic ↑gone"]
+    assert " cherry " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
+
+
+def test_groom_keeps_partially_landed_branch(cli, git):
+    work = git.seeded("work")
+    make_absorbed_branch_that_main_changed_since(work, "partial", gone=True)
+
+    cli.run(f"s {work.cwd.name}")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["topic ↑gone"]
+
+    cli.run(f"g {work.cwd.name}")
+    assert cli.failed
+    assert work.has_branch("topic")
 
 
 def test_groom_does_not_delete_remote_branch_that_advanced_after_fetch(cli, git, monkeypatch):

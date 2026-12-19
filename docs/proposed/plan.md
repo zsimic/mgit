@@ -8,52 +8,39 @@ proposal now is (no history to keep).
 The rewrite as a checklist: check a box when the step is merged, and [graduate](./index.md) its
 docs at the same time. Numbers in parentheses point to [design choices](./decisions.md).
 
-## Next step: docs and README
+## Where things stand
 
-The commands run on the model now, the old code is gone: `src/mgit/git.py` (`Git`, the bottom
-layer), `model.py`, `render.py`, `cli.py`. Boxes get checked once merged.
+Everything below marked "Done" is implemented on the `reviewed-design` branch, with tests: the
+commands run on the model, the old code is gone. Boxes get checked once merged. The output was
+fine-tuned on real checkouts since: `†` for groomable branches, columns on workspace rows, a richer
+`mgit b`, single-unit ages (see [output](./output.md)).
 
-[design.md](../design.md) and [today](./today.md) still describe the deleted code, and the README
-shows the old output: next is the wrap up below (README, docs graduated), with the
-[output](./output.md) ideas picked along the way. [Speed](./speed.md) comes after, measured on the
-new code.
-
-## Before switching the commands over
-
-- [ ] CLI tests rewritten for the new output, git calls counted from `-v`, a seam for the
-      [groom](./groom.md) race test (12). Done: `tests/test_cli.py`, `tests/test_groom.py`.
+Next: the wrap up below (scratch cases checked against the tests, README, docs graduated). [design.md](../design.md) and [today](./today.md)
+still describe the deleted code, and the README shows the old output. [Speed](./speed.md) comes
+after, measured on the new code.
 
 ## Model
 
-- [ ] `Git`: runs commands, error summary, debug log of each run (6). In progress: `Git`, `GitRun`
-      (outcome of one run: output, short `error`, full `detail`) and `MgitError` are in `model.py`,
-      tested in `tests/test_model.py`. git never prompts, `GitPrompted` stops everything, Ctrl-C
-      passed on to git (18).
+- [ ] `Git`, `GitRun`, `MgitError` in `git.py`: git never prompts, `GitPrompted` stops everything,
+      Ctrl-C passed on to git (6, 18). Done.
 - [ ] `Refs`, `Ref`, `Head`, `Branch`, `Upstream` (8, 10): one `for-each-ref`, upstream resolved
-      through `%(upstream)`. In progress: in `model.py`, tested in `tests/test_model.py`
-      ([bug 4](./bugs.md) fixed).
-- [ ] `Cleanup`, `BranchCleanup`: verdict per ref, cached, `--merged` once per snapshot. In progress:
-      in `model.py`, tested in `tests/test_model.py`.
-- [ ] `Worktree`, `FileChange`: typed entries, paths with spaces intact ([bug 1](./bugs.md)), gone
-      upstream known ([bug 3](./bugs.md)). In progress: in `model.py`, tested in
-      `tests/test_model.py`.
-- [ ] `Freshness`, `Snapshot`, `Checkout`: one invalidation rule (13). In progress: in `model.py`,
-      tested in `tests/test_model.py`.
+      through `%(upstream)` ([bug 4](./bugs.md) fixed). `BranchActivity` for `mgit b`. Done.
+- [ ] `Cleanup`, `BranchCleanup`: verdict per ref, cached, `--merged` once per snapshot, squash and
+      rebase merges recognized even when the base changed the same lines since (`git cherry`). Done.
+- [ ] `Worktree`, `FileChange`: paths with spaces intact ([bug 1](./bugs.md)), gone upstream known
+      ([bug 3](./bugs.md)). Done.
+- [ ] `Freshness`, `Snapshot`, `Checkout`: one invalidation rule (13). Done.
 - [ ] `Workspace`: linked worktrees and submodules recognized ([bug 2](./bugs.md)), checkouts run
-      in parallel ([speed](./speed.md), 15). In progress: in `model.py`, tested in
-      `tests/test_model.py`.
+      in parallel ([speed](./speed.md), 15). Done.
 
 ## Output and commands
 
-- [ ] Rendering with `rich` (3, 9, 16): `Style`, status line, branch list, legend, `Report`.
-      Done: `render.py` (tested in `tests/test_render.py`), `Report` and `Problem` in `model.py`.
-- [ ] Thin commands, `--color` and `-v` wired to the console (6, 7); conservative `pull` (14).
-      Workspace rows built inside `Workspace.run()`'s workers, printed by the main thread
-      ([speed](./speed.md)). A failed fetch always in red: full for one checkout, short on a
-      workspace row (7). `main()` prints `MgitError` in red and exits (4). Done: `cli.py`, the
-      old code deleted, `Git` moved to `git.py`.
-- [ ] `GroomPlan`, keeping every [groom](./groom.md) guarantee. Done, in `model.py`.
-- [ ] Pick the [output](./output.md) ideas to adopt, and adopt them.
+- [ ] Rendering with `rich` (3, 9, 16): `Style`, status line, workspace table, branch list, legend.
+      Done: `render.py`.
+- [ ] Thin commands, `--color` and `-v` wired to the console (6, 7); conservative `pull` (14); CLI
+      tests counting git calls from `-v` (12). Done: `cli.py`, `tests/test_cli.py`.
+- [ ] `GroomPlan`, keeping every [groom](./groom.md) guarantee, the race test included. Done.
+- [ ] Pick the [output](./output.md) ideas to adopt, and adopt them. Mostly done: two ideas left.
 - [ ] Settle [speed](./speed.md) (15): measure, then decide on an automatic fetch of stale
       checkouts.
 

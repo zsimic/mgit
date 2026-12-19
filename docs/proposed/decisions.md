@@ -15,7 +15,7 @@ them when the code shows a better way, and add new ones as they come up.
    catching `SystemExit`.
 5. **`runez` is test-only**: in the `test` dependency group of `pyproject.toml`, tests keep its
    `cli` fixture. The runtime has small helpers instead (paths shown with `~`, durations like
-   `4w6d`, plural).
+   `4w`, plural).
 6. **`-v`** logs each git command run, which documents what each operation does: stdlib `logging`,
    a plain handler on stderr (`DEBUG git -C <path> <args>`), leaving room for more `LOG.debug()`
    lines beyond git runs. Not `RichHandler`: it wraps long lines at the terminal width, which breaks
@@ -28,9 +28,9 @@ them when the code shows a better way, and add new ones as they come up.
 8. **`Head` lives in `Refs`** (`%(HEAD)`, `symbolic-ref` on an unborn branch), so `mgit b` never
    runs `git status`.
 9. **`Report`**: notes in the order added, and problems (`Problem`: what failed, a short reason,
-   git's full message if any), each with a short form ("can't pull: remote gone") and a full one. One checkout shows problems on their own
-   lines, detail included; a workspace shows the short form in red on the checkout's line. The
-   exit code is non-zero when any checkout had a problem.
+   git's full message if any), each with a short form ("can't pull: remote gone") and a full one.
+   One checkout shows problems on their own lines, detail included; a workspace shows the short
+   form in red on the checkout's line. The exit code is non-zero when any checkout had a problem.
 10. **One remote**: `origin`, a constant on `Refs` (default branch, cleanup base, remote cleanup
     eligibility). No multi-remote support.
 11. **Modules**: `git.py` (`Git`), `model.py` (`Checkout` … `Workspace`, `GroomPlan`), `render.py`,
@@ -45,7 +45,7 @@ them when the code shows a better way, and add new ones as they come up.
     fetch was last attempted, not that it worked. Fetch age shows only for checkouts with an
     upstream, and the failing run reports "fetch failed". To check: whether a failed fetch leaves
     `FETCH_HEAD` empty, which would let later runs flag it too. A clone has no `FETCH_HEAD` until
-    its first fetch: "never fetched" counts as stale (today's fallback to `HEAD`'s mtime is gone, it
+    its first fetch: "never fetched" shows no age (today's fallback to `HEAD`'s mtime is gone, it
     changes with every checkout). A linked worktree counts fetches run from the main checkout too.
 14. **`pull` is conservative**: it pulls only when nothing local can be affected, the user tidies
     up first otherwise. Checked from the snapshot before running anything (`Snapshot.pull_blocker`),

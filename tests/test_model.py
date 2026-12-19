@@ -12,6 +12,7 @@ import pytest
 from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
 from mgit.model import (
     Absorbed,
+    BranchActivity,
     Change,
     Checkout,
     FileChange,
@@ -213,6 +214,32 @@ def test_refs_empty_repo(cli, git):  # noqa: ARG001
     assert refs.base is None
 
 
+def test_branch_activity(cli, git, monkeypatch):  # noqa: ARG001
+    assert BranchActivity.parse("10", "[ahead 1, behind 2]", "3 4", "a\tb") == BranchActivity(10, "a\tb", 1, 2, 3, 4)
+    assert BranchActivity.parse("10", "[gone]", "", "subject") == BranchActivity(10, "subject")
+    assert BranchActivity.parse("10", "[behind 5]", "0 5", "") == BranchActivity(10, "", 0, 5, 0, 5)
+
+    work = git.seeded("work")
+    work.checkout("-b", "topic")
+    work.commit_file("topic.txt", "topic", "Topic\twork")
+    refs = Refs(Git(work.cwd))
+    topic = refs.branch("topic")
+    assert topic
+    assert topic.activity
+    assert topic.activity.subject == "Topic\twork"
+    assert (topic.activity.ahead, topic.activity.unmerged, topic.activity.base_behind) == (0, 1, 0)
+
+    # Older git, without `%(ahead-behind:)`: no distance from the base, the rest still shows
+    real = Refs._activity_run
+    monkeypatch.setattr(Refs, "_activity_run", lambda self, distance: real(self, "%(no-such-atom)" if distance else ""))
+    refs = Refs(Git(work.cwd))
+    topic = refs.branch("topic")
+    assert topic
+    assert topic.activity
+    assert topic.activity.subject == "Topic\twork"
+    assert topic.activity.unmerged is None
+
+
 def cleanup_state(refs: Refs) -> dict[str, str]:
     """Compact view of each local branch's cleanup: `-d` or `-D`, plus `+upstream` when the upstream goes too"""
     result = {}
@@ -284,9 +311,18 @@ def test_cleanup(cli, git, caplog):  # noqa: ARG001
     # One `--merged`, one `merge-tree` per distinct commit it didn't list: `squashed` and its upstream share theirs
     calls = git_calls(caplog)[1:]
     assert calls[0] == "for-each-ref --merged=refs/remotes/origin/main --format=%(objectname) refs/heads/ refs/remotes/"
-    merge_trees = sorted(c.split()[-1] for c in calls[1:])
-    assert all(c.startswith("merge-tree --write-tree --no-messages refs/remotes/origin/main ") for c in calls[1:])
-    assert merge_trees == ["refs/heads/ahead", "refs/heads/gone", "refs/heads/open", "refs/heads/squashed", "refs/remotes/origin/ahead"]
+    by_command: dict[str, list[str]] = {}
+    for call in calls[1:]:
+        by_command.setdefault(call.split()[0], []).append(call.split()[-1])
+
+    assert sorted(by_command["merge-tree"]) == [
+        "refs/heads/ahead",
+        "refs/heads/gone",
+        "refs/heads/open",
+        "refs/heads/squashed",
+        "refs/remotes/origin/ahead",
+    ]
+    assert list(by_command) == ["merge-tree"]  # No conflicts: no `git cherry` needed
 
     # Verdicts are cached: asking again runs nothing
     caplog.clear()
@@ -365,24 +401,6 @@ def test_worktree_gone_upstream_and_spaces(cli, git, caplog):  # noqa: ARG001
     assert (worktree.ahead, worktree.behind) == (0, 0)
 
 
-def test_worktree_ahead_behind(cli, git):  # noqa: ARG001
-    repos = git.seeded_set()
-    for i in range(2):
-        repos.seed.commit_file(f"s{i}.txt", "s", f"Seed {i}")
-
-    repos.seed.push()
-    work = repos.work
-    work.commit_file("w.txt", "w", "Work")
-    work.run_git("fetch")
-    worktree = Worktree(Git(work.cwd))
-    assert worktree.is_clean
-    assert worktree.counts == {}
-    assert worktree.upstream == "origin/main"
-    assert not worktree.gone
-    assert worktree.ahead_behind == (1, 2)
-    assert (worktree.ahead, worktree.behind) == (1, 2)
-
-
 def test_worktree_changes(cli, git):  # noqa: ARG001
     repo = git.init("repo")
     for name in ("conflict.txt", "edited.txt", "gone.txt", "old name.txt", "staged then gone.txt"):
@@ -455,7 +473,7 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     snapshot = checkout.snapshot
     assert git_calls(caplog) == []
     assert snapshot.freshness == Freshness(None)  # A fresh clone has no `FETCH_HEAD`
-    assert snapshot.freshness.is_stale
+    assert snapshot.freshness.age is None
     assert snapshot.refs is snapshot.refs
     assert snapshot.worktree is snapshot.worktree
     assert checkout.snapshot is snapshot
@@ -472,8 +490,8 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     assert checkout.snapshot is not snapshot
     snapshot = checkout.snapshot
     assert snapshot.worktree.behind == 3
-    assert snapshot.freshness.fetched_at
-    assert not snapshot.freshness.is_stale
+    assert snapshot.freshness.age is not None
+    assert snapshot.freshness.age < 60
 
     # A failed fetch drops the snapshot too, and still touches `FETCH_HEAD` (choice 13)
     repos.work.remote("set-url", "origin", str(repos.work.cwd.parent / "no-such-repo"))
@@ -487,15 +505,14 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     repos.work.remote("set-url", "origin", repos.remote_url)
 
     # Freshness is re-read with each snapshot
-    long_ago = time.time() - Freshness.stale_after - 60
+    long_ago = time.time() - 13 * 3600
     os.utime(fetch_head, (long_ago, long_ago))
     assert checkout.snapshot.freshness.fetched_at != fetch_head.stat().st_mtime  # Still the old snapshot
     checkout.checkout("main")
     freshness = checkout.snapshot.freshness
     assert freshness.fetched_at == fetch_head.stat().st_mtime
     assert freshness.age
-    assert freshness.age > Freshness.stale_after
-    assert freshness.is_stale
+    assert freshness.age > 13 * 3600 - 60
 
     # Pull fast-forwards, and drops the snapshot
     snapshot = checkout.snapshot

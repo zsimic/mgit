@@ -10,7 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING, TypeVar
 
-from mgit.git import Git, GitPrompted, MgitError, short_path
+from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -87,7 +87,7 @@ class Absorbed(enum.Enum):
     """How a ref's commits made it into the cleanup base"""
 
     MERGED = "merged"  # Reachable from the base: `git branch -d` agrees
-    SQUASHED = "squashed"  # Merging it into the base would change nothing: squash-merged (or cherry-picked)
+    SQUASHED = "squashed"  # Its changes are on the base under other commits: squash-merged, rebased, cherry-picked
 
 
 class Cleanup:
@@ -114,14 +114,52 @@ class Cleanup:
 
         return self._verdicts[ref.oid]
 
+    # Fixed identity and dates: the throwaway commit of `_squash_landed()` is the same object on every run
+    squash_env: ClassVar[dict[str, str]] = {
+        "GIT_AUTHOR_NAME": "mgit",
+        "GIT_AUTHOR_EMAIL": "mgit@localhost",
+        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00+0000",
+        "GIT_COMMITTER_NAME": "mgit",
+        "GIT_COMMITTER_EMAIL": "mgit@localhost",
+        "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+0000",
+    }
+
     def _verdict(self, ref: Ref) -> Absorbed | None:
         if ref.oid in self.merged:
             return Absorbed.MERGED
 
-        # Squash-merged: a merge that would leave the base's tree as it is (exit 1 on conflicts)
+        # Squash-merged: a merge that would leave the base's tree as it is
         run = self.git.run("merge-tree", "--write-tree", "--no-messages", self.base.refname, ref.refname)
-        if run.ok and run.lines == [self.base.tree]:
+        if run.ok:  # A clean merge changing the base's tree: `ref` brings something (or the base reverted it)
+            return Absorbed.SQUASHED if run.lines == [self.base.tree] else None
+
+        if run.exit_code != 1:  # 1: conflicts, anything else is an error
+            return None
+
+        # Conflicts, the base may have changed the same lines since: compare patch-ids, `-` marks an equivalent commit
+        cherry = self.git.run("cherry", self.base.refname, ref.refname)
+        if not cherry.ok or not cherry.lines:
+            return None
+
+        if all(line.startswith("-") for line in cherry.lines):
+            return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
+
+        if len(cherry.lines) > 1 and self._squash_landed(ref):
             return Absorbed.SQUASHED
+
+    def _squash_landed(self, ref: Ref) -> bool:
+        """All of `ref`'s changes since its fork point, as one commit, have an equivalent on the base"""
+        fork = self.git.run("merge-base", self.base.refname, ref.refname)
+        if not fork.ok:
+            return False
+
+        message = "mgit squash check"
+        squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
+        if not squashed.ok:
+            return False
+
+        cherry = self.git.run("cherry", self.base.refname, squashed.output)
+        return cherry.ok and cherry.output.startswith("-")
 
 
 @dataclass(frozen=True)
@@ -143,6 +181,33 @@ class BranchCleanup:
     @property
     def local_command(self) -> tuple[str, ...]:
         return ("branch", "--delete", "--force", self.name) if self.force else ("branch", "--delete", self.name)
+
+
+@dataclass(frozen=True)
+class BranchActivity:
+    """What `mgit b` shows of a branch beyond its refs: last commit, sync with upstream, distance from the base"""
+
+    committed_at: float  # Last commit, epoch seconds
+    subject: str  # Last commit's subject line
+    ahead: int = 0  # Commits not on its upstream
+    behind: int = 0  # Upstream commits not on it
+    unmerged: int | None = None  # Commits not on the cleanup base, None when unknown (no base, or git older than 2.41)
+    base_behind: int | None = None  # Base commits not on it
+
+    @classmethod
+    def parse(cls, committed_at: str, track: str, ahead_behind: str, subject: str) -> BranchActivity:
+        """From `for-each-ref` fields: `%(upstream:track)` reads like `[ahead 1, behind 2]`, `%(ahead-behind:)` `1 2`"""
+        counts = {}
+        for part in track.strip("[]").split(", "):
+            word, _, count = part.partition(" ")
+            if count:
+                counts[word] = int(count)
+
+        unmerged = base_behind = None
+        if ahead_behind:
+            unmerged, base_behind = (int(n) for n in ahead_behind.split())
+
+        return cls(float(committed_at or 0), subject, counts.get("ahead", 0), counts.get("behind", 0), unmerged, base_behind)
 
 
 class Branch:
@@ -167,6 +232,16 @@ class Branch:
     @property
     def is_default(self) -> bool:
         return self.name == self.refs.default_branch
+
+    @property
+    def is_pushed(self) -> bool:
+        """Its upstream is on a remote, and still there"""
+        return bool(self.upstream and self.upstream.ref and not self.upstream.ref.is_local)
+
+    @property
+    def activity(self) -> BranchActivity | None:
+        """Last commit and distances, read for all branches at once on first ask (`mgit b` only)"""
+        return self.refs.activity.get(self.name)
 
     @property
     def protected(self) -> bool:
@@ -247,6 +322,26 @@ class Refs:
             return Head(None, run.output)
 
         return Head(self.git.output("symbolic-ref", "--short", "HEAD"), None)
+
+    @cached_property
+    def activity(self) -> dict[str, BranchActivity]:
+        """`BranchActivity` of each local branch, by name: one more `for-each-ref`, only when asked for"""
+        base = self.base
+        distance = f"%(ahead-behind:{base.refname})" if base else ""  # git 2.41+
+        run = self._activity_run(distance)
+        if not run.ok and distance:  # Older git: no distance from the base
+            run = self._activity_run("")
+
+        result = {}
+        for line in run.checked().lines:
+            refname, committed_at, track, ahead_behind, subject = line.split("\t", 4)  # Subject last: it may hold tabs
+            result[refname.removeprefix(LOCAL_PREFIX)] = BranchActivity.parse(committed_at, track, ahead_behind, subject)
+
+        return result
+
+    def _activity_run(self, distance: str) -> GitRun:
+        fmt = f"%(refname)%09%(committerdate:unix)%09%(upstream:track)%09{distance}%09%(subject)"
+        return self.git.run("for-each-ref", f"--format={fmt}", LOCAL_PREFIX)
 
     def ref(self, refname: str) -> Ref | None:
         return self.refs.get(refname)
@@ -404,7 +499,6 @@ class Freshness:
     """When the checkout was last fetched: the mtime of its newest `FETCH_HEAD`, None if it never was"""
 
     fetched_at: float | None
-    stale_after: ClassVar[int] = 12 * 60 * 60  # Seconds
 
     @classmethod
     def read(cls, git_dirs: list[Path]) -> Freshness:
@@ -417,12 +511,6 @@ class Freshness:
         """Seconds since the last fetch (attempt: a failed fetch touches `FETCH_HEAD` too)"""
         if self.fetched_at is not None:
             return time.time() - self.fetched_at
-
-    @property
-    def is_stale(self) -> bool:
-        """Not fetched in a while, or never (a fresh clone has no `FETCH_HEAD` yet)"""
-        age = self.age
-        return age is None or age > self.stale_after
 
 
 class Snapshot:

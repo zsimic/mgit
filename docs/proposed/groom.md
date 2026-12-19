@@ -15,8 +15,13 @@ date; deleted origin/x; deleted x"), what stopped it as a problem below, in full
    - the branch's upstream still exists but can't be cleaned too: it must be on `origin`, not be
      the default branch, and be merged like the local one.
 4. "Cleanable" means absorbed into the base, `origin/<default>` when it exists, the local default
-   branch otherwise: either merged (deleted with `git branch -d`), or squash-merged, recognized by a
-   `git merge-tree` that would leave the base's tree unchanged (deleted with `-D`). The default
+   branch otherwise: either merged (deleted with `git branch -d`), or its changes landed under other
+   commits (deleted with `-D`). Those are recognized, cheapest first: a `git merge-tree` that would
+   leave the base's tree unchanged (a clean merge that changes it means the branch brings something,
+   or the base reverted it: kept); else, when the merge conflicts (the base changed the same lines
+   again since), `git cherry` patch-ids: every commit of the branch has an equivalent on
+   the base (rebase-merged, cherry-picked), or all its changes since its fork point, as one commit,
+   do (squash-merged). A branch with only part of its changes on the base stays. The default
    branch, and any branch a remote's `HEAD` points to, is never cleanable.
 5. Then, in order: checkout the default branch, pull it (stop on failure), delete the remote
    branch, delete the local one, print the status line. The pull follows `mgit pull`'s rules, now

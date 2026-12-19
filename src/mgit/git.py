@@ -148,8 +148,8 @@ class Git:
         env["SSH_ASKPASS_REQUIRE"] = "never"
         return env
 
-    def run(self, *args: str) -> GitRun:
-        """Run git with `args`, failures are returned for the caller to report"""
+    def run(self, *args: str, env: dict[str, str] | None = None) -> GitRun:
+        """Run git with `args` (and `env` on top of ours), failures are returned for the caller to report"""
         LOG.debug("git -C %s %s", short_path(self.path), " ".join(args))
         cmd = ["git", "-C", str(self.path), *args]
         # A new session has no controlling terminal: ssh can't ask for anything either
@@ -159,7 +159,7 @@ class Git:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            env=self.env(),
+            env={**self.env(), **(env or {})},
             start_new_session=True,
         )
         with popen as proc, self._tracked(proc):

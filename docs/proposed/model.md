@@ -1,4 +1,4 @@
-# Proposed object model
+# Object model
 
 ```text
 Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
@@ -6,7 +6,8 @@ Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                                      ├─> Worktree ─> FileChange
                                      └─> Refs ─┬─> Head
                                                ├─> Ref (all, by refname)
-                                               ├─> Branch ─> Upstream ─> Ref
+                                               ├─> Branch ─┬─> Upstream ─> Ref
+                                               │           └─> BranchActivity (lazy, `mgit b`)
                                                └─> Cleanup (lazy) ─> BranchCleanup
 GroomPlan(Checkout)    Report ─> Problem    render (rich): Style, StatusLine, file lines, tables, legend
 ```
@@ -17,15 +18,16 @@ GroomPlan(Checkout)    Report ─> Problem    render (rich): Style, StatusLine, 
 | `GitRun` | args, exit code, stdout, stderr of one run | `ok`, `lines`, short `error` (the line saying why), full `detail`, `prompted` |
 | `Checkout` (was `GitDir`) | path, its `Git`, git dirs (read from `.git`, dir or file, on first use), the current `Snapshot` | `containing(path)`; `fetch()`, `checkout()`, `pull()`, `delete()`: each returns its `GitRun` and drops the snapshot; `safe_pull(report)` (14) |
 | `Snapshot` | lazily built parts, one moment of the checkout | `freshness`, `worktree`, `refs`, `operation` in progress, `pull_blocker` (14) |
-| `Freshness` | mtime of the newest `FETCH_HEAD`, none if never fetched | `age`, `is_stale` (never fetched, or over 12 h) |
+| `Freshness` | mtime of the newest `FETCH_HEAD`, none if never fetched | `age`, none when never fetched |
 | `Worktree` (was `GitStatus`) | `FileChange`s, upstream name, ahead/behind | `is_clean`, `counts` by `Change`, `ahead`, `behind`, `gone` |
 | `FileChange` | path, git's two status letters, rename origin, conflicted or not | `kind`: a `Change` (added, modified, deleted, untracked, conflicted), `short_status` |
 | `Refs` (was `GitRefs`) | every `Ref` by refname, `Head`, local `Branch`es, remote `HEAD`s | `default_branch`, cleanup `base`, `branch(name)`, `current`, `remote_ref(branch)` |
 | `Head` | current branch name (none when detached), commit (none when unborn) | `is_detached`, `is_unborn` |
 | `Ref` | refname, oid, tree | short `name`, `remote`, `branch` |
-| `Branch` (was `BranchInfo`) | local `Ref`, optional `Upstream` | `is_default`, `is_current`, `protected`, `cleanup` |
+| `Branch` (was `BranchInfo`) | local `Ref`, optional `Upstream` | `is_default`, `is_current`, `is_pushed`, `protected`, `cleanup`, `activity` |
 | `Upstream` | remote (`.` when local), remote-side branch, tracking `Ref` or none | `gone` |
-| `Cleanup` | base `Ref`, oids merged into it, verdict per commit | `absorbed(ref)`: `Absorbed.MERGED`, `.SQUASHED`, or none |
+| `BranchActivity` | last commit date and subject, ahead/behind its upstream, unmerged/behind the base | read for all branches at once by `Refs.activity`, `branch.activity`: what `mgit b` shows |
+| `Cleanup` | base `Ref`, oids merged into it, verdict per commit | `absorbed(ref)`: `Absorbed.MERGED`, `.SQUASHED` (changes landed under other commits), or none |
 | `BranchCleanup` | local branch name, forced or not, the `Upstream` to delete (none when gone or local) | `remote_command` (leased), `local_command`: run by `Checkout.delete()`, remote first |
 | `GroomPlan` | a `Checkout` | `check(report)`: the `BranchCleanup`, or why not; `run(report)` |
 | `Workspace` (was `ProjectDir`) | the `Checkout`s directly inside a folder, by name | `scan(path)`, `run(fn)`: in parallel, results in order, an `MgitError` stops only its checkout |
@@ -43,7 +45,10 @@ GroomPlan(Checkout)    Report ─> Problem    render (rich): Style, StatusLine, 
   upstream still present that can't go keeps the branch; a gone or local upstream has nothing to
   delete. Verdicts are computed on first ask and cached per commit, so a branch and an upstream at
   the same commit cost one check: `--merged` runs once per snapshot, `merge-tree` only for commits
-  it didn't list. Nothing gets written back into `Branch`, there is no fan-out over all branches.
+  it didn't list, `git cherry` (and the squash check, see [git reads](./git-reads.md)) only for those
+  whose `merge-tree` conflicts. Squash-merged, rebase-merged and cherry-picked all give `SQUASHED`
+  (deleted with `-D`), `mgit b` calls them all "squash-merged". Nothing gets written back
+  into `Branch`, there is no fan-out over all branches.
 - `Cleanup` gets the `Git` it needs passed in, instead of reaching it through `parent.parent`.
 - The model returns plain values (strings, counts, enums), `render` turns them into `rich`
   renderables. `Style` holds the colors and icons, the legend stays next to the icons.
@@ -51,5 +56,5 @@ GroomPlan(Checkout)    Report ─> Problem    render (rich): Style, StatusLine, 
   `GitPrompted` stops a whole workspace run, where any other `MgitError` stops only its checkout.
 - `find_target(folder)` picks what a command applies to: the innermost checkout around the current
   folder when none is given, otherwise `folder` as a checkout, or as a workspace.
-- A command reads like: `snapshot = checkout.snapshot`, then
-  `console.print(render.status_line(snapshot, report))`.
+- A command reads like: `checkout.safe_pull(report)`, then
+  `console.print(render.checkout_status(checkout.snapshot, report))`.

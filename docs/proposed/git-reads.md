@@ -1,4 +1,4 @@
-# Git reads and invalidation (proposed)
+# Git reads and invalidation
 
 Every git read happens on first access to the class it feeds, and its result lives as long as the
 `Snapshot` holding it.
@@ -12,27 +12,29 @@ Every git read happens on first access to the class it feeds, and its result liv
 | `git status --porcelain=v2 --branch -z` | `Worktree` | first `snapshot.worktree` |
 | `git for-each-ref --merged=<base>` | `Cleanup` | first cleanup verdict asked |
 | `git merge-tree --write-tree` | `Cleanup` | each commit not listed by `--merged`, when asked about |
+| `git cherry <base> <ref>` | `Cleanup` | each commit whose `merge-tree` conflicts |
+| `git merge-base`, `git commit-tree`, `git cherry` | `Cleanup` | then, for one with more than one commit of its own: the squash check, its throwaway commit has fixed dates, the same object on every run |
+| `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit date and subject | `BranchActivity` | first `branch.activity`: `mgit b` only (without `%(ahead-behind:)` before git 2.41) |
 
-The `for-each-ref` format adds `%(upstream)` (the tracking ref, for the lookup) to today's fields,
-and keeps `%(upstream:remotename)` and `%(upstream:remoteref)`: remote deletion pushes to those.
+The `for-each-ref` format has `%(upstream)` (the tracking ref, for the lookup), plus
+`%(upstream:remotename)` and `%(upstream:remoteref)`: remote deletion pushes to those.
 
 ## Invalidation: one rule
 
 Every `Checkout` method that changes the checkout (fetch, checkout, pull, branch deletion) drops
-the whole snapshot. The next access re-reads what it needs, freshness included: no more `age = 0`.
+the whole snapshot. The next access re-reads what it needs, freshness included.
 
 This costs no extra git calls in the current flows. `groom` deletes branches after a pull, which
-already dropped the worktree state, and only the final status line reads it again. The table in
-[design.md](../design.md) shrinks to that one sentence.
+already dropped the worktree state, and only the final status line reads it again.
 
 ## Laziness stays
 
 `main` and `pull` read refs, then change the checkout. `Cleanup` must not run for a snapshot that
-is about to be dropped: today's `test_main_only_evaluates_cleanability_for_reported_snapshot` checks
-this by monkeypatching, the rewrite counts `--merged` calls in the `-v` output instead.
+is about to be dropped: `test_main` counts `--merged` calls in the `-v` output (one).
 
 ## Considered, not proposed
 
 - Reading `Head` from `git status` (`# branch.head`) instead of `for-each-ref`: `mgit b` would then
   pay for a worktree scan, slow in large checkouts. See [choice 8](./decisions.md).
-- `%(ahead-behind:<base>)` instead of `--merged`: needs git 2.41+, and saves one lazy call.
+- `%(ahead-behind:<base>)` instead of `--merged`: needs git 2.41+, and saves one lazy call. `mgit b`
+  uses it for distances only, and does without on older git.
