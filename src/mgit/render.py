@@ -16,14 +16,14 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from mgit.model import Change
+from mgit.model import Change, Deleted, Pulled, Stage
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.model import Branch, MgitError, Report, Snapshot
+    from mgit.model import Branch, MgitError, Note, Report, Snapshot, Worktree
 
 DAY = 24 * 60 * 60
 WEEK = 7 * DAY
@@ -42,38 +42,52 @@ class Style:
     heading = "bold"
     current = "underline"  # Current branch, in the branch list
     cleanable_symbol = "†"  # A dead branch, ready to be cleaned up
-    ahead = "dim purple"  # Local commits not on the upstream: local state, like a not-pushed branch
-    behind = "dim turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
+    remote_symbol = "↥"  # After a groomed branch: its upstream was on the remote, and got deleted too
+    remote = "turquoise4"  # Teal, like a pushed branch
+    ahead = "purple"  # Local commits not on the upstream: local state, like a not-pushed branch
+    behind = "turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
     note = "dim"
     problem = "red"
-    age = "dim"  # Fetch or commit age: always dim, gray while fresh (under 12h)
-    older_age = "dim orange3"  # Stale: past 12h
-    old_age = "dim red"  # Past 4 weeks
+    # Fetch or commit age: slightly dim, a notch above `dim` (terminals have one dim level: fixed colors instead)
+    age = "grey62"  # Gray while fresh (under 12h), #9e9e9e
+    older_age = "dark_goldenrod"  # Stale: past 12h, #af8700, `orange3`'s hue, muted
+    old_age = "color(124)"  # Past 4 weeks, #af0000 (the name `red3` is ambiguous, `rich` picks the brighter #d70000)
     changes: ClassVar[dict[Change, tuple[str, str]]] = {  # In `Change` order: symbol, then color
         Change.ADDED: ("+", "green"),
-        Change.MODIFIED: ("~", "yellow"),
+        Change.MODIFIED: ("Δ", "yellow"),
+        Change.RENAMED: ("→", "blue"),
         Change.DELETED: ("-", "red"),
         Change.UNTRACKED: ("?", "dim"),
-        Change.CONFLICTED: ("!", "red"),
+        Change.CONFLICTED: ("!", "bold red"),  # Bold: needs attention, unlike a deletion
     }
-    index_letter = "green"  # Status letters of the file lines, as git colors them
-    worktree_letter = "red"
+    stages: ClassVar[dict[Stage, str]] = {  # Symbol color in the file lines, as git colors its letters
+        Stage.STAGED: "green",
+        Stage.PARTIAL: "yellow",
+        Stage.UNSTAGED: "red",
+    }
 
     @classmethod
     def legend(cls) -> Table:
         changes = Text(" ").join(Text(symbol, style=color) for symbol, color in cls.changes.values())
-        rows = [
+        fetch_age = Text.assemble(
+            "time since the last fetch (orange ", ("past 12h", cls.older_age), ", red ", ("past 4w", cls.old_age), ")"
+        )
+        stages = Text(" ").join(Text(cls.changes[Change.MODIFIED][0], style=color) for color in cls.stages.values())
+        groomed = Text(f"topic {cls.cleanable_symbol}", style=cls.cleanable).append(cls.remote_symbol, style=cls.remote)
+        rows: list[tuple[Text, str | Text]] = [
             (Text("main", style=cls.default), "default branch"),
             (Text("topic", style=cls.local), "local branch, not pushed"),
             (Text("topic", style=cls.pushed), "branch pushed to the remote"),
             (Text(f"topic {cls.cleanable_symbol}", style=cls.cleanable), "can be groomed: merged, squash-merged or rebased"),
+            (groomed, "groomed, from the remote too"),
             (Text.assemble(("(+3", cls.note), (cls.cleanable_symbol, cls.cleanable), (")", cls.note)), "other branches, some groomable"),
             (sync_text(1, 2), "commits ahead of, behind upstream"),
             (sync_text(gone=True), "upstream gone from the remote"),
-            (changes, "files added, modified, deleted, untracked, conflicted"),
+            (changes, "files added, modified, renamed, deleted, untracked, conflicted"),
+            (stages, "per file: staged, partially staged, not staged"),
             (Text("@abc1234"), "detached HEAD, at that commit"),
-            (Text("4w", style=cls.older_age), "time since the last fetch (orange past 12h, red past 4w)"),
-            (Text("topic", style=cls.current), "current branch, in the branch list"),
+            (Text("4w", style=cls.older_age), fetch_age),
+            (Text("topic", style=cls.current), "current branch is underlined"),
         ]
         table = Table.grid(padding=(0, 2))
         for symbols, meaning in rows:
@@ -109,7 +123,7 @@ def duration(seconds: float) -> str:
 
 
 def age_text(seconds: float) -> Text:
-    """Age of a fetch or a commit, dim: gray while fresh, orange past 12h, red past 4 weeks; nothing under a minute"""
+    """Age of a fetch or a commit, slightly dim: gray while fresh, orange past 12h, red past 4 weeks; nothing under a minute"""
     if seconds < 60:
         return Text()
 
@@ -118,7 +132,7 @@ def age_text(seconds: float) -> Text:
 
 
 def sync_text(ahead: int = 0, behind: int = 0, gone: bool = False, sep: str = " ") -> Text:
-    """`↑1 ↓3`: ahead dim purple (local state), behind dim teal (remote state); `↑gone` dim teal"""
+    """`↑1 ↓3`: ahead purple (local state), behind teal (remote state); `↑gone` teal"""
     if gone:
         return Text("↑gone", style=Style.behind)
 
@@ -144,6 +158,12 @@ def branch_style(branch: Branch | None) -> str:
         return Style.pushed
 
     return Style.local
+
+
+def changes_text(worktree: Worktree) -> Text:
+    """Pending changes counted by kind: `+1 Δ2 ?1`, empty when clean"""
+    counts = worktree.counts
+    return Text(" ").join(Text(f"{Style.changes[kind][0]}{n}", style=Style.changes[kind][1]) for kind, n in counts.items())
 
 
 def branch_mark(branch: Branch | None) -> Text:
@@ -205,8 +225,7 @@ class StatusLine:
 
     @property
     def changes(self) -> Text:
-        counts = self.snapshot.worktree.counts
-        return Text(" ").join(Text(f"{Style.changes[kind][0]}{n}", style=Style.changes[kind][1]) for kind, n in counts.items())
+        return changes_text(self.snapshot.worktree)
 
     @property
     def age(self) -> Text:
@@ -221,7 +240,37 @@ class StatusLine:
     @property
     def notes(self) -> Text:
         notes = self.report.notes if self.report else []
-        return Text("; ").join(Text(note, style=Style.note) for note in notes)
+        return Text("; ").join(self._note(note) for note in notes)
+
+    def _note(self, note: Note) -> Text:
+        """`deleted topic †↥, other †`: branches in their color, `↥` when deleted from the remote too; and `Pulled`"""
+        if isinstance(note, Pulled):
+            return self._pulled(note)
+
+        if isinstance(note, Deleted):
+            branches = []
+            for branch in note.branches:
+                text = Text().append(f"{branch.name} ", style=Style.cleanable)
+                if branch.local:
+                    text.append(Style.cleanable_symbol, style=Style.cleanable)
+
+                if branch.remote:
+                    text.append(Style.remote_symbol, style=Style.remote)
+
+                branches.append(text)
+
+            return Text().append("deleted ", style=Style.note).append_text(Text(", ").join(branches))  # Only the word dim
+
+        return Text(note, style=Style.note)
+
+    def _pulled(self, note: Pulled) -> Text:
+        """Dim but for the sync: `pulled ↓3`, `↓-` when up to date; `switched to main ↓3` after `groom` switched branch"""
+        text = Text().append("switched to " if note.switched_to else "pulled ", style=Style.note)
+        if note.switched_to:
+            style = f"{branch_style(self.snapshot.refs.branch(note.switched_to))} {Style.note}"
+            text.append(note.switched_to, style=style).append(" ")
+
+        return text.append(f"↓{note.commits or '-'}", style=Style.behind)
 
     @property
     def problems(self) -> Text:
@@ -246,23 +295,15 @@ class StatusLine:
         return Text("  ").join(segment for segment in segments if segment)
 
 
-def file_lines(snapshot: Snapshot, indent: str = "  ") -> list[Text]:
-    """Pending changes, one per line, with git's short status letters"""
+def file_lines(snapshot: Snapshot, indent: str = " ") -> list[Text]:
+    """Pending changes, one per line: `Δ README.md`, the symbol of their kind (as counted on the status line),
+    colored by stage like git does: green staged, red not staged, yellow partially staged
+    """
     result = []
     for change in snapshot.worktree.changes:
-        line = Text(indent)
-        if change.state == "??":
-            line.append("??", style=Style.changes[Change.UNTRACKED][1])
-
-        elif change.conflicted:
-            line.append(change.state, style=Style.changes[Change.CONFLICTED][1])
-
-        else:
-            status = change.short_status
-            line.append(status[0], style=Style.index_letter)
-            line.append(status[1], style=Style.worktree_letter)
-
-        line.append(" ")
+        symbol, color = Style.changes[change.kind]
+        stage = change.stage
+        line = Text(indent).append(symbol, style=Style.stages[stage] if stage else color).append(" ")
         if change.origin:
             line.append(f"{change.origin} -> ")
 
@@ -369,19 +410,20 @@ def error_cells(error: MgitError) -> list[Text]:
 
 
 def branch_table(snapshot: Snapshot, indent: str = "") -> Table:
-    """Local branches, one per row: name (underlined when current, `†` when cleanable), sync with its upstream,
-    how it stands against the base (`squash-merged`, `3 unmerged, 12 behind`), age of its last commit, its subject
+    """Local branches, one per row: name (underlined when current, `†` when cleanable), pending changes (on the `HEAD` row),
+    sync with its upstream, how it stands against the base (`squash-merged`, `↑3 ↓12`), age of its last commit, its subject
     """
     refs = snapshot.refs
     head = refs.head
+    changes = changes_text(snapshot.worktree)
     rows: list[list[Text]] = []
     if head.branch is None:
         name = Text(indent).append(f"@{(head.oid or '')[:7]}", style=Style.current)
-        rows.append([name, Text(), Text("detached", style=Style.note), Text(), Text()])
+        rows.append([name, changes, Text(), Text("detached", style=Style.note), Text(), Text()])
 
     elif not refs.current:  # Unborn: no ref yet
         name = Text(indent).append(head.branch, style=f"{branch_style(None)} {Style.current}")
-        rows.append([name, Text(), Text("no commits yet", style=Style.note), Text(), Text()])
+        rows.append([name, changes, Text(), Text("no commits yet", style=Style.note), Text(), Text()])
 
     now = time.time()
     for branch in refs.branches.values():
@@ -394,16 +436,17 @@ def branch_table(snapshot: Snapshot, indent: str = "") -> Table:
 
         age = age_text(now - activity.committed_at) if activity else Text()
         subject = Text(activity.subject, style=Style.note) if activity else Text()
-        rows.append([name, BranchRow.upstream(branch), BranchRow.standing(branch), age, subject])
+        pending = changes if branch.is_current else Text()
+        rows.append([name, pending, BranchRow.upstream(branch), BranchRow.standing(branch), age, subject])
 
     table = Table.grid(padding=(0, 2), expand=True)
-    shown = [i for i in range(4) if any(row[i] for row in rows)]  # Columns empty on every row are left out
+    shown = [i for i in range(5) if any(row[i] for row in rows)]  # Columns empty on every row are left out
     for i in shown:  # Only the subject gets cut when the terminal is narrow
         table.add_column(no_wrap=True, min_width=max(row[i].cell_len for row in rows))
 
     table.add_column(no_wrap=True, overflow="ellipsis", ratio=1)  # Subject: takes what's left, cut to fit
     for row in rows:
-        table.add_row(*(row[i] for i in shown), row[4])
+        table.add_row(*(row[i] for i in shown), row[5])
 
     return table
 
@@ -431,7 +474,9 @@ class BranchRow:
 
     @staticmethod
     def standing(branch: Branch) -> Text:
-        """Against the base: how it was absorbed when it can be groomed, else commits not on the base and behind it"""
+        """Against the base: how it was absorbed when it can be groomed, else `↑1 ↓12`, commits not on the base and behind it,
+        `main ↑1 ↓12` when the upstream cell has its own `↑ ↓`
+        """
         cleanup = branch.cleanup
         if cleanup:
             return Text("squash-merged" if cleanup.squashed else "merged", style=Style.cleanable)
@@ -440,11 +485,8 @@ class BranchRow:
         if branch.is_default or not activity or activity.unmerged is None:
             return Text()
 
-        parts = []
-        if activity.unmerged:
-            parts.append(f"{activity.unmerged} unmerged")
+        sync = sync_text(activity.unmerged, activity.base_behind or 0)
+        if sync and activity.ahead + activity.behind:  # The upstream cell shows a pair too: say which one this is
+            return Text().append(branch.refs.default_branch, style=Style.note).append(" ").append_text(sync)
 
-        if activity.base_behind:
-            parts.append(f"{activity.base_behind} behind")
-
-        return Text(", ".join(parts), style=Style.note)
+        return sync

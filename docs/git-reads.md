@@ -2,8 +2,8 @@
 
 Every read happens on first access to the class it feeds, and its result lives as long as the
 `Snapshot` holding it. `mgit -v` lists the git commands run: on a clean checkout, plain `mgit` runs
-`for-each-ref`, `for-each-ref --merged` (for the `†` markers), `status`; `mgit b` swaps `status`
-for the `BranchActivity` read (`test_verbose` pins both).
+`for-each-ref`, `for-each-ref --merged` (for the `†` markers), `status`; `mgit b` adds the
+`BranchActivity` read (`test_verbose` pins both).
 
 | Read | Feeds | When |
 | --- | --- | --- |
@@ -19,8 +19,8 @@ for the `BranchActivity` read (`test_verbose` pins both).
 | `git merge-base`, `git commit-tree`, then the same | `Cleanup` | then, for one with more than one commit of its own: the squash check |
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
 
-- `Head` comes from `%(HEAD)` in `for-each-ref`, not from `git status`: `mgit b` never pays for a
-  worktree scan, slow in large checkouts.
+- `Head` comes from `%(HEAD)` in `for-each-ref`, not from `git status`, a worktree scan, slow in
+  large checkouts: only what shows pending changes pays for it (`mgit b` does, on the `HEAD` row).
 - `%(ahead-behind:)` needs git 2.41+: on older git, `Refs.activity` retries without it, and
   `mgit b` shows no distance from the base. It is not used instead of `--merged` for that reason.
 - `status -z` gives paths as they are (no quoting, spaces kept), and a rename's origin as an entry

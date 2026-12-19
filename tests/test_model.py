@@ -22,6 +22,7 @@ from mgit.model import (
     Freshness,
     Head,
     Refs,
+    Stage,
     Upstream,
     Workspace,
     Worktree,
@@ -423,7 +424,6 @@ def test_worktree_gone_upstream_and_spaces(cli, git, caplog):  # noqa: ARG001
     worktree = Worktree(Git(work.cwd))
     assert git_calls(caplog) == ["status --porcelain=v2 --branch -z"]
     assert worktree.changes == [FileChange("my file.txt", "A."), FileChange("other new.txt", "??")]
-    assert [c.short_status for c in worktree.changes] == ["A ", "??"]
     assert worktree.counts == {Change.ADDED: 1, Change.UNTRACKED: 1}
     assert not worktree.is_clean
     assert worktree.upstream == "origin/topic"
@@ -470,12 +470,22 @@ def test_worktree_changes(cli, git):  # noqa: ARG001
         "edited.txt": Change.MODIFIED,
         "gone.txt": Change.DELETED,
         "new dir/": Change.UNTRACKED,
-        "new name.txt": Change.MODIFIED,
+        "new name.txt": Change.RENAMED,
         "staged then gone.txt": Change.DELETED,
+    }
+    assert {c.path: c.stage for c in worktree.changes} == {
+        "café [x].txt": Stage.PARTIAL,  # Added, then edited
+        "conflict.txt": None,
+        "edited.txt": Stage.UNSTAGED,
+        "gone.txt": Stage.UNSTAGED,
+        "new dir/": None,
+        "new name.txt": Stage.STAGED,
+        "staged then gone.txt": Stage.PARTIAL,
     }
     assert list(worktree.counts.items()) == [
         (Change.ADDED, 1),
-        (Change.MODIFIED, 2),
+        (Change.MODIFIED, 1),
+        (Change.RENAMED, 1),
         (Change.DELETED, 2),
         (Change.UNTRACKED, 1),
         (Change.CONFLICTED, 1),

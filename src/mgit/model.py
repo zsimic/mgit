@@ -429,10 +429,19 @@ class Change(enum.Enum):
     """Kind of a pending change, as shown in a status line"""
 
     ADDED = "added"
-    MODIFIED = "modified"  # Renames, copies and type changes included
+    MODIFIED = "modified"  # Copies and type changes included
+    RENAMED = "renamed"  # Modified after the rename or not
     DELETED = "deleted"
     UNTRACKED = "untracked"
     CONFLICTED = "conflicted"
+
+
+class Stage(enum.Enum):
+    """Where a tracked change is: in the index (what the next commit gets), the worktree, or both"""
+
+    STAGED = "staged"
+    PARTIAL = "partial"  # Staged, with more changes on top: `MM`, `AM`, ...
+    UNSTAGED = "unstaged"
 
 
 @dataclass(frozen=True)
@@ -458,12 +467,22 @@ class FileChange:
         if "A" in self.state:
             return Change.ADDED
 
+        if "R" in self.state:
+            return Change.RENAMED
+
         return Change.MODIFIED
 
     @property
-    def short_status(self) -> str:
-        """Status letters as `git status --short` shows them: `M `, ` M`, `??`, ..."""
-        return self.state.replace(".", " ")
+    def stage(self) -> Stage | None:
+        """None when untracked or conflicted: neither can be partly staged"""
+        if self.conflicted or self.state == "??":
+            return None
+
+        index, worktree = self.state[0] != ".", self.state[1] != "."
+        if index and worktree:
+            return Stage.PARTIAL
+
+        return Stage.STAGED if index else Stage.UNSTAGED
 
 
 class Worktree:
@@ -690,8 +709,11 @@ class Checkout:
         """Fast-forward only: stops with nothing touched when the branch diverged from its upstream"""
         return self._change("pull", "--ff-only")
 
-    def safe_pull(self, report: Report) -> bool:
-        """Pull only when nothing local can be affected (docs/safety.md), telling whether it did; why not goes in `report`"""
+    def safe_pull(self, report: Report, switched_to: str | None = None) -> bool:
+        """Pull only when nothing local can be affected (docs/safety.md), telling whether it did; why not goes in `report`
+
+        `switched_to`: the branch just checked out (by `groom`), for the note to say so
+        """
         blocker = self.snapshot.pull_blocker
         if blocker:
             report.problem("can't pull", blocker)
@@ -705,7 +727,10 @@ class Checkout:
             report.problem("can't pull", reason, run.detail)
             return False
 
-        report.note("pulled" if self.snapshot.refs.head.oid != before else "up to date")
+        after = self.snapshot.refs.head.oid
+        commits = int(self.git.output("rev-list", "--count", f"{before}..{after}")) if after != before else 0
+        report.note(Pulled(commits, switched_to))
+
         return True
 
     def delete(self, cleanup: BranchCleanup) -> GitRun:
@@ -821,18 +846,45 @@ class Problem:
         return self.short
 
 
+@dataclass(frozen=True)
+class Pulled:
+    """Note of a pull that brought `commits` in (none when already up to date), right after switching to a branch or not"""
+
+    commits: int
+    switched_to: str | None = None
+
+
+@dataclass(frozen=True)
+class DeletedBranch:
+    """A branch `groom` deleted: locally, and from the remote too when `remote`"""
+
+    name: str
+    local: bool  # False when only its upstream could go (the local deletion failed, a problem says why)
+    remote: bool  # Its upstream was still on the remote, and got deleted
+
+
+@dataclass(frozen=True)
+class Deleted:
+    """Note of what `groom` deleted"""
+
+    branches: tuple[DeletedBranch, ...]
+
+
+Note = str | Pulled | Deleted
+
+
 class Report:
     """What a command has to say about a checkout, beyond its status: notes, and problems (docs/model.md)"""
 
     def __init__(self) -> None:
-        self.notes: list[str] = []  # In the order added
+        self.notes: list[Note] = []  # In the order added
         self.problems: list[Problem] = []
 
     def __repr__(self):
         return f"Report({len(self.notes)} notes, {len(self.problems)} problems)"
 
-    def note(self, text: str):
-        self.notes.append(text)
+    def note(self, note: Note):
+        self.notes.append(note)
 
     def problem(self, what: str, reason: str | None = None, detail: str | None = None):
         self.problems.append(Problem(what, reason, detail))
@@ -880,8 +932,8 @@ class GroomPlan:
             if report.failed(f"can't check out {default}", checkout.checkout(default)):
                 return
 
-            report.note(f"checked out {default}")
-            if not checkout.safe_pull(report):  # Local commits on the default branch stop it here, before any deletion
+            if not checkout.safe_pull(report, switched_to=default):  # Local commits on the default branch stop it here
+                report.note(f"switched to {default}")  # Said only then: a successful pull says it in its own note
                 return
 
         elif refs.head.branch == default and not checkout.snapshot.pull_blocker:
@@ -891,18 +943,18 @@ class GroomPlan:
         for cleanup in cleanups:
             run = checkout.delete(cleanup)
             upstream = cleanup.upstream
-            if upstream and upstream.ref:
-                if run.args == cleanup.remote_command:  # Refused: someone pushed since the fetch, the local branch stays
-                    report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
-                    continue
+            remote = bool(upstream and upstream.ref)
+            if upstream and upstream.ref and run.args == cleanup.remote_command:
+                # Refused: someone pushed since the fetch, the local branch stays
+                report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
+                continue
 
-                deleted.append(upstream.ref.name)
-
-            if not report.failed(f"can't delete {cleanup.name}", run):
-                deleted.append(cleanup.name)
+            local = not report.failed(f"can't delete {cleanup.name}", run)
+            if local or remote:
+                deleted.append(DeletedBranch(cleanup.name, local, remote))
 
         if deleted:
-            report.note(f"deleted {', '.join(deleted)}")
+            report.note(Deleted(tuple(deleted)))
 
         elif not report.notes and not report.problems:
             report.note("nothing to groom")

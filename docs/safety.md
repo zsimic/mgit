@@ -15,8 +15,8 @@ pull's own fetch reveals a divergence, it stops with nothing touched ("can't pul
 ## `groom`
 
 It lives in `GroomPlan` (`src/mgit/model.py`), and runs on a workspace too, one checkout per
-worker. What it did shows as notes on the status line ("checked out main; up to date; deleted
-origin/x, x, y"), what stopped it as a problem below.
+worker. What it did shows as notes on the status line ("switched to main ↓3; deleted x †↥, y †", `↥`
+when its upstream went too), what stopped it as a problem below.
 
 1. It always fetches first (`git fetch --all --prune`), and stops if that fails.
 2. Then it deletes every groomable branch (the `†` ones), wherever `HEAD` is. A branch with
