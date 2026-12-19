@@ -88,14 +88,14 @@ def test_status_single(cli, git):
 
     cli.run("repo")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  ~1 ?1", "   M README.md", "  ?? new file.txt"]
+    assert stdout_lines(cli) == ["main  Δ1 ?1", " Δ README.md", " ? new file.txt"]
 
     # Without a folder: the checkout we're in, from any of its subfolders
     (repo.cwd / "sub").mkdir()
     os.chdir(repo.cwd / "sub")
     cli.run()
     assert cli.succeeded
-    assert stdout_lines(cli)[0] == "main  ~1 ?1"
+    assert stdout_lines(cli)[0] == "main  Δ1 ?1"
 
     cli.run(".")
     assert cli.failed
@@ -141,17 +141,17 @@ def test_verbose(cli, git):
 
     cli.run("-v b repo")
     assert cli.succeeded
-    # No `git status` for the branch list (docs/git-reads.md), one more `for-each-ref` for last commits and distances
-    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "for-each-ref", "for-each-ref"]
-    assert "%(ahead-behind:refs/remotes/origin/main)" in git_calls(cli)[1]
+    # One more `for-each-ref` for last commits and distances, `status` for the current branch's pending changes
+    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "status", "for-each-ref", "for-each-ref"]
+    assert "%(ahead-behind:refs/remotes/origin/main)" in git_calls(cli)[2]
 
 
 def test_legend(cli):
     cli.run("legend")
     assert cli.succeeded
-    assert "main       default branch" in stdout_lines(cli)
-    assert "topic †    can be groomed: merged, squash-merged or rebased" in stdout_lines(cli)
-    assert "↑gone      upstream gone from the remote" in stdout_lines(cli)
+    assert "main         default branch" in stdout_lines(cli)
+    assert "topic †      can be groomed: merged, squash-merged or rebased" in stdout_lines(cli)
+    assert "↑gone        upstream gone from the remote" in stdout_lines(cli)
 
 
 def test_branches(cli, git):
@@ -175,15 +175,15 @@ def test_branches(cli, git):
     cli.run("branches repo")
     assert cli.succeeded
     assert stdout_lines(cli) == [
-        "done †       merged      done work",
-        "local-work   1 unmerged  local work",
-        "main                     merge done",
-        "remote-work  1 unmerged  remote work",
+        "done †       merged  done work",
+        "local-work   ↑1      local work",
+        "main                 merge done",
+        "remote-work  ↑1      remote work",
     ]
 
     cli.run("b -l repo")
     assert cli.succeeded
-    assert stdout_lines(cli)[4:6] == ["", "main       default branch"]
+    assert stdout_lines(cli)[4:6] == ["", "main         default branch"]
 
 
 def test_branches_workspace_and_unborn(cli, git):
@@ -198,8 +198,8 @@ def test_branches_workspace_and_unborn(cli, git):
         "one:",
         "  main  no commits yet",
         "two:",
-        "  main               Initial commit",
-        "  topic  1 unmerged  topic work",
+        "  main       Initial commit",
+        "  topic  ↑1  topic work",
     ]
     assert "symbolic-ref --short HEAD" in git_calls(cli)  # Unborn branch
 
@@ -276,10 +276,10 @@ def test_pull(cli, git):
     cli.run("pull workspace")
     assert cli.failed
     lines = stdout_lines(cli)
-    assert lines[0] == "  bar-baz  main      up to date"
+    assert lines[0] == "  bar-baz  main      pulled ↓-"
     assert lines[1].startswith(" detached  @")
     assert lines[1].endswith("can't pull: HEAD detached")
-    assert lines[2] == "      foo  main      pulled"
+    assert lines[2] == "      foo  main      pulled ↓1"
     assert lines[3] == "no-remote  main      can't pull: no upstream"  # No upstream: no fetch age
     assert foo.run_git("rev-parse", "HEAD") == foo.run_git("rev-parse", "origin/main")
     assert detached.current_branch == ""

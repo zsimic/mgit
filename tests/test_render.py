@@ -59,13 +59,13 @@ def test_status(cli, git):  # noqa: ARG001
 
     checkout = Checkout(work.cwd)
     assert lines_of(render.checkout_status(checkout.snapshot)) == [
-        "feature (+2†) ↑1 ↓3  +1 ~1 ?1  4w",
-        "   M README.md",
-        "  A  my file.txt",
-        "  ?? notes [x].txt",
+        "feature (+2†) ↑1 ↓3  +1 Δ1 ?1  4w",
+        " Δ README.md",
+        " + my file.txt",
+        " ? notes [x].txt",
     ]
     # Workspace row: compact sync in the `†` column (either-or)
-    assert [cell.plain for cell in StatusLine(checkout.snapshot).cells] == ["+1 ~1 ?1", "4w", "↑1↓3", "feature +2†", ""]
+    assert [cell.plain for cell in StatusLine(checkout.snapshot).cells] == ["+1 Δ1 ?1", "4w", "↑1↓3", "feature +2†", ""]
 
     # Problems: short on the line (workspace), in full below (one checkout), notes after the segments
     report = Report()
@@ -73,9 +73,9 @@ def test_status(cli, git):  # noqa: ARG001
     run = GitRun(("fetch",), 128, "", "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n")
     assert report.failed("fetch failed", run)
     status = StatusLine(checkout.snapshot, report)
-    line = "feature (+2†) ↑1 ↓3  +1 ~1 ?1  4w  up to date"
+    line = "feature (+2†) ↑1 ↓3  +1 Δ1 ?1  4w  up to date"
     assert str(status.line()) == f"{line}  fetch failed: git@github.com: Permission denied (publickey)"
-    assert lines_of(render.checkout_status(checkout.snapshot, report))[0] == "feature (+2†) ↑1 ↓3  +1 ~1 ?1  4w  up to date"
+    assert lines_of(render.checkout_status(checkout.snapshot, report))[0] == "feature (+2†) ↑1 ↓3  +1 Δ1 ?1  4w  up to date"
     assert lines_of(render.checkout_status(checkout.snapshot, report))[-3:] == [
         "fetch failed: git@github.com: Permission denied (publickey)",
         "git@github.com: Permission denied (publickey).",
@@ -84,10 +84,10 @@ def test_status(cli, git):  # noqa: ARG001
 
     # Branch table: current marked, upstream and sync with it, standing against the base, last commit
     assert lines_of(render.branch_table(checkout.snapshot)) == [
-        "feature  origin/main ↑1 ↓3  1 unmerged, 3 behind  Feature",  # Upstream named: not `origin/feature`
-        "fresh †                     merged                Initial commit",
-        "main     ↓3                                       Initial commit",
-        "open                        1 unmerged, 3 behind  Open",
+        "feature  +1 Δ1 ?1  origin/main ↑1 ↓3  main ↑1 ↓3  Feature",  # Pending changes, upstream named, base pair too
+        "fresh †                               merged      Initial commit",
+        "main               ↓3                             Initial commit",
+        "open                                  ↑1 ↓3       Open",
     ]
 
 
@@ -127,10 +127,10 @@ def test_file_lines(cli, git):  # noqa: ARG001
     repo.run_git("mv", "old name.txt", "new name.txt")
     checkout = Checkout(repo.cwd)
     assert sorted(str(line) for line in render.file_lines(checkout.snapshot)) == [
-        "  AA conflict.txt",  # Added on both sides
-        "  R  old name.txt -> new name.txt",
+        " ! conflict.txt",  # Added on both sides
+        " → old name.txt -> new name.txt",
     ]
-    assert str(StatusLine(checkout.snapshot).changes) == "~1 !1"
+    assert str(StatusLine(checkout.snapshot).changes) == "→1 !1"  # The rename: not counted as modified
 
 
 def test_workspace_table(cli, git):  # noqa: ARG001
@@ -151,8 +151,8 @@ def test_workspace_table(cli, git):  # noqa: ARG001
     ]
     assert lines_of(render.workspace_table(rows), width=60) == [
         "  mgit       main",  # Each kind of marker in its column: changes, (age, sync,) `†`
-        " runez  ~1   main  can't pull: remote gone, and a reason lo…",
-        "  done  ~1 † done",
+        " runez  Δ1   main  can't pull: remote gone, and a reason lo…",
+        "  done  Δ1 † done",
         "broken             git status failed:",
     ]
 

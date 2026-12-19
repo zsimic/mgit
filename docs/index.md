@@ -1,7 +1,7 @@
 # mgit internal docs
 
 The *inside view* of the mgit repo, for people (and coding agents) working **on** it. Users want
-the [README](../README.rst), which also says what each command does.
+the [README](../README.md), which also says what each command does.
 
 mgit is an argparse CLI with `rich` as its only runtime dependency (`runez` is test-only, for its
 `cli` fixture). All of it lives in `src/mgit/`, in layers, each importing only from the ones before

@@ -5,7 +5,7 @@ workspace folder, and cleaning up merged branches.
 
 ## Docs — read before diving into the code
 
-- **[`docs/`](./docs/index.md)** — how the repo works inside. Users read [`README.rst`](./README.rst).
+- **[`docs/`](./docs/index.md)** — how the repo works inside. Users read [`README.md`](./README.md).
 
 ## Working notes
 

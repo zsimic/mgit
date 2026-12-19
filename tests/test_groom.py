@@ -46,7 +46,7 @@ def test_groom_deletes_every_groomable_branch(cli, git):
 
     cli.run("g work")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main (+1)  checked out main; up to date; deleted current, other"]
+    assert stdout_lines(cli) == ["main (+1)  switched to main ↓-; deleted current †, other †"]
     assert work.current_branch == "main"
     assert not work.has_branch("current")
     assert not work.has_branch("other")
@@ -54,7 +54,7 @@ def test_groom_deletes_every_groomable_branch(cli, git):
 
     cli.run("g work")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main (+1)  up to date"]
+    assert stdout_lines(cli) == ["main (+1)  pulled ↓-"]
 
 
 def test_groom_deletes_cleanable_local_only_current_branch(cli, git):
@@ -63,7 +63,7 @@ def test_groom_deletes_cleanable_local_only_current_branch(cli, git):
 
     cli.run("g work")
     assert cli.succeeded
-    assert "deleted local-only" in cli.logged.stdout
+    assert "deleted local-only †" in cli.logged.stdout
     assert not work.has_branch("local-only")
 
 
@@ -78,7 +78,7 @@ def test_groom_on_default_branch(cli, git):
 
     cli.run("-v g work")
     assert cli.succeeded
-    assert stdout_lines(cli)[0] == "main ↓2  ?1  deleted origin/published, published"
+    assert stdout_lines(cli)[0] == "main ↓2  ?1  deleted published †↥"
     assert "fetch --all --prune" in cli.logged.stderr
     assert "pull" not in cli.logged.stderr
     assert work.current_branch == "main"
@@ -88,17 +88,19 @@ def test_groom_on_default_branch(cli, git):
     (work.cwd / "scratch.txt").unlink()
     cli.run("g work")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  pulled"]
+    assert stdout_lines(cli) == ["main  pulled ↓2"]
 
 
 @pytest.mark.parametrize("squash", [False, True])
 def test_groom_deletes_cleanable_current_remote_branch(cli, git, squash):
     work = git.seeded(f"work-{squash}")
     make_cleanable_remote_branch(work, squash=squash)
+    work.run_git("branch", "--force", "main", "main~1")  # Local `main` behind: pulled once checked out
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main  checked out main; up to date; deleted origin/published, published"]
+    pulled = 1 if squash else 2  # The squash commit, or the branch's commit and the merge
+    assert stdout_lines(cli) == [f"main  switched to main ↓{pulled}; deleted published †↥"]
     assert work.current_branch == "main"
     assert not work.has_branch("published")
     assert not work.run_git("ls-remote", "--heads", "origin", "refs/heads/published")
@@ -148,8 +150,8 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
-    deleted = "deleted topic" if gone else "deleted origin/topic, topic"
-    assert stdout_lines(cli) == [f"main  checked out main; up to date; {deleted}"]
+    deleted = "topic †" if gone else "topic †↥"
+    assert stdout_lines(cli) == [f"main  switched to main ↓-; deleted {deleted}"]
     assert not work.has_branch("topic")
     assert not work.run_git("ls-remote", "--heads", "origin", "refs/heads/topic")
 
@@ -272,7 +274,7 @@ def test_groom_keeps_current_branch_with_pending_changes(cli, git):
 
     cli.run("groom work")
     assert cli.failed
-    assert stdout_lines(cli) == ["stale †  ?1  deleted other", "  ?? scratch.txt", "can't groom stale: pending changes"]
+    assert stdout_lines(cli) == ["stale †  ?1  deleted other †", " ? scratch.txt", "can't groom stale: pending changes"]
     assert work.current_branch == "stale"
     assert work.has_branch("stale")
     assert not work.has_branch("other")
@@ -285,7 +287,7 @@ def test_groom_on_unmerged_branch_or_detached_head(cli, git):
 
     cli.run("g work")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["unmerged ↑gone  deleted done"]
+    assert stdout_lines(cli) == ["unmerged ↑gone  deleted done †"]
     assert work.current_branch == "unmerged"
     assert not work.has_branch("done")
 
@@ -328,8 +330,8 @@ def test_groom_workspace(cli, git):
     cli.run("g ws")
     assert cli.succeeded
     assert stdout_lines(cli) == [
-        "     a  main  checked out main; up to date; deleted done",
-        "a-seed  main  up to date",
+        "     a  main  switched to main ↓-; deleted done †",
+        "a-seed  main  pulled ↓-",
     ]
     assert repos.work.current_branch == "main"
     assert not repos.work.has_branch("done")

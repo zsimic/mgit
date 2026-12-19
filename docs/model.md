@@ -30,8 +30,8 @@ GroomPlan(Checkout)    Report ─> Problem
   computed on first ask and cached per commit, so a branch and its upstream at the same commit cost
   one check; nothing is written back into `Branch`. `Absorbed.SQUASHED` (squash, rebase or
   cherry-pick) shows as "squash-merged" in `mgit b`, `MERGED` as "merged".
-- `Report` collects what a command says beyond the status: notes in the order added, and
-  `Problem`s, each with a `short` form (a workspace row) and a `full` one (git's whole message, for
+- `Report` collects what a command says beyond the status: notes in the order added (plain text,
+  or `Pulled` and `Deleted`, which name branches for the renderer to color), and `Problem`s, each with a `short` form (a workspace row) and a `full` one (git's whole message, for
   one checkout). A command fails (exit code 1) when any checkout had a problem.
 - `GroomPlan` holds `groom`'s steps, so the CLI command is one line.
 
