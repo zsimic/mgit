@@ -32,7 +32,7 @@ then says "Permission denied"): that one is an ordinary failure of its checkout.
 In its own session, git doesn't get the terminal's SIGINT. `Git.run()` sends it to git's process
 group (git and its ssh) as the terminal would have: git removes its lock files on SIGINT, not on
 SIGKILL, used only if git is still there 5 s later. `Git.interrupt_all()` does the same for every
-git still running, from any thread: `Workspace.run()` calls it.
+git still running, from any thread: `Workspace.completed()` calls it.
 
 ## Failures
 

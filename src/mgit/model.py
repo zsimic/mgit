@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import time
+from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
@@ -164,8 +165,11 @@ class Cleanup:
         if patch_ids and set(patch_ids.values()) <= landed(*set(commits.values())):
             return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
 
+        if len(commits) < 2:  # A single commit was just compared on its own
+            return None
+
         fork = self.git.run("merge-base", self.base.refname, ref.refname)
-        if len(commits) > 1 and fork.ok:
+        if fork.ok:
             message = "mgit squash check"
             squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
             if squashed.ok:
@@ -197,6 +201,71 @@ class Cleanup:
         log = self.git.run("log", "--no-walk=unsorted", "--no-renames", "--full-index", "-p", "--format=commit %H", *commits)
         ids = self.git.run("patch-id", "--stable", input=log.stdout) if log.ok else log
         return {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
+
+
+class Rewrite(enum.Enum):
+    """How a branch and its upstream diverged, when both sides hold the same commits, rewritten on one side
+
+    A rewrite (amend, rebase, ...) keeps each commit's author and author date, and gives it a new committer date: commits
+    with the same author and author date on both sides are twins, the side with the newer committer date rewrote them.
+    """
+
+    AMENDED = "amended"  # Its last commit amended after it was pushed, nothing else changed
+    REWRITTEN = "rewritten"  # Its commits rewritten after they were pushed: rebased, several amended, commits added...
+    FORCE_PUSHED = "force-pushed"  # Its upstream rewritten (and force-pushed) after it was pulled
+    TANGLED = "tangled"  # Rewritten on one side, while the other side got commits of its own on top of the originals
+
+    @property
+    def upstream_superseded(self) -> bool:
+        """The upstream's commits are older versions of the branch's: a force-push replaces them"""
+        return self in (Rewrite.AMENDED, Rewrite.REWRITTEN)
+
+    @property
+    def local_superseded(self) -> bool:
+        """The branch's commits are older versions of the upstream's"""
+        return self is Rewrite.FORCE_PUSHED
+
+    @property
+    def pull_blocker(self) -> str:
+        """Why pulling won't help: the fix is a force-push, or a reset, mgit leaves that to the user"""
+        if self is Rewrite.TANGLED:
+            return "tangled: one side rewrote what the other built on"
+
+        return "upstream force-pushed" if self is Rewrite.FORCE_PUSHED else f"{self.value} after push"
+
+    @classmethod
+    def detect(cls, lines: list[str]) -> Rewrite | None:
+        """From `git log --left-right` lines (`Branch.rewrite`): `<` for the branch's commits, `>` for its upstream's,
+        then author email, author date, committer date and parents, tab separated; None when no commit has a twin
+        """
+        sides: dict[str, list[tuple[tuple[str, str], int, str]]] = {"<": [], ">": []}
+        for line in lines:
+            side, email, authored, committed, parents = line.split("\t")
+            sides[side].append(((email, authored), int(committed), parents))
+
+        local, upstream = sides["<"], sides[">"]
+        keys = Counter(key for key, *_ in local), Counter(key for key, *_ in upstream)  # Counted: same-second commits
+        twins = keys[0].keys() & keys[1].keys()
+        if not twins:
+            return None
+
+        local_newest = max(committed for key, committed, _ in local if key in twins)
+        upstream_newest = max(committed for key, committed, _ in upstream if key in twins)
+        if local_newest == upstream_newest:  # Rewritten within the same second: can't tell which side did it
+            return None
+
+        rewritten_here = local_newest > upstream_newest
+        older, newer = (keys[1], keys[0]) if rewritten_here else keys
+        if not older <= newer:  # The side that didn't rewrite got commits of its own: a force-push would drop them
+            return cls.TANGLED
+
+        if not rewritten_here:
+            return cls.FORCE_PUSHED
+
+        if len(local) == len(upstream) == 1 and local[0][2] == upstream[0][2]:
+            return cls.AMENDED  # One commit on each side, same parents
+
+        return cls.REWRITTEN
 
 
 @dataclass(frozen=True)
@@ -282,6 +351,17 @@ class Branch:
     def activity(self) -> BranchActivity | None:
         """Last commit and distances, read for all branches at once on first ask (`mgit b` only)"""
         return self.refs.activity.get(self.name)
+
+    @cached_property
+    def rewrite(self) -> Rewrite | None:
+        """Whether one side rewrote commits the other has, ask only when diverged (`↑1 ↓1`): one `git log`"""
+        upstream = self.upstream
+        if not upstream or not upstream.ref:
+            return None
+
+        fmt = "--format=%m%x09%ae%x09%at%x09%ct%x09%P"
+        run = self.refs.git.run("log", "--left-right", fmt, f"{self.ref.refname}...{upstream.ref.refname}")
+        return Rewrite.detect(run.lines) if run.ok else None
 
     @property
     def protected(self) -> bool:
@@ -632,7 +712,8 @@ class Snapshot:
             return "pending changes"
 
         if self.worktree.ahead:
-            return "local commits"
+            rewrite = current.rewrite if self.worktree.behind else None
+            return rewrite.pull_blocker if rewrite else "local commits"
 
 
 class Checkout:

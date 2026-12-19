@@ -1,59 +1,61 @@
 # mgit
 
-A small companion for tidy git checkouts.
-
-[![Version on pypi](https://img.shields.io/pypi/v/mgit.svg)](https://pypi.org/project/mgit/)
-[![Tested with Github Actions](https://github.com/zsimic/mgit/workflows/Tests/badge.svg)](https://github.com/zsimic/mgit/actions)
+[![Version on PyPI](https://img.shields.io/pypi/v/mgit.svg)](https://pypi.org/project/mgit/)
+[![Tested with GitHub Actions](https://github.com/zsimic/mgit/workflows/Tests/badge.svg)](https://github.com/zsimic/mgit/actions)
 [![Python versions tested](https://img.shields.io/pypi/pyversions/mgit.svg)](https://pypi.org/project/mgit/)
 
-`mgit` answers "what did I leave here?" for one checkout, or every checkout in a folder, one
-short line each: pending changes, commits not pushed or not pulled, how old the last fetch is,
-and which branches are done. `mgit groom` then cleans those up, squash-merged and rebased ones
-included, which `git branch -d` doesn't recognize as merged.
+**Pick up where you left off.** Spot unpushed commits, forgotten edits and stale fetches in one
+git repo or a whole folder of them, then clean up the branches you're done with.
 
-Handy when:
-
-- you come back to a project, or to a folder full of projects, after a while
-- your PRs get merged/squashed, and local branches pile up
-- many checkouts or worktrees leave branches behind
-
-Plain `mgit` only reads: it never fetches or changes anything. It's not a git replacement, just
-the answer without typing five git commands.
-
-```
-uv tool install mgit
-```
+Back on a project after a while? There's that fix you never pushed, a file you meant to commit,
+and branches whose PRs got squash-merged weeks ago (`git branch -d` doesn't see those as merged,
+so they never leave). `mgit` shows it all at a glance. It's not a git replacement, just the
+answer without typing five git commands in every repo.
 
 
-## At a glance
+## Try it
 
-```
-$ mgit
-retry-logic  Δ2 ?1
+With [uv](https://docs.astral.sh/uv/), run it inside any repo:
+
+```console
+$ uvx mgit
+retry-logic ↑1  Δ2 ?1
  Δ README.md
  Δ retry.py
  ? notes.txt
+```
 
-$ mgit ~/dev
+One commit still to push (`↑1`), two modified files (`Δ2`), one untracked (`?1`). Plain `mgit`
+only uses what git already knows: it never fetches or changes anything.
+
+Point it at a folder to see every repo in it, one line each:
+
+```console
+$ uvx mgit ~/dev
     api               main
-    cli  Δ2 ?1        retry-logic
+    cli  Δ2 ?1     ↑1 retry-logic
    docs             † fix-typo
  legacy        11w    main
 website            ↓3 main +1†
 ```
 
-- `Δ2 ?1`: 2 modified files, 1 untracked; each file below in green when staged, red when not
-- `↑1 ↓3`: commits ahead of, behind the upstream
-- `11w`: time since the last fetch, orange past 12 hours, red past 4 weeks
-- `†`: the branch's work landed on the default branch, `mgit groom` will delete it
+`website` is 3 commits behind (`↓3`), `legacy` was last fetched **11 weeks ago**, and a clean,
+up-to-date repo is just its branch name. That `†` next to `fix-typo`? A branch you can retire:
 
-`mgit legend` explains every symbol and color.
-
-
-## Tidy up
-
+```console
+$ uvx mgit branches ~/dev/docs
+fix-typo †      squash-merged  3d  Fix typo in quickstart
+main        ↓3                 2w  Start the guide
 ```
-$ mgit groom ~/dev
+
+`mgit` recognizes work that landed on the default branch, even after a squash or a rebase.
+`uvx mgit legend` explains every symbol and color.
+
+
+## Sweep up
+
+```console
+$ uvx mgit groom ~/dev
     api        main         pulled ↓-
     cli  Δ2 ?1 retry-logic  nothing to groom
    docs        main         switched to main ↓3; deleted fix-typo †↥
@@ -61,20 +63,38 @@ $ mgit groom ~/dev
 website        main         pulled ↓1; deleted old-banner †
 ```
 
-`groom` fetches, then deletes each branch whose work landed on the default branch, locally and on
-`origin` (`↥`), pulling the default branch on the way (`↓-`: nothing new). It stays careful: a
-branch with anything not on the default branch stays, so does one someone pushed to since the fetch,
-pulls are fast-forward only and skipped when anything local is in the way, and git never prompts.
+`groom` fetches, then deletes every branch whose work landed on the default branch, locally and
+on `origin` (`↥`), merged, squash-merged or rebased alike. On the way it pulls the default branch
+(`↓-`: nothing new).
+
+It's a careful broom:
+
+- a branch with anything not on the default branch stays
+- so does one someone pushed to since the fetch
+- pulls are fast-forward only, skipped when anything local is in the way
+- git never prompts, a run that would ask for anything fails instead
 
 
 ## Commands
 
-- `mgit [FOLDER]`: status, of the checkout you're in by default
-- `fetch`, `pull`, `groom`, then status
-- `branches`, and how each stands against the default branch
-- `main`: check out the default branch
-- `legend`, and `-v` to show each git command run
+Each takes a folder: one repo, or a folder full of them (the current directory by default).
 
-For those who live in a terminal, each command has a one-letter form: `mgit g` for `mgit groom`.
+| Command    |     | Does                                                         |
+|------------|-----|--------------------------------------------------------------|
+| `mgit`     | `s` | status, read-only                                            |
+| `fetch`    | `f` | fetch, then status                                           |
+| `pull`     | `p` | fast-forward pull when nothing local is in the way           |
+| `groom`    | `g` | fetch, delete merged branches (local and remote), pull       |
+| `branches` | `b` | local branches, and how each stands against the default one  |
+| `main`     | `m` | check out the default branch, whatever it's called           |
+| `legend`   | `l` | every symbol and color, explained                            |
+
+The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`. Add `-v` to see each git
+command run.
+
+
+## Keeping it
+
+Run `uv tool install mgit` to drop the `uvx`.
 
 To work on mgit itself, see [contributing](https://github.com/zsimic/mgit/blob/main/docs/contributing.md).

@@ -9,14 +9,16 @@ It pulls only when nothing local can be affected, the user tidies up first other
 `Snapshot.pull_blocker` checks, before running anything: on a branch, with commits, with an
 upstream (which covers "no remotes") still present, no merge, rebase, cherry-pick or revert in
 progress (said before "pending changes", which come with it), no pending change (untracked
-included), no local commits ahead. Then `git pull --ff-only` (`Checkout.safe_pull()`): if the
-pull's own fetch reveals a divergence, it stops with nothing touched ("can't pull: diverged").
+included), no local commits ahead (said "amended after push", "rewritten after push", "upstream
+force-pushed" or "tangled: ..." when a `Rewrite` explains the divergence: a pull isn't the fix).
+Then `git pull --ff-only` (`Checkout.safe_pull()`): if the pull's own fetch reveals a divergence,
+it stops with nothing touched ("can't pull: diverged").
 
 ## `groom`
 
 It lives in `GroomPlan` (`src/mgit/model.py`), and runs on a workspace too, one checkout per
-worker. What it did shows as notes on the status line ("switched to main ↓3; deleted x †↥, y †", `↥`
-when its upstream went too), what stopped it as a problem below.
+worker. What it did shows as notes on the status line ("switched to main ↓3; deleted x †↥, y †",
+`↥` when its upstream went too), what stopped it as a problem below.
 
 1. It always fetches first (`git fetch --all --prune`), and stops if that fails.
 2. Then it deletes every groomable branch (the `†` ones), wherever `HEAD` is. A branch with
@@ -28,8 +30,10 @@ when its upstream went too), what stopped it as a problem below.
    branch brings something, or the base reverted it: kept); when the merge conflicts (the base
    changed the same lines since), patch-ids ([git reads](./git-reads.md)): every commit has an
    equivalent on the base (rebased, cherry-picked), or all its changes since the fork point, as
-   one commit, do (squash-merged). A branch with only part of its changes on the base stays. The default branch,
-   and any a remote's `HEAD` points to, never go.
+   one commit, do (squash-merged). A branch with only part of its changes on the base stays. When
+   one of these per-branch reads fails, the verdict is "not absorbed": the branch stays. A failed
+   `for-each-ref --merged` fails the whole checkout instead, before any deletion. The default
+   branch, and any a remote's `HEAD` points to, never go.
 4. Its upstream goes too when it still exists: then it must be on `origin`, not be the default
    branch, and be absorbed as well, or the branch stays.
 5. A groomable current branch is left first: check out the default branch, then pull it following
