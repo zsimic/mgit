@@ -144,7 +144,7 @@ class FetchCommand(FolderTargetCommand):
     """Fetch remotes, then show status."""
 
     short_name = "f"
-    workers = 16  # Fetches are mostly network wait (docs/open.md)
+    workers = 16  # Fetches are mostly network wait (docs/speed.md)
 
     def act(self, checkout: Checkout, report: Report):
         report.failed("fetch failed", checkout.fetch())

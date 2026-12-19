@@ -116,9 +116,10 @@ def make_absorbed_branch_that_main_changed_since(work, how, gone=False):
         work.commit("squash topic")
 
     else:  # Each commit, as a rebase-merge would; "partial": only the first one
-        work.run_git("cherry-pick", "topic~1")
+        # `-x` notes where each one comes from: new commits, even within the same second (else `--merged` sees them)
+        work.run_git("cherry-pick", "-x", "topic~1")
         if how != "partial":
-            work.run_git("cherry-pick", "topic")
+            work.run_git("cherry-pick", "-x", "topic")
 
     work.commit_file("topic.txt", "revised", "revise topic")
     work.push("origin", "main")
@@ -160,6 +161,7 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
     cli.run(f"-v s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]
+    assert " patch-id " in str(cli.logged)  # Recognized by patch-ids, not by `--merged`
     assert " commit-tree " not in str(cli.logged)  # Each commit has its equivalent: no squash check needed
 
     cli.run(f"g {work.cwd.name}")
@@ -180,7 +182,7 @@ def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
     cli.run(f"-v s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic ↑gone"]
-    assert " cherry " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
+    assert " patch-id " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
 
 
 def test_groom_keeps_partially_landed_branch(cli, git):
@@ -195,6 +197,31 @@ def test_groom_keeps_partially_landed_branch(cli, git):
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic ↑gone  nothing to groom"]
     assert work.has_branch("topic")
+
+
+def test_groom_keeps_branch_with_another_binary_change(cli, git):
+    # Main changed the same binary file differently: `git log -p` says "Binary files differ" for both, patch-ids differ
+    # nonetheless, `git patch-id` hashes the blob ids on the `index` line
+    work = git.seeded("work")
+    work.run_git("rm", "-q", "README.md")
+    (work.cwd / "logo.bin").write_bytes(b"\0original")
+    work.add("logo.bin")
+    work.commit("Add logo")
+    work.push("origin", "main")
+    work.checkout("-b", "topic")
+    (work.cwd / "logo.bin").write_bytes(b"\0topic")
+    work.run_git("commit", "-qam", "Topic logo")
+    work.push("-u", "origin", "topic")
+    work.checkout("main")
+    (work.cwd / "logo.bin").write_bytes(b"\0main")
+    work.run_git("commit", "-qam", "Main logo")
+    work.push("origin", "main")
+    work.checkout("topic")
+
+    cli.run(f"-v s {work.cwd.name}")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["topic"]
+    assert " patch-id " in str(cli.logged)  # `merge-tree` conflicts: patch-ids decide
 
 
 def test_groom_does_not_delete_remote_branch_that_advanced_after_fetch(cli, git, monkeypatch):

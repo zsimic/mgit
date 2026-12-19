@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import ClassVar
@@ -29,6 +32,27 @@ class GitPrompted(MgitError):
     def __init__(self, run: GitRun, path: Path):
         command = f"git -C {short_path(path)} {run.command}"
         super().__init__(f"oops! git is asking questions, check with git directly:\n  {command}\n{run.detail}")
+
+
+@functools.cache
+def git_executable() -> str:
+    """git as found on PATH, except for the macOS shim `/usr/bin/git`: what it would run instead, without its ~7 ms
+
+    The shim runs `xcrun`, which runs git from the active developer dir: `DEVELOPER_DIR`, else what `xcode-select`
+    chose, else the Command Line Tools. A git installed elsewhere (Homebrew, ...) and found first on PATH is kept.
+    """
+    found = shutil.which("git")
+    if sys.platform == "darwin" and found == "/usr/bin/git":
+        developer_dir = os.environ.get("DEVELOPER_DIR")
+        if not developer_dir:
+            with contextlib.suppress(OSError):
+                developer_dir = os.readlink("/var/db/xcode_select_link")
+
+        candidate = Path(developer_dir or "/Library/Developer/CommandLineTools") / "usr" / "bin" / "git"
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
+
+    return found or "git"
 
 
 def short_path(path: Path | str) -> str:
@@ -148,14 +172,14 @@ class Git:
         env["SSH_ASKPASS_REQUIRE"] = "never"
         return env
 
-    def run(self, *args: str, env: dict[str, str] | None = None) -> GitRun:
-        """Run git with `args` (and `env` on top of ours), failures are returned for the caller to report"""
+    def run(self, *args: str, env: dict[str, str] | None = None, input: str | None = None) -> GitRun:  # noqa: A002
+        """Run git with `args` (and `env` on top of ours, `input` on stdin), failures are returned for the caller to report"""
         LOG.debug("git -C %s %s", short_path(self.path), " ".join(args))
-        cmd = ["git", "-C", str(self.path), *args]
+        cmd = [git_executable(), "-C", str(self.path), *args]
         # A new session has no controlling terminal: ssh can't ask for anything either
         popen = subprocess.Popen(  # noqa: S603
             cmd,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -164,7 +188,7 @@ class Git:
         )
         with popen as proc, self._tracked(proc):
             try:
-                stdout, stderr = proc.communicate()
+                stdout, stderr = proc.communicate(input)
 
             except BaseException:  # Ctrl-C: in its own session, git didn't get it
                 self._interrupt(proc)

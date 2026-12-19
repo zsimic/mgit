@@ -26,9 +26,9 @@ origin/x, x, y"), what stopped it as a problem below.
    it): merged, or its changes landed under other commits. Cheapest check first: a
    `git merge-tree` leaving the base's tree unchanged (a clean merge that changes it means the
    branch brings something, or the base reverted it: kept); when the merge conflicts (the base
-   changed the same lines since), `git cherry` patch-ids: every commit has an equivalent on the
-   base (rebased, cherry-picked), or all its changes since the fork point, as one commit, do
-   (squash-merged). A branch with only part of its changes on the base stays. The default branch,
+   changed the same lines since), patch-ids ([git reads](./git-reads.md)): every commit has an
+   equivalent on the base (rebased, cherry-picked), or all its changes since the fork point, as
+   one commit, do (squash-merged). A branch with only part of its changes on the base stays. The default branch,
    and any a remote's `HEAD` points to, never go.
 4. Its upstream goes too when it still exists: then it must be on `origin`, not be the default
    branch, and be absorbed as well, or the branch stays.

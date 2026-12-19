@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
+from mgit.git import Git, git_executable, GitPrompted, GitRun, MgitError, short_path
 from mgit.model import (
     Absorbed,
     BranchActivity,
@@ -31,6 +33,35 @@ def test_short_path():
     assert short_path(home) == "~"
     assert short_path(home / "dev" / "mgit") == "~/dev/mgit"
     assert short_path("/not/home") == "/not/home"
+
+
+def test_git_executable(tmp_path, monkeypatch):
+    # Elsewhere than macOS, or a git found on PATH other than the shim: as found
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/git")
+    assert uncached_git_executable() == "/usr/bin/git"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(shutil, "which", lambda _: "/opt/homebrew/bin/git")
+    assert uncached_git_executable() == "/opt/homebrew/bin/git"
+
+    # The macOS shim: the git of the active developer dir, when it's there
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/git")
+    monkeypatch.setenv("DEVELOPER_DIR", str(tmp_path))
+    assert uncached_git_executable() == "/usr/bin/git"
+    git_path = tmp_path / "usr" / "bin" / "git"
+    git_path.parent.mkdir(parents=True)
+    git_path.write_text("#!/bin/sh\n")
+    git_path.chmod(0o755)
+    assert uncached_git_executable() == str(git_path)
+
+
+def uncached_git_executable() -> str:
+    git_executable.cache_clear()
+    try:
+        return git_executable()
+
+    finally:
+        git_executable.cache_clear()
 
 
 def test_git_run(cli, git, caplog):  # noqa: ARG001, `cli` runs the test in a temp folder

@@ -2,9 +2,17 @@
 
 Every git command goes through `Git.run()` in `src/mgit/git.py`.
 
+## Which git
+
+`git_executable()`: the git found on PATH, except for `/usr/bin/git` on macOS, a shim running
+`xcrun`, which runs the git of the active developer dir. mgit runs that one directly, resolved like
+the shim (`DEVELOPER_DIR`, the `xcode-select` link, then the Command Line Tools): 7.8 ms per call
+instead of 14.5 ms, ~15% off a workspace `mgit`, ~20% off the test suite (`tests/conftest.py` uses
+it too). A git found first on PATH (Homebrew, ...) is kept: the user chose it.
+
 ## git never prompts
 
-There is no use case for a prompt: one means something's up, to check with `git` directly. With 8
+There is no use case for a prompt: one means something's up, to check with `git` directly. With 16
 fetches running at once, prompts would also interleave on the terminal. So `Git.run()` gives git:
 
 - no controlling terminal (`start_new_session=True`): ssh can't ask either, without touching the

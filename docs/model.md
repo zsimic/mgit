@@ -41,17 +41,6 @@ Reads use `Git.output()`/`.lines()`, which raise `MgitError` on failure; changes
 `GitRun` for the caller to report. `main()` prints an `MgitError` to stderr and exits with its
 `exit_code`, no `sys.exit()` deeper down: tests call the model without catching `SystemExit`.
 
-## Workspaces run in parallel
+## Workspaces
 
-`Workspace.completed(fn, workers)` applies `fn` to each checkout in a thread pool, yielding `(index, result)` as each one finishes, for the
-[live table](./output.md); `Workspace.run(fn)` yields the same results in name order. Each command
-says how many at once (`FolderTargetCommand.workers`): 16 for `fetch` and `pull`, mostly network
-wait; 8 otherwise, `groom` included: it deletes remote branches with `git push`, possibly over ssh,
-where sshd's default `MaxStartups 10:30:100` drops connections past 10 being set up at once. An `MgitError` stops only its
-checkout, yielded in place of the result; `GitPrompted` or Ctrl-C stops them all and interrupts
-every git still running. Threads suffice (the work is subprocesses), and checkouts share nothing.
-
-`fn` must **read the snapshot in the worker**: parts are read on first access, so a main thread
-rendering untouched snapshots would run every `for-each-ref` and `status` itself, one checkout
-after the other. The commands build each row (`render.StatusLine(...).cells`) or branch table in
-`fn`, the main thread only prints.
+`Workspace` applies a function to each of its checkouts in parallel, see [speed](./speed.md).

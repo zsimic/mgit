@@ -113,7 +113,7 @@ class Cleanup:
 
         return self._verdicts[ref.oid]
 
-    # Fixed identity and dates: the throwaway commit of `_squash_landed()` is the same object on every run
+    # Fixed identity and dates: the throwaway commit of the squash check is the same object on every run
     squash_env: ClassVar[dict[str, str]] = {
         "GIT_AUTHOR_NAME": "mgit",
         "GIT_AUTHOR_EMAIL": "mgit@localhost",
@@ -122,6 +122,8 @@ class Cleanup:
         "GIT_COMMITTER_EMAIL": "mgit@localhost",
         "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+0000",
     }
+    literal: ClassVar[dict[str, str]] = {"GIT_LITERAL_PATHSPECS": "1"}  # Paths are paths, not patterns
+    max_paths: ClassVar[int] = 1000  # Past this many, compare with every base commit: a command line has its limits
 
     def _verdict(self, ref: Ref) -> Absorbed | None:
         if ref.oid in self.merged:
@@ -135,30 +137,66 @@ class Cleanup:
         if run.exit_code != 1:  # 1: conflicts, anything else is an error
             return None
 
-        # Conflicts, the base may have changed the same lines since: compare patch-ids, `-` marks an equivalent commit
-        cherry = self.git.run("cherry", self.base.refname, ref.refname)
-        if not cherry.ok or not cherry.lines:
+        # Conflicts, the base may have changed the same lines since: look for commits with the same patch on the base
+        return self._landed(ref)
+
+    def _landed(self, ref: Ref) -> Absorbed | None:
+        """`ref`'s commits each have an equivalent on the base (rebased, cherry-picked), or all of them as one commit
+        (squash-merged): what `git cherry` tells, computing patch-ids only for base commits that may match
+
+        An equivalent commit has the same patch, so it touches exactly the same files: on a branch that forked long ago,
+        that's a handful of base commits instead of tens of thousands (`git cherry` took 2.5 s on one), or of a few
+        hundred that touch some of the same files, giant ones included (another 4.5 s).
+        """
+        commits = self._files(f"{self.base.refname}..{ref.refname}")
+        paths = sorted(set().union(*commits.values()))
+        if not paths:
             return None
 
-        if all(line.startswith("-") for line in cherry.lines):
+        pathspec = ("--", *paths) if len(paths) <= self.max_paths else ()
+        candidates = self._files(f"{ref.refname}..{self.base.refname}", *pathspec)
+
+        def landed(*file_sets: frozenset[str]) -> set[str]:
+            """Patch-ids of the base commits touching exactly one of `file_sets`"""
+            return set(self._patch_ids(*(commit for commit, files in candidates.items() if files in file_sets)).values())
+
+        patch_ids = self._patch_ids(*commits)
+        if patch_ids and set(patch_ids.values()) <= landed(*set(commits.values())):
             return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
 
-        if len(cherry.lines) > 1 and self._squash_landed(ref):
-            return Absorbed.SQUASHED
-
-    def _squash_landed(self, ref: Ref) -> bool:
-        """All of `ref`'s changes since its fork point, as one commit, have an equivalent on the base"""
         fork = self.git.run("merge-base", self.base.refname, ref.refname)
-        if not fork.ok:
-            return False
+        if len(commits) > 1 and fork.ok:
+            message = "mgit squash check"
+            squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
+            if squashed.ok:
+                files = self._files("-1", squashed.output).get(squashed.output)
+                if files and set(self._patch_ids(squashed.output).values()) & landed(files):
+                    return Absorbed.SQUASHED
 
-        message = "mgit squash check"
-        squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
-        if not squashed.ok:
-            return False
+        return None
 
-        cherry = self.git.run("cherry", self.base.refname, squashed.output)
-        return cherry.ok and cherry.output.startswith("-")
+    def _files(self, *args: str) -> dict[str, frozenset[str]]:
+        """Files touched by each commit `git log <args>` lists, merges skipped: all of them, even with a pathspec"""
+        fmt = "--format=%x01%H"  # git quotes control characters in paths: \x01 only starts a commit
+        args = ("log", "--no-merges", "--no-renames", "--full-diff", "--name-only", fmt, *args)
+        run = self.git.run("-c", "core.quotePath=false", *args, env=self.literal)
+        result = {}
+        for chunk in run.stdout.split("\x01")[1:] if run.ok else ():
+            commit, *files = chunk.split("\n")
+            if any(files):  # An empty commit has no patch to compare
+                result[commit] = frozenset(file for file in files if file)
+
+        return result
+
+    def _patch_ids(self, *commits: str) -> dict[str, str]:
+        """Patch-id of each of `commits`, by commit"""
+        if not commits:
+            return {}
+
+        # `--full-index`: binary changes get their patch-id from the blob ids on the `index` line, never abbreviated
+        log = self.git.run("log", "--no-walk=unsorted", "--no-renames", "--full-index", "-p", "--format=commit %H", *commits)
+        ids = self.git.run("patch-id", "--stable", input=log.stdout) if log.ok else log
+        return {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
 
 
 @dataclass(frozen=True)
