@@ -15,168 +15,98 @@ A small companion for humans who like tidy git checkouts.
     :target: https://pypi.org/project/mgit/
     :alt: Python versions tested
 
-
-What it is
-==========
-
-``mgit`` is a tiny CLI for people who like their git checkouts clean, current,
-and easy to scan. It gives you a quick read on one repo, or on every repo
-directly inside a workspace folder.
-
-- What state did I leave this checkout in?
-- Can I pull, or did I leave work pending here?
-- Is a merged branch still hanging around, waiting to be cleaned?
-- I just wrapped up a branch; can I safely get back to ``main`` and clear it away?
-
-``mgit`` is not a git replacement. It is the compact, careful layer for those
-ordinary moments where you would rather see the answer than reconstruct it
-from a handful of commands.
+``mgit`` shows where a checkout stands at a glance, or every checkout of a workspace folder, and
+cleans up the branches you're done with. It is not a git replacement, just the answer to "what
+did I leave here?" without typing five git commands.
 
 
-The rhythm
-==========
+At a glance
+===========
 
-Start with a glance::
+In a checkout::
 
-    mgit        # show status here, or across a workspace
+    $ mgit
+    retry-logic  ~2 ?1
+       M README.md
+       M retry.py
+      ?? notes.txt
 
-Refresh or move forward only when you mean to::
+Across a workspace: every checkout directly inside a folder, looked at in parallel::
 
-    mgit f      # fetch --all --prune, then show the refreshed status
-    mgit p      # pull --rebase, but never over pending work
+    $ mgit ~/dev
+        api               main
+        cli  ~2 ?1        retry-logic
+       docs             † fix-typo
+     legacy        11w    main
+    website            ↓3 main +1†
 
-And for the wonderfully common ``PR merged`` moment::
+- ``~2 ?1``: 2 modified files, 1 untracked (``+`` added, ``-`` deleted, ``!`` conflicted)
+- ``↑1 ↓3``: commits ahead of, behind the upstream; ``↑gone`` once it was deleted
+- ``11w``: time since the last fetch, orange past 12 hours, red past 4 weeks
+- ``†``: the branch's work landed on the default branch, ``mgit g`` will delete it
+- ``+1†``: one more local branch, ready to go too
 
-    mgit g      # fetch, return to the default branch, pull, clean this branch
+Branch colors say where each one stands, ``mgit legend`` explains it all. ``mgit b`` lists the
+local branches::
 
-The short names are the intended interface:
+    $ mgit b
+    dark-mode            2 unmerged, 1 behind  8h   Dark mode: remember choice
+    main                                       14h  Fix footer links
+    new-banner †  ↑gone  squash-merged         4w   New homepage banner
 
-- ``status`` / ``s``: show whether anything here needs attention. This is the default.
-- ``fetch`` / ``f``: refresh remote refs, then show what changed.
-- ``pull`` / ``p``: pull with rebase only when pending work will not be disturbed.
-- ``main`` / ``m``: checkout the default branch, even if it is ``master``.
-- ``branches`` / ``b``: list local branches with presence and cleanup annotations.
-- ``legend`` / ``l``: explain status and branch symbols.
-- ``groom`` / ``g``: safely finish with the merged branch you are currently on.
 
-The command shape is::
+Tidy up
+=======
+
+::
+
+    $ mgit g ~/dev
+        api        main         up to date
+        cli  ~2 ?1 retry-logic  nothing to groom
+       docs        main         checked out main; pulled; deleted origin/fix-typo, fix-typo
+     legacy        main         up to date
+    website        main         pulled; deleted old-banner
+
+``groom`` fetches, then deletes every branch whose work already landed on the default branch,
+locally and on ``origin``: merged, squash-merged or rebased. When you're on one, it first checks
+out the default branch and pulls it. It stays careful:
+
+- a branch with anything not on the default branch stays
+- a remote branch someone pushed to since the fetch stays (``--force-with-lease``)
+- pulls are fast-forward only, and only when nothing local is in the way: pending changes, local
+  commits, a merge or rebase in progress
+- git never prompts: a run that would ask for credentials fails right away
+
+
+Commands
+========
+
+::
 
     mgit [-v] [--color auto|always|never] [COMMAND] [FOLDER]
 
-You can pass a folder to most commands::
+- ``s`` status: the default, ``mgit`` alone is ``mgit s``
+- ``f`` fetch, then status
+- ``p`` pull, when nothing local can be affected, then status
+- ``g`` groom: delete merged branches
+- ``b`` branches, how each stands against the default branch
+- ``m`` check out the default branch, ``main`` or ``master``
+- ``l`` legend
 
-    mgit ~/github
-    mgit f ~/github
-    mgit g ~/github/mgit
-
-Workspace scans are shallow on purpose: ``mgit ~/github`` inspects direct
-children like ``~/github/*/.git`` and does not crawl nested folders.
-
-
-What you see
-============
-
-A workspace stays pleasantly skimmable::
-
-        mgit: main ✅
-     pickley: main ☑️ [+1🪦] ⌛4w 6d
-       runez: feature 🪦 ✏️1
-    detached: HEAD 👻
-
-In one glance you get:
-
-- the current branch
-- local diffs and untracked files
-- ahead/behind/gone tracking state
-- fetch freshness
-- a compact hint that a stale local branch is still lurking
-
-``✅`` means recently refreshed, ``☑️`` means the local picture may be older,
-``⌛`` calls out notably stale fetch information, a branch-level ``🪦`` means
-the branch has been proven cleanable, and ``👻`` means detached ``HEAD``. A bracket such as
-``[+2🪦+1]`` says that, besides the current and default branches, two local
-branches have been proven cleanable and one remains.
-
-The branch list spells that state out when you need to decide what is done::
-
-    mgit b
-      commands-instead-of-flags💾☁️🪦 [cleanable]
-      main                            [default]
-    * more-cleanup💾                  [current]
-      v2gpt💾☁️
-
-Run ``mgit legend`` for the symbol key, or ``mgit b --legend`` to append it
-below the branch listing.
-
-``💾`` means the branch is local and ``☁️`` means its configured upstream is
-still present in the fetched remote refs. ``🪦 [cleanable]`` appears only
-when the local branch, and any shown upstream ref, is already merged into the
-default branch or is content-equivalent after a squash merge. An unpublished
-branch carrying new work therefore appears as ``💾`` rather than looking
-abandoned.
-
-For a single checkout, status also prints the pending paths. Workspace output
-keeps to one line per repo, so you can keep checking a directory full of
-projects without turning the terminal into a log dump::
-
-    mgit ~/github/mgit
-
-Color is automatic on terminals and can be controlled explicitly::
-
-    mgit --color auto
-    mgit --color always
-    mgit --color never
-
-
-Safety model
-============
-
-``mgit`` is read-only by default. Asking how things look does not change your repos.
-
-Commands that act are explicit:
-
-- ``mgit f`` updates local remote refs with ``git fetch --all --prune``.
-- ``mgit p`` pulls with rebase only when the checkout passes safety checks.
-- ``mgit g`` fetches, verifies that the current branch can be cleaned before
-  switching branches, pulls safely, and deletes that local branch only. If it
-  still exists on ``origin``, it deletes that one remote branch only after
-  independently proving that the fetched remote ref is merged or
-  content-equivalent to the fetched default branch; an exact-ref lease prevents
-  deleting a branch that advanced meanwhile. No other branch is deleted.
-  When already on the default branch, it fetches and reports that fact without
-  pulling or cleaning branches. Use ``mgit m`` when you only want to switch to
-  the default branch.
-
-
-Coming next
-===========
-
-A larger convenience waiting in the wings is ``mgit clone``: give it a full
-repo URL and let ``mgit`` choose the local destination from simple config
-rules.
-
-Planned config shape::
-
-    locations = [
-        { match = "github.com/zsimic/*", dir = "~/github" },
-        { match = "github.com/*",        dir = "~/ext" },
-        { match = "git.mycompany.com/*", dir = "~/dev" },
-    ]
-
-The goal is predictable placement without memorizing where each family of repos
-belongs. Status, fetch, pull, main, and groom do not require any mgit config.
+``FOLDER`` is a checkout or a workspace, the checkout you're in by default. ``-v`` shows each git
+command run.
 
 
 Install
 =======
 
-Install with pickley_ or pipx_::
+With pickley_, pipx_ or uv_::
 
     pickley install mgit
-
-or::
-
     pipx install mgit
+    uv tool install mgit
+
+Coming next: ``mgit clone <url>``, placing the checkout where simple config rules say.
 
 To work on mgit itself, see `contributing <https://github.com/zsimic/mgit/blob/main/docs/contributing.md>`_.
 
@@ -184,3 +114,5 @@ To work on mgit itself, see `contributing <https://github.com/zsimic/mgit/blob/m
 .. _pickley: https://pypi.org/project/pickley/
 
 .. _pipx: https://pypi.org/project/pipx/
+
+.. _uv: https://docs.astral.sh/uv/

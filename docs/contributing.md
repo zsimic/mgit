@@ -15,8 +15,8 @@ uv sync  # creates ./.venv, with mgit installed in editable mode
 ## Running the tests
 
 `.venv/bin/pytest` for quick iterations, `tox` for the whole thing: the same environments CI runs.
-Its `envlist` covers only the oldest and newest supported Python versions, to keep local runs
-fast. `tox -l` lists every environment, and `tox.ini` is the authority on what each one does.
+Its `envlist` tests on the oldest supported Python only, to keep local runs fast. `tox -l` lists
+every environment, and `tox.ini` is the authority on what each one does.
 
 For coverage, run `tox`, then open `.tox/test-reports/htmlcov/index.html`.
 

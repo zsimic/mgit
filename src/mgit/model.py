@@ -1,0 +1,908 @@
+"""Object model of a git checkout, see docs/model.md"""
+
+from __future__ import annotations
+
+import enum
+import time
+from concurrent.futures import as_completed, ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+from typing import ClassVar, TYPE_CHECKING
+
+from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from mgit.git import GitRun
+
+LOCAL_PREFIX = "refs/heads/"
+REMOTE_PREFIX = "refs/remotes/"
+
+
+@dataclass(frozen=True)
+class Ref:
+    """One local or remote-tracking branch ref, as `for-each-ref` saw it"""
+
+    refname: str
+    oid: str
+    tree: str
+
+    @property
+    def is_local(self) -> bool:
+        return self.refname.startswith(LOCAL_PREFIX)
+
+    @property
+    def name(self) -> str:
+        """Short name: `main` for a local ref, `origin/main` for a remote one"""
+        return self.refname.removeprefix(LOCAL_PREFIX).removeprefix(REMOTE_PREFIX)
+
+    @property
+    def remote(self) -> str | None:
+        """Remote this ref was fetched from, None for a local ref"""
+        if not self.is_local:
+            return self.name.partition("/")[0]
+
+    @property
+    def branch(self) -> str:
+        """Branch name on its side: `main` for both `refs/heads/main` and `refs/remotes/origin/main`"""
+        if self.is_local:
+            return self.name
+
+        return self.name.partition("/")[2]
+
+
+@dataclass(frozen=True)
+class Upstream:
+    """Configured upstream of a local branch, and the ref tracking it (None once gone from the remote)"""
+
+    remote: str  # `.` for a local upstream
+    branch: str  # Name of the branch on the remote side
+    ref: Ref | None
+
+    @property
+    def gone(self) -> bool:
+        return self.ref is None
+
+
+@dataclass(frozen=True)
+class Head:
+    """What `HEAD` points to: a branch (possibly unborn), or a commit when detached"""
+
+    branch: str | None  # None when detached
+    oid: str | None  # None on an unborn branch
+
+    @property
+    def is_detached(self) -> bool:
+        return self.branch is None
+
+    @property
+    def is_unborn(self) -> bool:
+        return self.oid is None
+
+
+class Absorbed(enum.Enum):
+    """How a ref's commits made it into the cleanup base"""
+
+    MERGED = "merged"  # Reachable from the base: `git branch -d` agrees
+    SQUASHED = "squashed"  # Its changes are on the base under other commits: squash-merged, rebased, cherry-picked
+
+
+class Cleanup:
+    """Which refs are absorbed into `base`: computed on first ask, cached per commit"""
+
+    def __init__(self, git: Git, base: Ref):
+        self.git = git
+        self.base = base
+        self._verdicts: dict[str, Absorbed | None] = {}  # By oid: a ref and its upstream often point to the same commit
+
+    def __repr__(self):
+        return f"Cleanup({self.base.name})"
+
+    @cached_property
+    def merged(self) -> set[str]:
+        """oids of every branch ref reachable from `base`, one `for-each-ref --merged` per snapshot"""
+        fmt = "--format=%(objectname)"
+        return set(self.git.lines("for-each-ref", f"--merged={self.base.refname}", fmt, LOCAL_PREFIX, REMOTE_PREFIX))
+
+    def absorbed(self, ref: Ref) -> Absorbed | None:
+        """How `ref` was absorbed into `base`, None if it brings something `base` doesn't have"""
+        if ref.oid not in self._verdicts:
+            self._verdicts[ref.oid] = self._verdict(ref)
+
+        return self._verdicts[ref.oid]
+
+    # Fixed identity and dates: the throwaway commit of the squash check is the same object on every run
+    squash_env: ClassVar[dict[str, str]] = {
+        "GIT_AUTHOR_NAME": "mgit",
+        "GIT_AUTHOR_EMAIL": "mgit@localhost",
+        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00+0000",
+        "GIT_COMMITTER_NAME": "mgit",
+        "GIT_COMMITTER_EMAIL": "mgit@localhost",
+        "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+0000",
+    }
+    literal: ClassVar[dict[str, str]] = {"GIT_LITERAL_PATHSPECS": "1"}  # Paths are paths, not patterns
+    max_paths: ClassVar[int] = 1000  # Past this many, compare with every base commit: a command line has its limits
+
+    def _verdict(self, ref: Ref) -> Absorbed | None:
+        if ref.oid in self.merged:
+            return Absorbed.MERGED
+
+        # Squash-merged: a merge that would leave the base's tree as it is
+        run = self.git.run("merge-tree", "--write-tree", "--no-messages", self.base.refname, ref.refname)
+        if run.ok:  # A clean merge changing the base's tree: `ref` brings something (or the base reverted it)
+            return Absorbed.SQUASHED if run.lines == [self.base.tree] else None
+
+        if run.exit_code != 1:  # 1: conflicts, anything else is an error
+            return None
+
+        # Conflicts, the base may have changed the same lines since: look for commits with the same patch on the base
+        return self._landed(ref)
+
+    def _landed(self, ref: Ref) -> Absorbed | None:
+        """`ref`'s commits each have an equivalent on the base (rebased, cherry-picked), or all of them as one commit
+        (squash-merged): what `git cherry` tells, computing patch-ids only for base commits that may match
+
+        An equivalent commit has the same patch, so it touches exactly the same files: on a branch that forked long ago,
+        that's a handful of base commits instead of tens of thousands (`git cherry` took 2.5 s on one), or of a few
+        hundred that touch some of the same files, giant ones included (another 4.5 s).
+        """
+        commits = self._files(f"{self.base.refname}..{ref.refname}")
+        paths = sorted(set().union(*commits.values()))
+        if not paths:
+            return None
+
+        pathspec = ("--", *paths) if len(paths) <= self.max_paths else ()
+        candidates = self._files(f"{ref.refname}..{self.base.refname}", *pathspec)
+
+        def landed(*file_sets: frozenset[str]) -> set[str]:
+            """Patch-ids of the base commits touching exactly one of `file_sets`"""
+            return set(self._patch_ids(*(commit for commit, files in candidates.items() if files in file_sets)).values())
+
+        patch_ids = self._patch_ids(*commits)
+        if patch_ids and set(patch_ids.values()) <= landed(*set(commits.values())):
+            return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
+
+        fork = self.git.run("merge-base", self.base.refname, ref.refname)
+        if len(commits) > 1 and fork.ok:
+            message = "mgit squash check"
+            squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
+            if squashed.ok:
+                files = self._files("-1", squashed.output).get(squashed.output)
+                if files and set(self._patch_ids(squashed.output).values()) & landed(files):
+                    return Absorbed.SQUASHED
+
+        return None
+
+    def _files(self, *args: str) -> dict[str, frozenset[str]]:
+        """Files touched by each commit `git log <args>` lists, merges skipped: all of them, even with a pathspec"""
+        fmt = "--format=%x01%H"  # git quotes control characters in paths: \x01 only starts a commit
+        args = ("log", "--no-merges", "--no-renames", "--full-diff", "--name-only", fmt, *args)
+        run = self.git.run("-c", "core.quotePath=false", *args, env=self.literal)
+        result = {}
+        for chunk in run.stdout.split("\x01")[1:] if run.ok else ():
+            commit, *files = chunk.split("\n")
+            if any(files):  # An empty commit has no patch to compare
+                result[commit] = frozenset(file for file in files if file)
+
+        return result
+
+    def _patch_ids(self, *commits: str) -> dict[str, str]:
+        """Patch-id of each of `commits`, by commit"""
+        if not commits:
+            return {}
+
+        # `--full-index`: binary changes get their patch-id from the blob ids on the `index` line, never abbreviated
+        log = self.git.run("log", "--no-walk=unsorted", "--no-renames", "--full-index", "-p", "--format=commit %H", *commits)
+        ids = self.git.run("patch-id", "--stable", input=log.stdout) if log.ok else log
+        return {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
+
+
+@dataclass(frozen=True)
+class BranchCleanup:
+    """What deleting a cleanable branch takes: its upstream (if still there), and the local branch"""
+
+    name: str
+    squashed: bool  # Its changes landed under other commits (`Absorbed.SQUASHED`), rather than merged
+    upstream: Upstream | None  # Upstream to delete from its remote, None when gone or local
+
+    @property
+    def remote_command(self) -> tuple[str, ...] | None:
+        """Deletion of the upstream, refused by the remote if someone pushed to it since it was last fetched"""
+        if self.upstream and self.upstream.ref:
+            remote_ref = f"{LOCAL_PREFIX}{self.upstream.branch}"
+            lease = f"--force-with-lease={remote_ref}:{self.upstream.ref.oid}"
+            return ("push", lease, "--delete", self.upstream.remote, remote_ref)
+
+    @property
+    def local_command(self) -> tuple[str, ...]:
+        """Always forced: mgit proved it absorbed into the base, `git branch -d` would check against `HEAD` instead,
+        which may be behind the base, or another branch (`groom` deletes branches whichever one is checked out)
+        """
+        return ("branch", "--delete", "--force", self.name)
+
+
+@dataclass(frozen=True)
+class BranchActivity:
+    """What `mgit b` shows of a branch beyond its refs: last commit, sync with upstream, distance from the base"""
+
+    committed_at: float  # Last commit, epoch seconds
+    subject: str  # Last commit's subject line
+    ahead: int = 0  # Commits not on its upstream
+    behind: int = 0  # Upstream commits not on it
+    unmerged: int | None = None  # Commits not on the cleanup base, None when unknown (no base, or git older than 2.41)
+    base_behind: int | None = None  # Base commits not on it
+
+    @classmethod
+    def parse(cls, committed_at: str, track: str, ahead_behind: str, subject: str) -> BranchActivity:
+        """From `for-each-ref` fields: `%(upstream:track)` reads like `[ahead 1, behind 2]`, `%(ahead-behind:)` `1 2`"""
+        counts = {}
+        for part in track.strip("[]").split(", "):
+            word, _, count = part.partition(" ")
+            if count:
+                counts[word] = int(count)
+
+        unmerged = base_behind = None
+        if ahead_behind:
+            unmerged, base_behind = (int(n) for n in ahead_behind.split())
+
+        return cls(float(committed_at or 0), subject, counts.get("ahead", 0), counts.get("behind", 0), unmerged, base_behind)
+
+
+class Branch:
+    """A local branch, with its upstream already resolved"""
+
+    def __init__(self, refs: Refs, ref: Ref, upstream: Upstream | None):
+        self.refs = refs
+        self.ref = ref
+        self.upstream = upstream
+
+    def __repr__(self):
+        return f"Branch({self.name})"
+
+    @property
+    def name(self) -> str:
+        return self.ref.branch
+
+    @property
+    def is_current(self) -> bool:
+        return self.name == self.refs.head.branch
+
+    @property
+    def is_default(self) -> bool:
+        return self.name == self.refs.default_branch
+
+    @property
+    def is_pushed(self) -> bool:
+        """Its upstream is on a remote, and still there"""
+        return bool(self.upstream and self.upstream.ref and not self.upstream.ref.is_local)
+
+    @property
+    def activity(self) -> BranchActivity | None:
+        """Last commit and distances, read for all branches at once on first ask (`mgit b` only)"""
+        return self.refs.activity.get(self.name)
+
+    @property
+    def protected(self) -> bool:
+        """Never cleaned up: the default branch, or a branch some remote's `HEAD` points to"""
+        return self.is_default or self.name in self.refs.remote_heads.values()
+
+    @property
+    def cleanup(self) -> BranchCleanup | None:
+        """How to delete this branch, None when it can't be: not protected, absorbed, upstream absorbed too"""
+        cleanup = self.refs.cleanup
+        if self.protected or not cleanup:
+            return None
+
+        absorbed = cleanup.absorbed(self.ref)
+        if not absorbed:
+            return None
+
+        upstream = self.upstream
+        if not upstream or not upstream.ref or upstream.ref.is_local:
+            return BranchCleanup(self.name, absorbed is Absorbed.SQUASHED, None)  # Nothing to delete on a remote
+
+        # An upstream still present goes too: it must be on the remote mgit works with, and absorbed as well
+        eligible = upstream.remote == self.refs.remote and upstream.branch != self.refs.default_branch and not cleanup.base.is_local
+        if eligible and cleanup.absorbed(upstream.ref):
+            return BranchCleanup(self.name, absorbed is Absorbed.SQUASHED, upstream)
+
+
+class Refs:
+    """Local and remote-tracking branches of a checkout, and `HEAD`, read with one `for-each-ref`"""
+
+    remote = "origin"  # The one remote mgit works with: default branch, cleanup base, remote branch deletion
+    fields = ("refname", "objectname", "tree", "HEAD", "symref", "upstream", "upstream:remotename", "upstream:remoteref")
+
+    def __init__(self, git: Git):
+        self.git = git
+        self.refs: dict[str, Ref] = {}  # Every branch ref, by refname
+        self.remote_heads: dict[str, str] = {}  # Branch each remote's `HEAD` points to, by remote name
+        self.branches: dict[str, Branch] = {}  # Local branches, by name
+        self.head = self._read()
+
+    def __repr__(self):
+        return f"Refs({short_path(self.git.path)})"
+
+    def _read(self) -> Head:
+        current = None
+        local = []
+        fmt = "%09".join(f"%({field})" for field in self.fields)
+        for line in self.git.lines("for-each-ref", f"--format={fmt}", LOCAL_PREFIX, REMOTE_PREFIX):
+            refname, oid, tree, head, symref, tracking, upstream_remote, upstream_branch = line.split("\t")
+            if symref:
+                remote, _, name = refname.removeprefix(REMOTE_PREFIX).partition("/")
+                if name == "HEAD" and symref.startswith(f"{REMOTE_PREFIX}{remote}/"):
+                    self.remote_heads[remote] = symref.removeprefix(f"{REMOTE_PREFIX}{remote}/")
+
+                continue
+
+            ref = Ref(refname, oid, tree)
+            self.refs[refname] = ref
+            if ref.is_local:
+                local.append((ref, upstream_remote, upstream_branch.removeprefix(LOCAL_PREFIX), tracking))
+                if head == "*":
+                    current = ref
+
+        # Upstreams are resolved once every ref is known: a missing tracking ref means the upstream is gone
+        for ref, upstream_remote, upstream_branch, tracking in sorted(local, key=lambda x: x[0].branch):
+            upstream = None
+            if upstream_remote and upstream_branch:
+                upstream = Upstream(upstream_remote, upstream_branch, self.refs.get(tracking))
+
+            self.branches[ref.branch] = Branch(self, ref, upstream)
+
+        if current:
+            return Head(current.branch, current.oid)
+
+        # Not on an existing branch: detached (common, one call), or on an unborn branch (rare, two calls)
+        run = self.git.run("rev-parse", "--verify", "--quiet", "HEAD")
+        if run.ok:
+            return Head(None, run.output)
+
+        return Head(self.git.output("symbolic-ref", "--short", "HEAD"), None)
+
+    @cached_property
+    def activity(self) -> dict[str, BranchActivity]:
+        """`BranchActivity` of each local branch, by name: one more `for-each-ref`, only when asked for"""
+        base = self.base
+        distance = f"%(ahead-behind:{base.refname})" if base else ""  # git 2.41+
+        run = self._activity_run(distance)
+        if not run.ok and distance:  # Older git: no distance from the base
+            run = self._activity_run("")
+
+        result = {}
+        for line in run.checked().lines:
+            refname, committed_at, track, ahead_behind, subject = line.split("\t", 4)  # Subject last: it may hold tabs
+            result[refname.removeprefix(LOCAL_PREFIX)] = BranchActivity.parse(committed_at, track, ahead_behind, subject)
+
+        return result
+
+    def _activity_run(self, distance: str) -> GitRun:
+        fmt = f"%(refname)%09%(committerdate:unix)%09%(upstream:track)%09{distance}%09%(subject)"
+        return self.git.run("for-each-ref", f"--format={fmt}", LOCAL_PREFIX)
+
+    def ref(self, refname: str) -> Ref | None:
+        return self.refs.get(refname)
+
+    def branch(self, name: str | None) -> Branch | None:
+        """Local branch called `name`, if there is one"""
+        return self.branches.get(name or "")
+
+    @property
+    def current(self) -> Branch | None:
+        """Branch checked out, None when detached or unborn"""
+        return self.branch(self.head.branch)
+
+    def remote_ref(self, branch: str) -> Ref | None:
+        """Ref tracking `branch` of the remote mgit works with"""
+        return self.ref(f"{REMOTE_PREFIX}{self.remote}/{branch}")
+
+    @cached_property
+    def default_branch(self) -> str:
+        """Branch the remote's `HEAD` points to, otherwise `main` or `master`, whichever exists"""
+        branch = self.remote_heads.get(self.remote)
+        if branch:
+            return branch
+
+        for name in ("main", "master"):
+            if self.branch(name) or self.remote_ref(name):
+                return name
+
+        return "main"
+
+    @property
+    def base(self) -> Ref | None:
+        """Ref branches get cleaned up against: the remote's default branch, the local one otherwise"""
+        default = self.branch(self.default_branch)
+        return self.remote_ref(self.default_branch) or (default.ref if default else None)
+
+    @cached_property
+    def cleanup(self) -> Cleanup | None:
+        """Cleanup verdicts against `base`, None without a base (no git call until a verdict is asked for)"""
+        base = self.base
+        return Cleanup(self.git, base) if base else None
+
+
+class Change(enum.Enum):
+    """Kind of a pending change, as shown in a status line"""
+
+    ADDED = "added"
+    MODIFIED = "modified"  # Renames, copies and type changes included
+    DELETED = "deleted"
+    UNTRACKED = "untracked"
+    CONFLICTED = "conflicted"
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """One entry of `git status`: a path with pending changes"""
+
+    path: str
+    state: str  # git's two letters: index then worktree, `.` when unchanged, `??` when untracked
+    origin: str | None = None  # Path it was renamed or copied from
+    conflicted: bool = False  # Unmerged: `state` then says what each side did (`UU`, `AA`, `DU`, ...)
+
+    @property
+    def kind(self) -> Change:
+        if self.conflicted:
+            return Change.CONFLICTED
+
+        if self.state == "??":
+            return Change.UNTRACKED
+
+        if "D" in self.state:
+            return Change.DELETED
+
+        if "A" in self.state:
+            return Change.ADDED
+
+        return Change.MODIFIED
+
+    @property
+    def short_status(self) -> str:
+        """Status letters as `git status --short` shows them: `M `, ` M`, `??`, ..."""
+        return self.state.replace(".", " ")
+
+
+class Worktree:
+    """Pending changes, and how the current branch compares with its upstream, from one `git status`"""
+
+    def __init__(self, git: Git):
+        self.git = git
+        self.changes: list[FileChange] = []
+        self.upstream: str | None = None  # Short name of the upstream, when one is configured
+        self.ahead_behind: tuple[int, int] | None = None  # Absent when there is no upstream, or it's gone
+        self._read()
+
+    def __repr__(self):
+        return f"Worktree({short_path(self.git.path)})"
+
+    def _read(self):
+        # `-z`: paths come as they are (no quoting), each entry ends with NUL, a rename's origin is an entry of its own
+        args = ("status", "--porcelain=v2", "--branch", "-z")
+        entries = iter(self.git.run(*args).checked().stdout.split("\0"))
+        for entry in entries:
+            kind, _, rest = entry.partition(" ")
+            if kind == "#":
+                key, _, value = rest.partition(" ")
+                if key == "branch.upstream":
+                    self.upstream = value
+
+                elif key == "branch.ab":
+                    ahead, behind = value.split()
+                    self.ahead_behind = (int(ahead), -int(behind))
+
+            elif kind == "1":  # XY sub mH mI mW hH hI path
+                fields = rest.split(" ", 7)
+                self.changes.append(FileChange(fields[7], fields[0]))
+
+            elif kind == "2":  # XY sub mH mI mW hH hI Xscore path, then the origin path as the next entry
+                fields = rest.split(" ", 8)
+                self.changes.append(FileChange(fields[8], fields[0], origin=next(entries)))
+
+            elif kind == "u":  # XY sub m1 m2 m3 mW h1 h2 h3 path
+                fields = rest.split(" ", 9)
+                self.changes.append(FileChange(fields[9], fields[0], conflicted=True))
+
+            elif kind == "?":
+                self.changes.append(FileChange(rest, "??"))
+
+    @property
+    def is_clean(self) -> bool:
+        """No pending change of any kind, untracked files included"""
+        return not self.changes
+
+    @property
+    def counts(self) -> dict[Change, int]:
+        """Number of changes of each kind present, in `Change` order"""
+        kinds = [change.kind for change in self.changes]
+        return {kind: kinds.count(kind) for kind in Change if kind in kinds}
+
+    @property
+    def ahead(self) -> int:
+        return self.ahead_behind[0] if self.ahead_behind else 0
+
+    @property
+    def behind(self) -> int:
+        return self.ahead_behind[1] if self.ahead_behind else 0
+
+    @property
+    def gone(self) -> bool:
+        """Upstream configured, but no longer on the remote (git then can't count ahead/behind)"""
+        return bool(self.upstream) and self.ahead_behind is None
+
+
+@dataclass(frozen=True)
+class Freshness:
+    """When the checkout was last fetched: the mtime of its newest `FETCH_HEAD`, None if it never was"""
+
+    fetched_at: float | None
+
+    @classmethod
+    def read(cls, git_dirs: list[Path]) -> Freshness:
+        """A linked worktree has its own `FETCH_HEAD`, but shares remote refs: a fetch from any of them counts"""
+        mtimes = [path.stat().st_mtime for path in (d / "FETCH_HEAD" for d in git_dirs) if path.exists()]
+        return cls(max(mtimes, default=None))
+
+    @property
+    def age(self) -> float | None:
+        """Seconds since the last fetch (attempt: a failed fetch touches `FETCH_HEAD` too)"""
+        if self.fetched_at is not None:
+            return time.time() - self.fetched_at
+
+
+class Snapshot:
+    """One moment of a checkout: each part is read on first access, and lives as long as the snapshot"""
+
+    def __init__(self, checkout: Checkout):
+        self.checkout = checkout
+
+    def __repr__(self):
+        return f"Snapshot({self.checkout.name})"
+
+    @cached_property
+    def freshness(self) -> Freshness:
+        return Freshness.read(self.checkout.git_dirs)
+
+    @cached_property
+    def refs(self) -> Refs:
+        return Refs(self.checkout.git)
+
+    @cached_property
+    def worktree(self) -> Worktree:
+        return Worktree(self.checkout.git)
+
+    # Marker git leaves in the git dir while an operation waits for the user, and the operation's name
+    operation_markers = (
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    )
+
+    @cached_property
+    def operation(self) -> str | None:
+        """Operation in progress (merge, rebase, ...), waiting for the user to finish it"""
+        git_dir = self.checkout.git_dir
+        return next((name for marker, name in self.operation_markers if (git_dir / marker).exists()), None)
+
+    @property
+    def pull_blocker(self) -> str | None:
+        """Why pulling could affect something local (docs/safety.md), None when it can't"""
+        refs = self.refs
+        current = refs.current
+        if refs.head.is_detached:
+            return "HEAD detached"
+
+        if not current:
+            return "no commits yet"
+
+        if not current.upstream:
+            return "no upstream"
+
+        if current.upstream.gone:
+            return "remote gone"
+
+        if self.operation:  # Says more than "pending changes", which usually come with it
+            return f"{self.operation} in progress"
+
+        if not self.worktree.is_clean:
+            return "pending changes"
+
+        if self.worktree.ahead:
+            return "local commits"
+
+
+class Checkout:
+    """A git working tree (main, linked worktree, or submodule), and the current snapshot of its state
+
+    Every method changing the checkout drops the snapshot, whether git succeeded or not: the next access re-reads.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.git = Git(path)
+        self._snapshot: Snapshot | None = None
+
+    def __repr__(self):
+        return f"Checkout({short_path(self.path)})"
+
+    @staticmethod
+    def is_checkout(path: Path) -> bool:
+        """`.git` is a folder in a main checkout, a file in a linked worktree or a submodule"""
+        return (path / ".git").exists()
+
+    @classmethod
+    def containing(cls, path: Path) -> Checkout | None:
+        """The innermost checkout `path` is in, if any"""
+        for candidate in (path, *path.parents):
+            if cls.is_checkout(candidate):
+                return cls(candidate)
+
+    @cached_property
+    def git_dir(self) -> Path:
+        """`.git` itself, or the folder a `.git` file points to: read on first use, so a broken one fails only its checkout"""
+        dot_git = self.path / ".git"
+        if dot_git.is_dir():
+            return dot_git
+
+        if dot_git.is_file():
+            key, _, value = dot_git.read_text().partition(":")
+            if key == "gitdir" and value.strip():
+                return (self.path / value.strip()).resolve()
+
+        raise MgitError(f"{short_path(self.path)}: not a git checkout")
+
+    @property
+    def name(self) -> str:
+        return self.path.name
+
+    @property
+    def git_dirs(self) -> list[Path]:
+        """Its own git dir, then the one it shares refs with (for a linked worktree)"""
+        commondir = self.git_dir / "commondir"
+        if commondir.is_file():
+            return [self.git_dir, (self.git_dir / commondir.read_text().strip()).resolve()]
+
+        return [self.git_dir]
+
+    @property
+    def snapshot(self) -> Snapshot:
+        if self._snapshot is None:
+            self._snapshot = Snapshot(self)
+
+        return self._snapshot
+
+    def _change(self, *args: str) -> GitRun:
+        self._snapshot = None
+        return self.git.run(*args)
+
+    def fetch(self) -> GitRun:
+        return self._change("fetch", "--all", "--prune")
+
+    def checkout(self, branch: str) -> GitRun:
+        return self._change("checkout", branch)
+
+    def pull(self) -> GitRun:
+        """Fast-forward only: stops with nothing touched when the branch diverged from its upstream"""
+        return self._change("pull", "--ff-only")
+
+    def safe_pull(self, report: Report) -> bool:
+        """Pull only when nothing local can be affected (docs/safety.md), telling whether it did; why not goes in `report`"""
+        blocker = self.snapshot.pull_blocker
+        if blocker:
+            report.problem("can't pull", blocker)
+            return False
+
+        before = self.snapshot.refs.head.oid
+        run = self.pull()
+        if not run.ok:
+            # The pull's own fetch can reveal a divergence: `--ff-only` then stops, with nothing touched
+            reason = "diverged" if "Not possible to fast-forward" in run.stderr else run.error
+            report.problem("can't pull", reason, run.detail)
+            return False
+
+        report.note("pulled" if self.snapshot.refs.head.oid != before else "up to date")
+        return True
+
+    def delete(self, cleanup: BranchCleanup) -> GitRun:
+        """Delete the upstream first, then the local branch: a refused remote deletion keeps the local branch too"""
+        remote_command = cleanup.remote_command
+        if remote_command:
+            run = self._change(*remote_command)
+            if not run.ok:
+                return run
+
+        return self._change(*cleanup.local_command)
+
+
+class Workspace:
+    """The checkouts directly inside a folder, which commands handle in parallel"""
+
+    def __init__(self, path: Path, checkouts: list[Checkout]):
+        self.path = path
+        self.checkouts = checkouts  # Sorted by name
+
+    def __repr__(self):
+        return f"Workspace({short_path(self.path)})"
+
+    @classmethod
+    def scan(cls, path: Path) -> Workspace:
+        """Every checkout directly inside `path`, hidden folders excepted"""
+        children = sorted(path.iterdir(), key=lambda x: x.name)
+        checkouts = [Checkout(child) for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
+        if not checkouts:
+            raise MgitError(f"{short_path(path)}: no git checkouts")
+
+        return cls(path, checkouts)
+
+    def run[T](self, fn: Callable[[Checkout], T], workers: int = 8) -> Iterator[T | MgitError]:
+        """`fn` applied to each checkout in parallel (see `completed()`), results yielded in checkout order"""
+        done: dict[int, T | MgitError] = {}  # Finished ahead of an earlier checkout, waiting for their turn
+        next_index = 0
+        for index, result in self.completed(fn, workers):
+            done[index] = result
+            while next_index in done:
+                yield done.pop(next_index)
+                next_index += 1
+
+    def completed[T](self, fn: Callable[[Checkout], T], workers: int = 8) -> Iterator[tuple[int, T | MgitError]]:
+        """`fn` applied to each checkout in parallel, `workers` at a time, yielding `(index of the checkout, result)` as each
+        one finishes
+
+        An `MgitError` raised by `fn` stops only its checkout: it is yielded in place of the result.
+        `GitPrompted` (or Ctrl-C) stops them all.
+        """
+
+        def guarded(checkout: Checkout) -> T | MgitError:
+            try:
+                return fn(checkout)
+
+            except GitPrompted:
+                raise
+
+            except MgitError as e:
+                return e
+
+        with ThreadPoolExecutor(max_workers=min(workers, len(self.checkouts))) as executor:
+            futures = {executor.submit(guarded, checkout): index for index, checkout in enumerate(self.checkouts)}
+            try:
+                for future in as_completed(futures):
+                    yield futures[future], future.result()
+
+            except BaseException:  # `GitPrompted`, Ctrl-C, ...: stop everything still queued or running
+                executor.shutdown(wait=False, cancel_futures=True)
+                Git.interrupt_all()
+                raise
+
+
+def find_target(folder: Path | None) -> Checkout | Workspace:
+    """What a command applies to: the checkout we're in when no folder is given, else `folder` as a checkout or workspace"""
+    if folder is None:
+        cwd = Path.cwd()
+        checkout = Checkout.containing(cwd)
+        if checkout:
+            return checkout
+
+        folder = cwd
+
+    folder = folder.expanduser().absolute()
+    if not folder.is_dir():
+        raise MgitError(f"No folder '{short_path(folder)}'")
+
+    if Checkout.is_checkout(folder):
+        return Checkout(folder)
+
+    return Workspace.scan(folder)
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Something that went wrong for a checkout: `what` failed, `reason` says why in a few words, `detail` in full"""
+
+    what: str  # "fetch failed", "can't pull", ...
+    reason: str | None = None  # "pending changes", or git's line saying why (`GitRun.error`)
+    detail: str | None = None  # git's own message, unabridged
+
+    @property
+    def short(self) -> str:
+        """For a workspace row"""
+        return f"{self.what}: {self.reason}" if self.reason else self.what
+
+    @property
+    def full(self) -> str:
+        """For one checkout: the short form, then git's whole message when there is one"""
+        if self.detail:
+            return f"{self.short}\n{self.detail}"
+
+        return self.short
+
+
+class Report:
+    """What a command has to say about a checkout, beyond its status: notes, and problems (docs/model.md)"""
+
+    def __init__(self) -> None:
+        self.notes: list[str] = []  # In the order added
+        self.problems: list[Problem] = []
+
+    def __repr__(self):
+        return f"Report({len(self.notes)} notes, {len(self.problems)} problems)"
+
+    def note(self, text: str):
+        self.notes.append(text)
+
+    def problem(self, what: str, reason: str | None = None, detail: str | None = None):
+        self.problems.append(Problem(what, reason, detail))
+
+    def failed(self, what: str, run: GitRun) -> bool:
+        """Record a problem if `run` failed, telling whether it did"""
+        if not run.ok:
+            self.problem(what, run.error, run.detail)
+
+        return not run.ok
+
+
+class GroomPlan:
+    """`mgit groom` on one checkout: delete every groomable branch (see docs/safety.md)"""
+
+    def __init__(self, checkout: Checkout):
+        self.checkout = checkout
+
+    def __repr__(self):
+        return f"GroomPlan({self.checkout.name})"
+
+    def cleanups(self, report: Report) -> list[BranchCleanup]:
+        """Branches to delete, the current one first: it's kept (reason in `report`) when it has pending changes"""
+        snapshot = self.checkout.snapshot
+        current = snapshot.refs.current
+        result = [cleanup for branch in snapshot.refs.branches.values() if (cleanup := branch.cleanup)]
+        if current and current.cleanup:
+            result.sort(key=lambda cleanup: cleanup.name != current.name)
+            if not snapshot.worktree.is_clean:
+                report.problem(f"can't groom {current.name}", "pending changes")
+                result.pop(0)
+
+        return result
+
+    def run(self, report: Report):
+        """Fetch, get on the default branch if the current one goes, pull it, then delete each groomable branch"""
+        checkout = self.checkout
+        if report.failed("fetch failed", checkout.fetch()):
+            return
+
+        refs = checkout.snapshot.refs
+        default = refs.default_branch
+        cleanups = self.cleanups(report)
+        if cleanups and cleanups[0].name == refs.head.branch:
+            if report.failed(f"can't check out {default}", checkout.checkout(default)):
+                return
+
+            report.note(f"checked out {default}")
+            if not checkout.safe_pull(report):  # Local commits on the default branch stop it here, before any deletion
+                return
+
+        elif refs.head.branch == default and not checkout.snapshot.pull_blocker:
+            checkout.safe_pull(report)  # Already there: pulled when nothing local is in the way, deletions don't depend on it
+
+        deleted = []
+        for cleanup in cleanups:
+            run = checkout.delete(cleanup)
+            upstream = cleanup.upstream
+            if upstream and upstream.ref:
+                if run.args == cleanup.remote_command:  # Refused: someone pushed since the fetch, the local branch stays
+                    report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
+                    continue
+
+                deleted.append(upstream.ref.name)
+
+            if not report.failed(f"can't delete {cleanup.name}", run):
+                deleted.append(cleanup.name)
+
+        if deleted:
+            report.note(f"deleted {', '.join(deleted)}")
+
+        elif not report.notes and not report.problems:
+            report.note("nothing to groom")
