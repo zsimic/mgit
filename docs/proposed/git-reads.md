@@ -5,12 +5,13 @@ Every git read happens on first access to the class it feeds, and its result liv
 
 | Read | Feeds | When |
 | --- | --- | --- |
-| mtime of `FETCH_HEAD` | `Freshness` | first `snapshot.freshness` |
+| mtime of `FETCH_HEAD` (own git dir, and common dir for a linked worktree) | `Freshness` | first `snapshot.freshness` |
 | `git for-each-ref refs/heads refs/remotes` | `Refs`, `Head`, `Branch`, `Upstream` | first `snapshot.refs` |
-| `git symbolic-ref --quiet --short HEAD` | `Head` | only when there is no local branch yet (unborn) |
-| `git status --porcelain=v2 --branch` | `Worktree` | first `snapshot.worktree` |
+| `git rev-parse --verify --quiet HEAD` | `Head` | only when `HEAD` is on no existing branch: the commit when detached |
+| `git symbolic-ref --short HEAD` | `Head` | only when the above fails: the name of an unborn branch |
+| `git status --porcelain=v2 --branch -z` | `Worktree` | first `snapshot.worktree` |
 | `git for-each-ref --merged=<base>` | `Cleanup` | first cleanup verdict asked |
-| `git merge-tree --write-tree` | `Cleanup` | each ref not listed by `--merged`, when asked about |
+| `git merge-tree --write-tree` | `Cleanup` | each commit not listed by `--merged`, when asked about |
 
 The `for-each-ref` format adds `%(upstream)` (the tracking ref, for the lookup) to today's fields,
 and keeps `%(upstream:remotename)` and `%(upstream:remoteref)`: remote deletion pushes to those.

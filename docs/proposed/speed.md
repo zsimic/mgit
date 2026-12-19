@@ -18,8 +18,9 @@ other.
 
 1. **Parallel workspace runs**: a thread pool running each checkout's git commands (subprocesses,
    so threads suffice), rows printed in name order. Fetch should drop to a few seconds, bounded by
-   the slowest remote; status well under a second. Needs a concurrency cap (8? 16?) to stay polite
-   with the git server and ssh connection limits.
+   the slowest remote; status well under a second. Needs a concurrency cap to stay polite with the
+   git server and ssh connection limits: `Workspace.run()` does this, 8 at a time
+   (`Workspace.max_workers`), to measure once the commands use it.
 2. **Plain `mgit` fetches what's stale**: in parallel, only checkouts whose last fetch is older than
    a threshold, within a time budget; a checkout that didn't make it shows its old data, marked as
    such. `mgit f` becomes "fetch everything now" instead of a necessity.
@@ -30,13 +31,22 @@ other.
 Suggested: 1 first (no behavior change), then 2 with a short budget ([choice 15](./decisions.md),
 still open).
 
-## Constraints on any automatic fetch
+One checkout is the main use case ([choice 17](./decisions.md)): workspace speed matters, but
+second.
 
-- It must never prompt: `GIT_TERMINAL_PROMPT=0`, plus ssh `BatchMode=yes` without clobbering a
-  user's own `GIT_SSH_COMMAND` or `core.sshCommand`.
+## Constraints on parallel and automatic fetch
+
+- Nothing may prompt: settled for every git run, not only fetches ([choice 18](./decisions.md)).
+  With 8 fetches at once, prompts would interleave on the terminal; now each turns into a failed
+  fetch of its checkout, shown on its row.
 - A timeout per fetch stops it with SIGTERM, not SIGKILL: git removes its ref lock files on the
   former only.
 - A fetch holds ref locks: a `git pull` the user runs at the same moment can fail on one. More
   likely with option 3.
 - The model allows threads as is: `Checkout` and `Snapshot` share nothing across checkouts. Only
-  printing is shared: render on the main thread, prefix `-v` lines with the checkout name.
+  printing is shared, and `-v` lines already name the checkout (`git -C <path> ...`).
+- **Read snapshots in the worker, not on the main thread.** Snapshot parts are read on first
+  access: a main thread rendering rows from untouched snapshots would run every `for-each-ref`,
+  `status` and `merge-tree` itself, one checkout after the other. The function given to
+  `Workspace.run()` builds the checkout's row (fetching first for `mgit f`), a `rich` `Text` built
+  off the main thread is fine; the main thread only prints rows, in order.

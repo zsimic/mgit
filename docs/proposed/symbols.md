@@ -16,7 +16,8 @@ Neutral symbols replace today's emoji. The principles behind the picks:
 | fetched more than 12 h ago | `⌛4w 6d` | age as compact text, `4w6d`, yellow then red as it grows |
 | ahead, behind | `3 ahead 2 behind` | `↑3 ↓2` |
 | upstream gone | not shown ([bug 3](./bugs.md)) | `↑gone` |
-| staged, modified, deleted, untracked | `✏️` `🗑️` `🆕` counts | `+2 ~3 -1 ?4`, following git's `A M D ??` |
+| added, modified, deleted, untracked | `✏️` `🗑️` `🆕` counts | `+2 ~3 -1 ?4`, following git's `A M D ??` |
+| conflicted | counted as modified | `!1`, red |
 | cleanable branch | `🪦` | `✓`, green |
 | other branches: cleanable, remaining | `[+1🪦+2]` | `+1✓ +2` |
 | detached `HEAD` | `HEAD 👻` | `@abc1234`, the short commit id |

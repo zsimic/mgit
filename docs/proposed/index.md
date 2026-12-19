@@ -6,11 +6,14 @@ it is. Progress is tracked in the [plan](./plan.md).
 
 ## Goals
 
+- The main use case is one checkout: its output and speed come first. An overview of a workspace
+  (`mgit ~/dev/nfpy`) is the rarer case, it must work well without driving the design.
 - One owner per concept: a class holds what was parsed from git and answers questions about it.
   Callers ask it, they don't reach into its fields.
 - The model knows nothing about colors or icons: rendering is a layer of its own, built on `rich`.
 - `runez` leaves the runtime (tests keep it): `rich` for output, plain Python elsewhere.
 - One snapshot of the checkout at a time, dropped whole by any change made to the checkout.
+- git never prompts: a run that would ask for anything fails at once, reported like any failure.
 - CLI commands parse arguments, ask the model, print. `groom`'s checks move into a plan object.
 - [`groom` keeps its guarantees](./groom.md). The other commands and the output are open to
   improvement: see [output](./output.md).

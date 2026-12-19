@@ -29,6 +29,7 @@ tests carry over, adapted to the new names and output.
 ## Open
 
 - The race test (6.) monkeypatches `GitDir.checkout_default_branch` to push in between: the rewrite
-  needs an equivalent seam, `Checkout.checkout()` presumably.
-- Grooming a workspace (every checkout in it) is refused today: worth offering? See
-  [output](./output.md).
+  needs an equivalent seam, `Checkout.checkout()` presumably. `test_checkout_delete` already covers
+  the lease at the model level, pushing between the snapshot and `Checkout.delete()`.
+- `groom` applies to one checkout at a time, a workspace is refused: grooming several at once may
+  come later, not part of the rewrite.

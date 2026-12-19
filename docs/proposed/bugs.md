@@ -8,16 +8,23 @@ the bugs, and each case below becomes a test before the PR: the `tests/conftest.
 
 1. **Paths with spaces are cut** in status details: a staged `my file.txt` shows as `file.txt`.
    `GitStatus` splits each porcelain line on spaces and keeps the last field. Fix: split each entry
-   type into its known number of fields, or read `git status -z`.
+   type into its known number of fields, or read `git status -z`. Fixed in the model: `Worktree`
+   reads `-z` (no quoting of unusual paths either) and splits each entry type into its fields.
 2. **Linked worktrees and submodules aren't recognized**: their `.git` is a file, and
    `FolderTargetCommand.current_checkout()`, `.target()` and `ProjectDir.scan()` all check
-   `.git` with `is_dir()`. `GitDir._current_age()` reads `.git/FETCH_HEAD`, which lives in the main
-   repo's git dir for a worktree. Fix candidates: accept a `.git` file, and resolve the git dir with
-   `git rev-parse --git-dir --git-common-dir` (one call per checkout, or parse the `gitdir:` line of
-   the file for free).
+   `.git` with `is_dir()`. `GitDir._current_age()` reads `.git/FETCH_HEAD`, but a linked worktree
+   has its own git dir (`.git/worktrees/<name>`), with its own `FETCH_HEAD`, written only by fetches
+   run from it. Fixed in the model: `Checkout` follows the `gitdir:` line of a `.git` file (no
+   git call), and `Freshness` takes the newest `FETCH_HEAD` of the worktree's git dir and the common
+   dir (remote refs are shared). `Checkout.containing()` and `Workspace.scan()` accept a `.git`
+   file (`test_workspace` reproduces the scratch case, plus a submodule).
 3. **A gone upstream doesn't show in status**, though the README lists "ahead/behind/gone tracking
    state" among what status shows. Only `pull` notices it ("remote branch gone"). Fix: `↑gone`
-   ([symbols](./symbols.md)).
+   ([symbols](./symbols.md)). Known in the model: `Worktree.gone`, `Upstream.gone`.
+4. **An orphan branch shows as detached** when other branches exist: `GitRefs` asks
+   `git symbolic-ref` only when there are no local branches at all, so after
+   `git checkout --orphan fresh` in a repo with `main`, status says `HEAD 👻`. Fixed in the model:
+   `Head` asks whenever `HEAD` is on no existing branch (`test_refs_without_remote`).
 
 ## Scratch cases
 

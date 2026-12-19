@@ -16,7 +16,7 @@ can't pull: pending changes
 
 Segments, in order, each shown only when there is something to say: branch (`@abc1234` when
 detached, `✓` when cleanable), sync with upstream (`↑1 ↓3`, `↑gone`), other branches (`+1✓ +2`),
-changes (`+2 ~3 -1 ?4`), fetch age. A problem with a git error shows the error below, unabridged.
+changes (`+2 ~3 -1 ?4 !1`), fetch age. A problem with a git error shows the error below, unabridged.
 
 ## A workspace
 
@@ -35,8 +35,8 @@ with an ellipsis when too long: `rich` truncates, no hand-made character cap.
 
 ## Colors, to try
 
-Current branch bold, default branch green. `✓` green. `↑↓` yellow. Changes: staged green, modified
-yellow, deleted red, untracked dim. Fetch age hidden under 12 h, yellow past it, red past a week.
+Current branch bold, default branch green. `✓` green. `↑↓` yellow. Changes: added green, modified
+yellow, deleted red, untracked dim, conflicted red. Fetch age hidden under 12 h, yellow past it, red past a week.
 Problems red.
 
 ## Ideas, not adopted yet
@@ -46,7 +46,6 @@ Problems red.
 - **Progress on workspaces**: a `rich` progress line while checkouts are fetched or pulled, see
   [speed](./speed.md).
 - **Legend as a table**: symbol, meaning.
-- **Workspace `groom`**: groom every checkout sitting on a cleanable branch, report the others.
 - **`-v` timing**: each git command's duration, to spot the slow checkout.
 
 ## Gotchas
