@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import os
 import time
 
+from rich.console import Console
 from rich.text import Text
 
 from mgit import render
@@ -153,6 +155,30 @@ def test_workspace_table(cli, git):  # noqa: ARG001
         "  done  ~1 † done",
         "broken             git status failed:",
     ]
+
+    # Long names get cut, the longest first, so that notes and problems stay readable
+    long_branch = Text("newt-pave-campaign-3342-ghe-corp")
+    rows = [("pytest-nflx-testcontainers-cloud", [Text(), Text(), Text(), long_branch, Text("can't pull: remote gone")])]
+    assert lines_of(render.workspace_table(rows), width=60) == ["pytest-nflx-testco…  newt-pave-campaig…  can't pull: remote…"]
+
+
+def test_workspace_progress(cli, git):  # noqa: ARG001
+    repo = Checkout(git.init("ws/repo").cwd)
+    progress = render.WorkspaceProgress(render.console(color=False), ["repo", "waiting"])
+    progress.cells[0] = StatusLine(repo.snapshot).cells
+    lines = lines_of(progress.table())
+    assert lines[0] == "   repo  main"
+    assert lines[1][:-1] == "waiting  "
+    assert lines[1][-1] in render.WorkspaceProgress.spinner
+
+    # Drawn in place on an interactive terminal, then erased: the caller prints the final table
+    buffer = io.StringIO()
+    console = Console(file=buffer, force_terminal=True, force_interactive=True, width=60, color_system=None)
+    with render.WorkspaceProgress(console, ["repo", "waiting"]).shown(live=True):
+        pass
+
+    assert "waiting" in buffer.getvalue()
+    assert not render.console(color=True).is_interactive  # Not a real terminal, even with color forced
 
 
 def test_markup_is_not_interpreted():

@@ -22,8 +22,15 @@ terminal wins: check changes there, not only in tests.
   then each problem in full (git's whole message).
 - **A workspace** (`workspace_table()`): a borderless table, one row per checkout, each kind of
   marker in a right-aligned column of its own so they line up. The `†` replaces the sync (a
-  groomable branch has nothing left to sync). Only names get cut when too wide, the last column
-  (notes, short problems) takes what's left and ends with an ellipsis.
+  groomable branch has nothing left to sync). When too wide, `WorkspaceTable` (sized at render time,
+  knowing the width) cuts the longer of checkout and branch names first, until notes and short
+  problems get 20 cells; they take what's left and end with an ellipsis. Bolting a `min_width` on
+  the `rich` column instead overflows the width: `rich` won't shrink a name without spaces. On an interactive terminal
+  (`WorkspaceProgress`), a `rich` `Live` shows the table while checkouts are looked at: every name
+  from the start, a dim spinner in the branch column until its row is done. It is erased at the
+  end and the final table printed, so scrollback holds what a pipe gets. Not with `-v` (its stderr
+  lines would garble it), nor on a pipe colored with `--color always`: `render.console()` ties
+  `is_interactive` to a real tty. Taller than the terminal, it shows the rows that fit.
 - **Branch list** (`branch_table()`): only the subject gets cut. Columns empty on every row are
   left out, in all tables.
 

@@ -678,6 +678,23 @@ def test_workspace_run(cli, git):  # noqa: ARG001
     assert "invalid gitfile format" in results[2].message  # git's own error, for this checkout only
     assert results[3] == "branch-c"
 
+    # `completed()` yields each result as soon as it's there: `a` waits for another one to be yielded first
+    released = threading.Event()
+
+    def held_a(checkout: Checkout) -> str:
+        if checkout.name == "a":
+            assert released.wait(10)
+
+        return checkout.name
+
+    order = []
+    for index, _ in workspace.completed(held_a):
+        order.append(index)
+        released.set()
+
+    assert order[0] != 0
+    assert sorted(order) == [0, 1, 2, 3]
+
 
 def test_git_never_prompts(cli, git, monkeypatch, auth_url):  # noqa: ARG001
     repo = git.init("repo")
@@ -755,7 +772,5 @@ def test_workspace_stops_on_prompt(cli, git):  # noqa: ARG001
 
         return checkout.name
 
-    results = workspace.run(fn)
-    assert next(results) == "a"
     with pytest.raises(GitPrompted, match="oops! git is asking questions"):
-        next(results)
+        list(workspace.run(fn))

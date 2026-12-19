@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -684,8 +684,6 @@ class Checkout:
 class Workspace:
     """The checkouts directly inside a folder, which commands handle in parallel"""
 
-    max_workers: ClassVar[int] = 8  # Polite with git servers and ssh connection limits when fetching
-
     def __init__(self, path: Path, checkouts: list[Checkout]):
         self.path = path
         self.checkouts = checkouts  # Sorted by name
@@ -703,8 +701,19 @@ class Workspace:
 
         return cls(path, checkouts)
 
-    def run[T](self, fn: Callable[[Checkout], T]) -> Iterator[T | MgitError]:
-        """`fn` applied to each checkout in parallel, results yielded in checkout order as soon as available
+    def run[T](self, fn: Callable[[Checkout], T], workers: int = 8) -> Iterator[T | MgitError]:
+        """`fn` applied to each checkout in parallel (see `completed()`), results yielded in checkout order"""
+        done: dict[int, T | MgitError] = {}  # Finished ahead of an earlier checkout, waiting for their turn
+        next_index = 0
+        for index, result in self.completed(fn, workers):
+            done[index] = result
+            while next_index in done:
+                yield done.pop(next_index)
+                next_index += 1
+
+    def completed[T](self, fn: Callable[[Checkout], T], workers: int = 8) -> Iterator[tuple[int, T | MgitError]]:
+        """`fn` applied to each checkout in parallel, `workers` at a time, yielding `(index of the checkout, result)` as each
+        one finishes
 
         An `MgitError` raised by `fn` stops only its checkout: it is yielded in place of the result.
         `GitPrompted` (or Ctrl-C) stops them all.
@@ -720,9 +729,11 @@ class Workspace:
             except MgitError as e:
                 return e
 
-        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(self.checkouts))) as executor:
+        with ThreadPoolExecutor(max_workers=min(workers, len(self.checkouts))) as executor:
+            futures = {executor.submit(guarded, checkout): index for index, checkout in enumerate(self.checkouts)}
             try:
-                yield from executor.map(guarded, self.checkouts)
+                for future in as_completed(futures):
+                    yield futures[future], future.result()
 
             except BaseException:  # `GitPrompted`, Ctrl-C, ...: stop everything still queued or running
                 executor.shutdown(wait=False, cancel_futures=True)

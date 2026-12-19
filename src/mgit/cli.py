@@ -59,6 +59,7 @@ class FolderTargetCommand(CliCommand, ABC):
     """A command applying to one checkout, or to every checkout of a workspace"""
 
     single_only = False  # Refuse workspaces
+    workers = 8  # Checkouts handled at once in a workspace
 
     def __init__(self, folder: Path | None):
         self.folder = folder
@@ -97,18 +98,20 @@ class FolderTargetCommand(CliCommand, ABC):
             self.act(checkout, report)
             return render.StatusLine(checkout.snapshot, report).cells, not report.problems
 
-        rows = []
         ok = True
-        for checkout, result in zip(workspace.checkouts, workspace.run(row), strict=True):
-            if isinstance(result, MgitError):
-                rows.append((checkout.name, render.error_cells(result)))
-                ok = False
+        progress = render.WorkspaceProgress(console, [checkout.name for checkout in workspace.checkouts])
+        live = console.is_interactive and not LOG.isEnabledFor(logging.DEBUG)  # `-v` lines would garble it
+        with progress.shown(live):
+            for index, result in workspace.completed(row, self.workers):
+                if isinstance(result, MgitError):
+                    progress.cells[index] = render.error_cells(result)
+                    ok = False
 
-            else:
-                rows.append((checkout.name, result[0]))
-                ok = ok and result[1]
+                else:
+                    progress.cells[index] = result[0]
+                    ok = ok and result[1]
 
-        console.print(render.workspace_table(rows))
+        console.print(progress.table())
         return ok
 
 
@@ -141,6 +144,7 @@ class FetchCommand(FolderTargetCommand):
     """Fetch remotes, then show status."""
 
     short_name = "f"
+    workers = 16  # Fetches are mostly network wait (docs/open.md)
 
     def act(self, checkout: Checkout, report: Report):
         report.failed("fetch failed", checkout.fetch())
@@ -151,6 +155,7 @@ class PullCommand(FolderTargetCommand):
     """Pull (fast-forward only) when nothing local can be affected, then show status."""
 
     short_name = "p"
+    workers = 16
 
     def act(self, checkout: Checkout, report: Report):
         checkout.safe_pull(report)
@@ -238,6 +243,7 @@ class GroomCommand(FolderTargetCommand):
     """Fetch, then delete every merged branch, local and remote."""
 
     short_name = "g"
+    workers = 8  # Deletes remote branches with `git push`: over ssh, sshd drops connections past 10 being set up at once
 
     def act(self, checkout: Checkout, report: Report):
         GroomPlan(checkout).run(report)

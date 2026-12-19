@@ -44,6 +44,6 @@ environment, and the GitHub workflows only call them.
 - [Running git](./running-git.md) — no prompts ever, Ctrl-C, error summaries, `-v`.
 - [Pull and groom](./safety.md) — the guarantees of the commands that change a checkout.
 - [Output](./output.md) — what the renderer draws, and why it looks that way.
-- [Open](./open.md) — what's left: speed, output ideas, the README.
+- [Open](./open.md) — what's left: speed, smaller ideas.
 - [Type checker findings](./typecheck-findings.md) — what introducing multiple type checkers found
   and fixed, in the code before the rewrite (its names are gone, the lessons hold).

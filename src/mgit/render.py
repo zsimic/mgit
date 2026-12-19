@@ -6,17 +6,22 @@ Paths and git messages always go in `Text` objects: never formatted into markup,
 
 from __future__ import annotations
 
+import contextlib
+import sys
 import time
 from typing import ClassVar, TYPE_CHECKING
 
 from rich.console import Console, Group
+from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
 from mgit.model import Change
 
 if TYPE_CHECKING:
-    from rich.console import RenderableType
+    from collections.abc import Generator
+
+    from rich.console import ConsoleOptions, RenderableType, RenderResult
 
     from mgit.model import Branch, MgitError, Report, Snapshot
 
@@ -79,7 +84,7 @@ class Style:
 
 def console(color: bool | None = None, width: int | None = None, stderr: bool = False) -> Console:
     """`color`: None to let `rich` decide (terminal, `NO_COLOR`, `FORCE_COLOR`), True or False to force"""
-    return Console(
+    result = Console(
         highlight=False,  # `rich` would otherwise color numbers, paths and URLs on its own
         force_terminal=True if color else None,  # None: `rich` looks whether output is a terminal
         color_system=None if color is False else "auto",
@@ -87,6 +92,9 @@ def console(color: bool | None = None, width: int | None = None, stderr: bool = 
         stderr=stderr,
         soft_wrap=True,  # Lines as they are, never wrapped or cut: tables still fit the width on their own
     )
+    # Live displays only on a real terminal: not on a pipe colored with `--color always` (or `FORCE_COLOR`)
+    result.is_interactive = result.is_interactive and (sys.stderr if stderr else sys.stdout).isatty()
+    return result
 
 
 def duration(seconds: float) -> str:
@@ -274,30 +282,85 @@ def checkout_status(snapshot: Snapshot, report: Report | None = None) -> Group:
     return Group(*lines)
 
 
-def workspace_table(rows: list[tuple[str, list[Text]]]) -> Table:
+def workspace_table(rows: list[tuple[str, list[Text]]]) -> WorkspaceTable:
     """One row per checkout, each kind of marker in a column of its own so they line up (`StatusLine.cells`):
 
     name, changes, fetch age, `†` or sync, branch (and its other branches), then notes and problems (or an error)
     """
-    # When too wide, `rich` shrinks the columns that may wrap: checkout and branch names, cut with an ellipsis
-    # (they hold no spaces). Markers can't wrap, they keep their width.
-    table = Table.grid(padding=(0, 1), expand=True)
-    table.add_column(justify="right", overflow="ellipsis")  # Checkout name
-    shown = [i for i in range(4) if any(cells[i] for _, cells in rows)]  # Columns empty on every row are left out
-    for i in shown:
-        if i < 3:  # Markers: right-aligned towards the branch name
-            table.add_column(justify="right", no_wrap=True)
+    return WorkspaceTable(rows)
 
-        else:
-            table.add_column(overflow="ellipsis")
 
-    table.add_column(no_wrap=True, overflow="ellipsis", ratio=1)  # Notes and problems: takes what's left, cut to fit
-    for name, cells in rows:
-        # Two spaces past the checkout name and past the branch, one around markers
-        row = [Text(" ").append_text(cell) if cell and (i == 4 or i == shown[0]) else cell for i, cell in enumerate(cells)]
-        table.add_row(Text(name), *(row[i] for i in shown), row[4])
+class WorkspaceTable:
+    """The table of `workspace_table()`, sized when rendered: names get cut so that notes stay readable"""
 
-    return table
+    notes_min = 20  # Room kept for notes and problems (when there are any), before names get cut
+    name_min = 8  # Names aren't cut shorter than this
+
+    def __init__(self, rows: list[tuple[str, list[Text]]]):
+        self.rows = rows
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        yield self.table(options.max_width)
+
+    def table(self, width: int) -> Table:
+        shown = [i for i in range(4) if any(cells[i] for _, cells in self.rows)]  # Columns empty on every row are left out
+        rows = []
+        for name, cells in self.rows:
+            # Two spaces past the checkout name and past the branch, one around markers
+            cells = [Text(" ").append_text(cell) if cell and (i == 4 or i == shown[0]) else cell for i, cell in enumerate(cells)]
+            rows.append([Text(name), *(cells[i] for i in shown), cells[4]])
+
+        # Columns are one space apart: cut the longer of checkout and branch names until notes get their room
+        widths = [max(row[c].cell_len for row in rows) for c in range(len(rows[0]))]
+        cut = [0] + ([1 + shown.index(3)] if 3 in shown else [])  # Checkout and branch name columns
+        excess = sum(widths[:-1]) + len(widths) - 1 + min(widths[-1], self.notes_min) - width
+        while excess > 0 and any(widths[c] > self.name_min for c in cut):
+            widest = max(cut, key=lambda c: widths[c])
+            widths[widest] -= 1
+            excess -= 1
+
+        table = Table.grid(padding=(0, 1), expand=True)
+        table.add_column(justify="right", no_wrap=True, overflow="ellipsis", max_width=widths[0])  # Checkout name
+        for c, i in enumerate(shown, start=1):
+            if i < 3:  # Markers: right-aligned towards the branch name
+                table.add_column(justify="right", no_wrap=True)
+
+            else:
+                table.add_column(no_wrap=True, overflow="ellipsis", max_width=widths[c])
+
+        table.add_column(no_wrap=True, overflow="ellipsis", ratio=1)  # Notes and problems: takes what's left, cut to fit
+        for row in rows:
+            table.add_row(*row)
+
+        return table
+
+
+class WorkspaceProgress:
+    """The workspace table while its checkouts are looked at: a row fills in as soon as its checkout is done,
+    the ones still waiting show a spinner
+    """
+
+    spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+    def __init__(self, console: Console, names: list[str]):
+        self.console = console
+        self.names = names
+        self.cells: list[list[Text] | None] = [None] * len(names)  # Filled in by the caller, as results come in
+
+    def table(self) -> WorkspaceTable:
+        frame = self.spinner[int(self.console.get_time() * 10) % len(self.spinner)]
+        waiting = [Text(), Text(), Text(), Text(frame, style=Style.note), Text()]  # In the branch column
+        return workspace_table([(name, cells or waiting) for name, cells in zip(self.names, self.cells, strict=True)])
+
+    @contextlib.contextmanager
+    def shown(self, live: bool) -> Generator[None]:
+        """Redraw the table in place while in this context, when `live`: erased at the end, for the final print"""
+        if not live:
+            yield
+            return
+
+        with Live(console=self.console, transient=True, refresh_per_second=10, get_renderable=self.table):
+            yield
 
 
 def error_cells(error: MgitError) -> list[Text]:

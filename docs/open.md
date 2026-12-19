@@ -2,23 +2,19 @@
 
 What the rewrite left for later.
 
-## README
-
-`README.rst` still shows the output of the code before the rewrite (emoji, `[+1🪦]`, `💾☁️`), and
-says `mgit p` pulls with rebase: it now pulls `--ff-only`, under [stricter rules](./safety.md).
-Its samples, symbols and command list need redoing from real runs (`mgit legend` for the symbols).
-
 ## Speed
 
 `mgit f` exists because fetching is slow: plain `mgit` shows what the last fetch saw, and the
 orange fetch age only warns that the picture may be old. Ideally plain `mgit` would show current
 information. Measured on a 71-checkout workspace (`-v` counts the git calls):
 
-| Command | Before the rewrite (one checkout after the other) | Now ([in parallel](./model.md), 8 at a time) |
+| Command | Before the rewrite (one checkout after the other) | Now ([in parallel](./model.md)) |
 | --- | --- | --- |
-| `mgit` | 3.8 s, 172 calls | 0.9 s, 193 calls |
-| `mgit f` | ~60 s, 71 fetches of ~0.85 s, nearly all network wait | not measured yet |
-| `mgit p` | | 5.5 s, 364 calls, 57 pulls (14 checkouts refused) |
+| `mgit` | 3.8 s, 172 calls | 0.9 s, 193 calls, 8 at a time |
+| `mgit f` | ~60 s, 71 fetches of ~0.85 s, nearly all network wait | 3.1 s, 249 calls, 16 at a time (5.1 s with 8) |
+| `mgit p` | | 5.5 s, 364 calls, 57 pulls (14 checkouts refused), 8 at a time |
+
+All 71 fetch over https from one host: going from 8 to 16 at a time saved 2 s.
 
 Options, after measuring:
 
@@ -35,7 +31,6 @@ fail on one, more likely with option 2.
 
 ## Smaller ideas
 
-- **Progress on workspaces**: a `rich` progress line while checkouts are fetched or pulled.
 - **`-v` timing**: each git command's duration, to spot the slow checkout.
 - **Flag a failed last fetch**: with `origin` as the only remote, a failed fetch still touches
   `FETCH_HEAD` (the age looks fresh) but leaves it empty (git 2.54), so later runs could say so.

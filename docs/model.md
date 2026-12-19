@@ -43,8 +43,11 @@ Reads use `Git.output()`/`.lines()`, which raise `MgitError` on failure; changes
 
 ## Workspaces run in parallel
 
-`Workspace.run(fn)` applies `fn` to each checkout in a thread pool (8 at a time, polite with git
-servers and ssh connection limits), yielding results in name order. An `MgitError` stops only its
+`Workspace.completed(fn, workers)` applies `fn` to each checkout in a thread pool, yielding `(index, result)` as each one finishes, for the
+[live table](./output.md); `Workspace.run(fn)` yields the same results in name order. Each command
+says how many at once (`FolderTargetCommand.workers`): 16 for `fetch` and `pull`, mostly network
+wait; 8 otherwise, `groom` included: it deletes remote branches with `git push`, possibly over ssh,
+where sshd's default `MaxStartups 10:30:100` drops connections past 10 being set up at once. An `MgitError` stops only its
 checkout, yielded in place of the result; `GitPrompted` or Ctrl-C stops them all and interrupts
 every git still running. Threads suffice (the work is subprocesses), and checkouts share nothing.
 
