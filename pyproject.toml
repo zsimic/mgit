@@ -12,7 +12,7 @@ authors = [
 ]
 description = "Fetch collections of git projects"
 readme = "README.rst"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 license = "MIT"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -23,11 +23,9 @@ classifiers = [
     "Operating System :: Unix",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Utilities",
 ]
 dependencies = [
@@ -51,7 +49,7 @@ dev = [
 ]
 
 [tool.mypy]  # also read by zuban
-python_version = "3.10"
+python_version = "3.13"
 files = ["src", "tests"]
 warn_no_return = false  # Implicit `return None` is still type checked
 
@@ -61,11 +59,11 @@ module = ["tests.*"]
 warn_unreachable = false
 
 [tool.pyrefly]  # without this section, pyrefly adopts [tool.pyright] (or [tool.mypy])
-python-version = "3.10"
+python-version = "3.13"
 project-includes = ["src", "tests"]
 
 [tool.pyright]  # also read by basedpyright (it refuses a pyproject that has both sections)
-pythonVersion = "3.10"
+pythonVersion = "3.13"
 include = ["src", "tests"]
 
 [[tool.ty.overrides]]
@@ -107,6 +105,7 @@ select = [
     "TID", # flake8-tidy-imports
     "TCH", # flake8-type-checking
     "TD", # flake8-todos
+    "UP",  # pyupgrade
     "W",   # pycodestyle warnings
 ]
 [tool.ruff.lint.per-file-ignores]

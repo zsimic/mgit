@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import ClassVar, TYPE_CHECKING, TypeVar
+from typing import ClassVar, TYPE_CHECKING
 
 from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
 
@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
     from mgit.git import GitRun
 
-T = TypeVar("T")
 LOCAL_PREFIX = "refs/heads/"
 REMOTE_PREFIX = "refs/remotes/"
 
@@ -701,7 +700,7 @@ class Workspace:
 
         return cls(path, checkouts)
 
-    def run(self, fn: Callable[[Checkout], T]) -> Iterator[T | MgitError]:
+    def run[T](self, fn: Callable[[Checkout], T]) -> Iterator[T | MgitError]:
         """`fn` applied to each checkout in parallel, results yielded in checkout order as soon as available
 
         An `MgitError` raised by `fn` stops only its checkout: it is yielded in place of the result.

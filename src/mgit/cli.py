@@ -7,7 +7,7 @@ import sys
 from abc import ABC, abstractmethod
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 from rich.text import Text
 
@@ -114,7 +114,6 @@ class FolderTargetCommand(CliCommand, ABC):
 
 COMMANDS: list[type[CliCommand]] = []
 COMMAND_BY_TOKEN: dict[str, type[CliCommand]] = {}
-CliCommandT = TypeVar("CliCommandT", bound=CliCommand)
 
 
 def register_cli_command(name: str | None, command: type[CliCommand]):
@@ -123,7 +122,7 @@ def register_cli_command(name: str | None, command: type[CliCommand]):
     COMMAND_BY_TOKEN[name] = command
 
 
-def cli_command(command: type[CliCommandT]) -> type[CliCommandT]:
+def cli_command[C: CliCommand](command: type[C]) -> type[C]:
     COMMANDS.append(command)
     register_cli_command(command.command_name(), command)
     register_cli_command(command.short_name, command)
