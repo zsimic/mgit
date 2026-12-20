@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mgit.git import Git, git_executable, GitPrompted, GitRun, MgitError, short_path
+from mgit.git import Git, git_executable, GitPrompted, GitRun, MgitError, required, short_path
 from mgit.model import (
     Absorbed,
     BranchActivity,
@@ -32,8 +32,14 @@ from mgit.model import (
 def test_short_path():
     home = Path.home()
     assert short_path(home) == "~"
-    assert short_path(home / "dev" / "mgit") == "~/dev/mgit"
+    assert short_path(home / "projects" / "mgit") == "~/projects/mgit"
     assert short_path("/not/home") == "/not/home"
+
+
+def test_required():
+    assert required("", "never raised") == ""  # Only `None` stops: an internal error, in place of an `assert`
+    with pytest.raises(MgitError, match="internal error: no foo"):
+        required(None, "no foo")
 
 
 def test_git_executable(tmp_path, monkeypatch):

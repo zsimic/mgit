@@ -9,21 +9,25 @@ from __future__ import annotations
 import contextlib
 import sys
 import time
+from collections import Counter
 from typing import ClassVar, TYPE_CHECKING
 
 from rich.console import Console, Group
 from rich.live import Live
+from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from mgit.git import short_path
 from mgit.model import Change, Deleted, Pulled, Rewrite, Stage, TuneAction
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator
+    from collections.abc import Collection, Generator, Sequence
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.git import GitStats
+    from mgit.clone import AuditEntry, CloneTarget, FolderAudit, OriginRepair
+    from mgit.git import GitRun, GitStats
     from mgit.model import Branch, MgitError, Note, Report, Snapshot, TuneCall, Tuning, Worktree
 
 DAY = 24 * 60 * 60
@@ -45,6 +49,7 @@ class Style:
     cleanable_symbol = "†"  # A dead branch, ready to be cleaned up
     remote_symbol = "↥"  # After a groomed branch: its upstream was on the remote, and got deleted too
     remote = "turquoise4"  # Teal, like a pushed branch
+    url = "turquoise4"  # `mgit info`: a repo's clone URL, teal like what's on the remote
     ahead = "purple"  # Local commits not on the upstream: local state, like a not-pushed branch
     behind = "turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
     note = "dim"
@@ -53,6 +58,7 @@ class Style:
     tuned = "bold green"  # `mgit tune`: what a speed-up became, `on`
     untuned = "dark_orange"  # `mgit tune`: a speed-up that can't be used here, `off`
     problem = "red"
+    severities: ClassVar[dict[str, str]] = {"problem": "red", "manual": "dark_orange", "fixable": "yellow", "ok": "green"}
     git_command = "cyan"  # `-v` summary: a git subcommand
     slow = "dark_orange"  # `-v` summary: a second or more spent in git
     # Fetch or commit age: slightly dim, a notch above `dim` (terminals have one dim level: fixed colors instead)
@@ -378,6 +384,21 @@ def file_lines(snapshot: Snapshot, indent: str = " ") -> list[Text]:
     return result
 
 
+def local_work_lines(snapshot: Snapshot, indent: str = " ") -> list[Text]:
+    """Stashes, then commits on no remote branch (`↑ ca8ad79 subject`, the newest first): `mgit pending`, past the files"""
+    work = snapshot.local_work
+    lines = [Text(indent).append(stash, style=Style.note) for stash in work.stashes]
+    for commit in work.unpushed:
+        oid, _, subject = commit.partition(" ")
+        lines.append(Text(indent).append("↑", style=Style.ahead).append(f" {oid} ", style=Style.note).append(subject))
+
+    if len(work.unpushed) < work.unpushed_count:
+        more = work.unpushed_count - len(work.unpushed)
+        lines.append(Text(f"{indent}⋯✂︎⋯ + {more:,} more unpushed commit{'' if more == 1 else 's'}", style=Style.note))
+
+    return lines
+
+
 def checkout_status(snapshot: Snapshot, report: Report | None = None) -> Group:
     """One checkout: the status line, pending files, then problems in full (git's whole message)"""
     status = StatusLine(snapshot, report)
@@ -469,6 +490,57 @@ class WorkspaceProgress:
             return
 
         with Live(console=self.console, transient=True, refresh_per_second=10, get_renderable=self.table):
+            yield
+
+
+class AuditProgress:
+    """`mgit clone audit` (and `repair`) while checkouts are judged: how many are done, the verdicts so far, and what is
+    being done for the ones in flight (an origin to read, a placeholder command, a rename to check over the network)
+    """
+
+    def __init__(self, console: Console, audit: FolderAudit):
+        self.console = console
+        self.audit = audit
+
+    def view(self) -> Group:
+        from mgit.clone import Verdict
+
+        audit = self.audit
+        frame = WorkspaceProgress.spinner[int(self.console.get_time() * 10) % len(WorkspaceProgress.spinner)]
+        target = Text(f"{frame} ", style=Style.note).append(short_path(audit.target), style=Style.heading)
+        if audit.checkouts is None:
+            return Group(target.append("  looking for checkouts", style=Style.note))
+
+        entries = list(audit.entries)
+        done = sum(1 for entry in entries if entry.checkout)
+        counts = Counter(entry.verdict for entry in entries)
+        count = Text(f"{done}/{audit.checkouts} checkouts, ").append(f"{counts[Verdict.OK]} ok", style=Style.severities["ok"])
+        head = Table.grid(padding=(0, 2))
+        head.add_row(target, ProgressBar(total=audit.checkouts or 1, completed=done, width=30), count)
+        lines: list[Table | Text] = [head]
+        issues = [(verdict, n) for verdict in Verdict if verdict is not Verdict.OK and (n := counts[verdict])]
+        if issues:
+            tally = Text("  ", no_wrap=True, overflow="ellipsis")
+            for index, (verdict, n) in enumerate(issues):
+                label = verdict.label if n == 1 else verdict.plural
+                tally.append("  " if index else "").append(f"{n} {label}", style=Style.severities[verdict.severity])
+
+            lines.append(tally)
+
+        activity = audit.activity()
+        width = min(max((len(name) for name, _ in activity), default=0), 40)
+        for name, what in activity:
+            lines.append(Text(f"  {name:<{width}}  ", no_wrap=True, overflow="ellipsis").append(what, style=Style.note))
+        return Group(*lines)
+
+    @contextlib.contextmanager
+    def shown(self, live: bool) -> Generator[None]:
+        """Redraw the view in place while in this context, when `live`: erased at the end, for the report"""
+        if not live:
+            yield
+            return
+
+        with Live(console=self.console, transient=True, refresh_per_second=10, get_renderable=self.view):
             yield
 
 
@@ -658,5 +730,270 @@ def tune_report(name: str, tuning: Tuning, calls: list[TuneCall]) -> Group:
     for call in calls:
         lines.append(tune_command(call, indent="  "))
         lines.extend(tune_outcome(call, tuning, indent="  "))
+
+    return Group(*lines)
+
+
+def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False) -> Group:
+    """`mgit clone get`, laid out as `mgit info`: the folder's state says what came of it (`run`: the clone, when it ran),
+    the git commands a clone would run (`dry_run`), or git's whole message when the clone failed, come last
+    """
+    after: list[Text] = []
+    if target.problem:
+        state = Text(target.problem, style=Style.problem)
+
+    elif target.cloned and run is None:
+        state = Text("already cloned", style=Style.note)
+
+    elif dry_run:
+        state = Text("would be cloned", style=Style.note)
+        args = [short_path(arg) if arg == str(target.folder) else arg for arg in target.clone_args]
+        commands: list[tuple[list[str], str | None]] = [(args, None)]
+        if target.push_url:
+            commands.append((["remote", "set-url", "--push", "origin", target.push_url], "unless git already pushes there"))
+
+        for args, note in commands:
+            text = Text("  $ git ", style=Style.note).append(args[0], style=Style.git_command).append("".join(f" {a}" for a in args[1:]))
+            after.append(text.append(f"  {note}", style=Style.note) if note else text)
+
+    elif run and run.ok:
+        state = Text("cloned", style=Style.tuned)
+
+    else:
+        state = Text(f"not cloned: {run.error if run else '?'}", style=Style.problem)
+        after.append(Text(run.detail or "" if run else ""))
+
+    return clone_details(target, state=state, after=after)
+
+
+@contextlib.contextmanager
+def spinner(console: Console, what: str, live: bool) -> Generator[None]:
+    """A spinner saying `what` is being done, while git runs with its output captured (a clone, a fetch...)"""
+    if not live:
+        yield
+        return
+
+    with console.status(Text(what, style=Style.note)):
+        yield
+
+
+def clone_details(target: CloneTarget, checkout: AuditEntry | None = None, state: Text | None = None, after: Sequence[Text] = ()) -> Group:
+    """`mgit info`: the folder first (ready to `cd` into, its state only when not cloned, or `state`), the clone URL (a
+    link to follow), then the details: what `mgit clone audit` makes of `checkout`, the declared placeholder's value,
+    the rule, the repo; `after` last
+    """
+    there = checkout is not None and checkout.path == target.folder  # The checkout `info` was pointed at is in its place
+    folder = Text().append(short_path(target.folder), style=Style.heading)
+    if state is not None:
+        folder.append("  ").append_text(state)
+
+    elif target.problem and not there:
+        folder.append("  ").append(target.problem, style=Style.problem)
+
+    elif not (target.cloned or there):
+        folder.append("  not cloned", style=Style.note)
+
+    rows: list[tuple[str, Text]] = []
+    if checkout and not there:
+        rows.append(("checkout", checkout_text(checkout)))
+
+    elif checkout and checkout.repair:
+        fixable = Style.severities["fixable"]
+        if checkout.repair.fetch:
+            rows.append(("origin", Text(checkout.repair.fetch[0]).append("  not canonical", style=fixable)))
+
+        if checkout.repair.push:
+            rows.append(("push", Text(checkout.repair.push[0]).append("  not canonical", style=fixable)))
+
+    placement = target.placement
+    if placement.rule.declared and placement.value:  # Where the declared placeholder's value came from
+        value = Text(placement.value).append(f"  {placement.source_text(full=True)}", style=Style.note)
+        if placement.arbitrary_note:
+            value.append(", ").append(placement.arbitrary_note, style=Style.severities["manual"])
+
+        rows.append((placement.rule.declared.name, value))
+
+    rows.append(("rule", Text(repr(target.rule))))
+    rows.append(("repo", Text(repr(target.repo))))
+    return Group(folder, url_text(target.url), *detail_lines(rows), *after)
+
+
+def unplaced_details(entry: AuditEntry) -> Group:
+    """`mgit info` on a checkout the rules can't place: what's known of it, laid out as `clone_details()` does"""
+    lines = [Text("no folder: the rules can't tell where it goes", style=Style.problem)]
+    if entry.url:
+        url = url_text(entry.url)
+        if entry.answers is not None:  # Its origin no rule matches was checked for a rename
+            url.append("  still answers" if entry.answers else "  doesn't answer", style=Style.note)
+
+        lines.append(url)
+
+    rows = [("checkout", checkout_text(entry))]
+    if entry.verdict.name == "NOT_PLACEABLE" and entry.detail:
+        rows.append(("reason", Text(entry.detail.removeprefix(f"{entry.repo}: "))))
+
+    rows.extend(("same refs" if not i else "", Text(repr(repo))) for i, repo in enumerate(entry.lookalikes))
+    return Group(*lines, *detail_lines(rows))
+
+
+def url_text(url: str) -> Text:
+    """A clone URL, clickable in terminals supporting hyperlinks"""
+    link = f" link {url}" if url.startswith(("https://", "http://")) else ""
+    return Text().append(url, style=f"{Style.url}{link}")
+
+
+def detail_lines(rows: list[tuple[str, Text]]) -> list[Text]:
+    """`mgit info`'s details: indented, dim labels aligned"""
+    width = max(len(label) for label, _ in rows)
+    return [Text().append(f"  {label:<{width}}  ", style=Style.note).append(value) for label, value in rows]
+
+
+def checkout_text(entry: AuditEntry) -> Text:
+    """`~/a/b  misplaced, nothing local: safe to re-clone`: a checkout `mgit info` was pointed at, away from its folder
+    (or with none)
+    """
+    text = Text(short_path(entry.path)).append("  ")
+    text.append(entry.verdict.label, style=Style.severities[entry.verdict.severity]).append_text(local_work_text(entry))
+    if entry.repair:
+        text.append(", origin not canonical", style=Style.severities["fixable"])
+
+    if entry.repair and entry.repair.fetch:
+        text.append(f" {entry.repair.fetch[0]}", style=Style.note)
+
+    return text
+
+
+def audit_entry(entry: AuditEntry, name: str, width: int) -> Text:
+    """`--list`: one line per entry that isn't ok, or shares its history with another"""
+    text = Text(f"  {name:<{width}}  ").append(entry.verdict.label, style=Style.severities[entry.verdict.severity])
+    if entry.detail:
+        text.append(f" {entry.detail}", style=Style.note)
+
+    text.append_text(local_work_text(entry))
+
+    if entry.repair and entry.verdict.name != "NOT_CANONICAL":
+        text.append(", origin not canonical", style=Style.severities["fixable"])
+
+    if entry.repair and entry.repair.fetch:
+        text.append(f" {entry.repair.fetch[0]}", style=Style.note)
+
+    if entry.repair and entry.repair.push:
+        text.append(f" push {entry.repair.push[0]}", style=Style.note)
+
+    if entry.shares:
+        text.append(", same history as ", style=Style.severities["manual"]).append(", ".join(entry.shares), style=Style.note)
+
+    return text
+
+
+def local_work_text(entry: AuditEntry) -> Text:
+    """`, nothing local: safe to re-clone` (or `to remove`, for a duplicate or when no rule matches its origin), or what
+    would be lost, see
+    `LocalWork.lost()`
+    """
+    if entry.local_work is None:
+        return Text()
+
+    if not entry.local_work:
+        action = "remove" if entry.verdict.name in ("NO_RULE", "DUPLICATE") else "re-clone"
+        return Text(f", nothing local: safe to {action}", style=Style.note)
+
+    return Text(", ").append(f"local work: {', '.join(entry.local_work)}", style=Style.severities["manual"])
+
+
+def audit_name(audit: FolderAudit, entry: AuditEntry) -> str:
+    return str(entry.path.relative_to(audit.folder))
+
+
+def repair_lines(repair: OriginRepair, name: str, width: int, problem: str | None, dry_run: bool) -> list[Text]:
+    """`mgit clone repair`: the git commands run (or to run) for a checkout, with the URL each replaced, or why not"""
+    if problem:
+        return [Text(f"{name:<{width}}  ").append(f"not repaired: {problem}", style=Style.problem)]
+
+    lines: list[Text] = []
+    for args in repair.commands:
+        was = repair.push if "--push" in args else repair.fetch
+        text = Text(f"{name if not lines else '':<{width}}  ").append("$ git " if dry_run else "git ", style=Style.note)
+        text.append(args[0], style=Style.git_command).append("".join(f" {arg}" for arg in args[1:]))
+        lines.append(text.append(f"  was {was[0] if was else '?'}", style=Style.note))
+
+    return lines
+
+
+def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool) -> Text:
+    """`7 repaired, 1 not repaired; left as is: 1 misplaced`: what `repair` did, and what it can't do"""
+    from mgit.clone import Verdict
+
+    text = Text()
+    if not repaired and not failed:
+        text.append("nothing to repair", style=Style.note)
+
+    if repaired:
+        text.append(f"{repaired} {'to repair' if dry_run else 'repaired'}", style=Style.severities["ok"])
+
+    if failed:
+        text.append(", " if text else "").append(f"{failed} not repaired", style=Style.problem)
+
+    left = Counter(entry.verdict for entry in audit.entries if entry.verdict not in (Verdict.OK, Verdict.NOT_CANONICAL))
+    if left:
+        counts = ", ".join(f"{count} {verdict.label if count == 1 else verdict.plural}" for verdict, count in left.items())
+        text.append(f"; left as is: {counts} (see `mgit clone audit --list`)", style=Style.note)
+
+    return text
+
+
+def clone_audit(audit: FolderAudit, listed: bool) -> Group:
+    """`mgit clone audit`: counts, the rules audited, then a line per verdict with sample names (each entry with `--list`)"""
+    from mgit.clone import Verdict
+
+    head = Text(short_path(audit.target), style=Style.heading)
+    lines = [head, *(Text(f"  rule {rule!r}", style=Style.note) for rule in audit.rules)]
+    if not audit.folder.is_dir():
+        head.append("  not there yet", style=Style.note)
+        return Group(*lines)
+
+    checkouts = sum(1 for entry in audit.entries if entry.checkout)
+    ok = sum(1 for entry in audit.entries if entry.verdict is Verdict.OK)
+    head.append(f"  {checkouts} checkout{'' if checkouts == 1 else 's'}, ").append(f"{ok} ok", style=Style.severities["ok"])
+    flagged = [entry for entry in audit.entries if entry.verdict is not Verdict.OK]
+    if listed:
+        shown = [entry for entry in audit.entries if entry.verdict is not Verdict.OK or entry.shares]
+        names = [str(entry.path.relative_to(audit.folder)) for entry in shown]
+        width = min(max((len(name) for name in names), default=0), 40)
+        lines.extend(audit_entry(entry, name, width) for entry, name in zip(shown, names, strict=True))
+        return Group(*lines)
+
+    issues = []  # Verdict, entries: worst first; `origin not canonical` counts misplaced checkouts too
+    for verdict in Verdict:
+        if verdict is Verdict.NOT_CANONICAL:
+            entries = [entry for entry in audit.entries if entry.noncanonical]
+
+        else:
+            entries = [entry for entry in flagged if entry.verdict is verdict]
+
+        if entries:
+            issues.append((verdict, entries))
+
+    labels = [verdict.label if len(entries) == 1 else verdict.plural for verdict, entries in issues]
+    shared = [entry for entry in audit.entries if entry.shares]  # A heads-up only: forks, copies, renamed repos?
+    width = max((len(label) for label in [*labels, "same history" if shared else ""]), default=0)
+    digits = max((len(str(len(entries))) for _, entries in [*issues, (None, shared)]), default=0)
+    for label, (verdict, entries) in zip(labels, issues, strict=True):
+        line = Text(no_wrap=True, overflow="ellipsis").append(f"  {label:<{width}}", style=Style.severities[verdict.severity])
+        sample = ", ".join(str(entry.path.relative_to(audit.folder)) for entry in entries)
+        lines.append(line.append(f"  {len(entries):>{digits}}  ").append(sample, style=Style.note))
+        failures: dict[str, list[str]] = {}  # Why the command of each placeholder failed
+        for entry in entries:
+            if entry.failure:
+                failures.setdefault(entry.failure[0], []).append(entry.failure[1])
+
+        for name, whys in failures.items():
+            text = Text(f"    {len(whys)} as [placeholders.{name}] command failed: ", no_wrap=True, overflow="ellipsis")
+            lines.append(text.append(whys[0], style=Style.note))
+
+    if shared:
+        line = Text(no_wrap=True, overflow="ellipsis").append(f"  {'same history':<{width}}", style=Style.severities["manual"])
+        sample = ", ".join(str(entry.path.relative_to(audit.folder)) for entry in shared)
+        lines.append(line.append(f"  {len(shared):>{digits}}  ").append(sample, style=Style.note))
 
     return Group(*lines)

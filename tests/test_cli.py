@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from mgit.cli import normalized_cli_args
-from mgit.model import TunePlan, Tuning
+from mgit.model import LocalWork, TunePlan, Tuning
 
 
 def stdout_lines(cli) -> list[str]:
@@ -72,6 +72,12 @@ def test_cli_arg_normalization():
     assert normalized_cli_args(["f", "workspace"]) == ["fetch", "workspace"]
     assert normalized_cli_args(["--color=always", "g", "checkout"]) == ["--color=always", "groom", "checkout"]
     assert normalized_cli_args(["l"]) == ["legend"]
+
+    # A group's default subcommand goes before the first argument that isn't one of its subcommands
+    assert normalized_cli_args(["clone", "-v", "a.com/b/c"]) == ["clone", "get", "-v", "a.com/b/c"]  # Options go after `get`
+    assert normalized_cli_args(["clone", "audit", "a/b"]) == ["clone", "audit", "a/b"]
+    assert normalized_cli_args(["clone", "--help"]) == ["clone", "--help"]
+    assert normalized_cli_args(["c", "a.com/b/c"]) == ["clone", "get", "a.com/b/c"]
 
 
 def test_errors(cli, git):
@@ -216,7 +222,7 @@ def test_branches(cli, git):
     assert stdout_lines(cli)[4:6] == ["", "main         default branch"]
 
 
-def test_branches_workspace_and_unborn(cli, git):
+def test_branches_workspace_and_unborn(cli, git, monkeypatch):
     git.init("workspace/one", include_readme=False)
     two = git.init("workspace/two")
     two.checkout("-b", "topic")
@@ -239,6 +245,30 @@ def test_branches_workspace_and_unborn(cli, git):
     cli.run("-vv branches workspace")
     assert cli.succeeded
     assert "symbolic-ref --short HEAD" in git_calls(cli)
+
+    cli.run("pending workspace/one")
+    assert cli.succeeded
+    git.init("~odd", include_readme=False)  # A folder named like a home `~user`, given as `./~odd`: not expanded
+    cli.run("pending ./~odd")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["nothing pending"]
+    cli.run("pending workspace/two")  # No remote: all its commits are unpushed
+    assert [line.split(" ", 3)[1::2] for line in stdout_lines(cli)] == [["↑", "topic work"], ["↑", "Initial commit"]]
+
+    # Only the checkouts having something pending: files, stashes, then unpushed commits
+    Path("workspace/one/notes.txt").write_text("")
+    Path("workspace/two/topic.txt").write_text("more")
+    two.run_git("stash", "-q")
+    cli.run("pending workspace")
+    assert cli.succeeded
+    lines = stdout_lines(cli)
+    assert lines[:3] == ["one:", "  ? notes.txt", "two:"]
+    assert lines[3].startswith("  stash@{0} WIP on topic: ")
+    assert lines[4].split(" ", 4)[2::2] == ["↑", "topic work"]
+
+    monkeypatch.setattr(LocalWork, "listed", 1)  # Only the newest unpushed commits are listed
+    cli.run("pending workspace/two")
+    assert stdout_lines(cli)[-1] == " ⋯✂︎⋯ + 1 more unpushed commit"
 
 
 def test_color_option(cli, git, monkeypatch):

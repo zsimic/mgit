@@ -5,6 +5,7 @@ All in `src/mgit/model.py`, on top of `Git` (`git.py`):
 ```text
 Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                        └─> Snapshot ─┬─> Freshness
+                                     ├─> LocalWork (lazy: stashes, unpushed commits, other worktrees)
                                      ├─> Tuning ─> TuneStep
                                      ├─> Worktree ─> FileChange
                                      └─> Refs ─┬─> Head
@@ -44,6 +45,9 @@ TunePlan(Checkout) ─> TuneCall └─> Problem
   force-push would drop them. Twins are counted (same-second commits). None without any twin (a
   plain divergence), or when same-second committer dates can't tell a side. Callers ask only when
   both `↑` and `↓` are non-zero: its `git log` costs nothing to an undiverged branch.
+- `LocalWork` is what a checkout has besides its pending changes, lost if it were cloned again:
+  `mgit pending` lists it, `LocalWork.lost()` counts it (uncommitted changes included) for
+  [audit](./audit.md).
 - `Report` collects what a command says beyond the status: notes in the order added (plain text,
   or `Pulled` and `Deleted`, which name branches for the renderer to color), and `Problem`s, each
   with a `short` form (a workspace row) and a `full` one (git's whole message, for one checkout).

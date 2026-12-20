@@ -16,5 +16,7 @@ workspace folder, and cleaning up merged branches.
   local and remote): don't point them at real checkouts while experimenting, the tests use temp repos.
 - Before adding anything that writes to a checkout, read [`docs/tune.md`](./docs/tune.md): mgit
   never changes what git does.
+- Before working on `mgit clone`, `mgit info` or the config file, read [`docs/clone.md`](./docs/clone.md) and
+  [`docs/config.md`](./docs/config.md): what a link resolves to, and the guarantees a clone keeps.
 - Before changing `pull` or `groom`, read [`docs/safety.md`](./docs/safety.md): the guarantees
   they keep, pinned by the tests.

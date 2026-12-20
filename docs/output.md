@@ -9,7 +9,7 @@ terminal wins: check changes there, not only in tests.
 - **Show what needs attention, quiet otherwise**: a clean, up-to-date checkout is its branch name
   and a slightly dim fetch age; each segment shows only when there is something to say.
 - **One-cell text symbols colored by `rich`**, no emoji: emoji width varies across terminals,
-  worst with a variation selector (`☁️`, `✏️`), which the code before the rewrite used.
+  worst with a variation selector (`☁️`, `✏️`).
 - **Borrow known conventions**: git's short status letters (`+ - ?` for `A D ??`, `!` for
   conflicts; `Δ` for `M`, the math sign of change, `→` for `R`), on the status line and each file.
   Each file's symbol is colored as git colors its letters: green staged, red not staged, yellow
@@ -33,7 +33,9 @@ terminal wins: check changes there, not only in tests.
   then each problem in full (git's whole message). The files are an overview, not `git status`:
   grouped by kind, in status line order, and a kind with more than `MAX_FILES` files shows only its
   first `SAMPLE_FILES`, then `⋯✂︎⋯ + 12,573 deletions not shown`, dim but for the count, in the
-  kind's color. Every count gets thousands separators: changes, `↑`/`↓`, etc.
+  kind's color. Every count gets thousands separators: changes, `↑`/`↓`, etc. A command that can
+  be slow (`FolderTargetCommand.doing`: fetch, pull, groom) shows a spinner meanwhile, on a terminal,
+  as `mgit clone` does (`render.spinner()`): git's output is captured, nothing else would show.
 - **A workspace** (`workspace_table()`): a borderless table, one row per checkout, each kind of
   marker in a right-aligned column of its own so they line up. The `†` replaces the sync (a
   groomable branch has nothing left to sync). When too wide, `WorkspaceTable` (sized at render
@@ -51,6 +53,12 @@ terminal wins: check changes there, not only in tests.
   (`packed`, `on`), orange when a speed-up can't be used here (`off`). One checkout prints the
   command before running it (the probe takes ~6 s); a workspace prints a block per checkout tuned,
   in name order, then how many had nothing to tune (dim): counted, not listed.
+- **Repo info** (`clone_details()`, `mgit info`, and `mgit clone` through `clone_outcome()`): the
+  folder first, bold and alone on its line when cloned (`clone` says `cloned`, `already cloned`...),
+  to paste into a `cd`; then the clone URL, a hyperlink where the terminal supports
+  them (GitHub redirects it to the repo's page); then the details, dim labels, the most actionable
+  first: the checkout's verdict, the declared placeholder's value and where it came from, the rule,
+  the repo.
 - **Branch list** (`branch_table()`): pending changes on the `HEAD` row, only the subject gets
   cut. Columns empty on every row are left out, in all tables.
 

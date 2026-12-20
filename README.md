@@ -1,7 +1,7 @@
 # mgit
 
 [![Version on PyPI](https://img.shields.io/pypi/v/mgit.svg)](https://pypi.org/project/mgit/)
-[![Tested with GitHub Actions](https://github.com/zsimic/mgit/workflows/Tests/badge.svg)](https://github.com/zsimic/mgit/actions)
+[![Tested with GitHub Actions](https://github.com/zsimic/mgit/actions/workflows/tests.yml/badge.svg)](https://github.com/zsimic/mgit/actions)
 [![Python versions tested](https://img.shields.io/pypi/pyversions/mgit.svg)](https://pypi.org/project/mgit/)
 
 **Pick up where you left off.** Spot unpushed commits, forgotten edits and stale fetches in one
@@ -31,7 +31,7 @@ only uses what git already knows: it never fetches or changes anything.
 Point it at a folder to see every repo in it, one line each:
 
 ```console
-$ uvx mgit ~/dev
+$ uvx mgit ~/projects
     api               main
     cli  Δ2 ?1     ↑1 retry-logic
    docs             † fix-typo
@@ -43,7 +43,7 @@ website            ↓3 main +1†
 up-to-date repo is just its branch name. That `†` next to `fix-typo`? A branch you can retire:
 
 ```console
-$ uvx mgit branches ~/dev/docs
+$ uvx mgit branches ~/projects/docs
 fix-typo †      squash-merged  3d  Fix typo in quickstart
 main        ↓3                 2w  Start the guide
 ```
@@ -55,7 +55,7 @@ main        ↓3                 2w  Start the guide
 ## Sweep up
 
 ```console
-$ uvx mgit groom ~/dev
+$ uvx mgit groom ~/projects
     api        main         pulled ↓-
     cli  Δ2 ?1 retry-logic  nothing to groom
    docs        main         switched to main ↓3; deleted fix-typo †↥
@@ -75,9 +75,53 @@ It's a careful broom:
 - git never prompts, a run that would ask for anything fails instead
 
 
+## Clone from any link
+
+Someone sent a link to a file, a pull request, a code search result? Paste it as is: `mgit clone`
+works out the repo, and clones it into the folder your rules give it:
+
+```console
+$ uvx mgit clone https://github.com/psf/requests/blob/main/src/requests/api.py#L14
+~/ext/psf/requests  cloned
+https://github.com/psf/requests.git
+  rule  github.com/{owner}/{name} -> ~/ext/{owner}/{name}
+  repo  github.com/psf/requests
+```
+
+The rules live in `~/.config/mgit/mgit.toml`, the most specific one matching wins:
+
+```toml
+[clone]
+"~/ext/{owner}/{name}" = "github.com/{owner}/{name}"
+"~/github/{name}" = "github.com/me/{name}"
+```
+
+Your own repos go to `~/github`, everyone else's under `~/ext/<owner>`. No config yet? `mgit clone`
+prints one to start from. The first line is the folder, ready for a `cd`; cloning again says
+`already cloned`, and `-n` shows the `git clone` it would run. `mgit info` (`i`) tells the same
+without cloning, for a link, a checkout, or a short name (a checkout's folder under a rule's root,
+`requests` or `psf/requests`):
+
+```console
+$ uvx mgit i requests
+~/ext/psf/requests
+https://github.com/psf/requests.git
+  rule  github.com/{owner}/{name} -> ~/ext/{owner}/{name}
+  repo  github.com/psf/requests
+```
+
+Folders filled by hand or by another tool? `mgit clone audit` lists what isn't where the rules
+say (misplaced checkouts, outdated origins), `mgit clone repair` fixes the origin URLs. The rules
+can do more, like hosts known under several names, or part of a folder looked up by a command:
+see the [config](https://github.com/zsimic/mgit/blob/main/docs/config.md).
+
+
 ## Commands
 
-Each takes a folder: one repo, or a folder full of them (the current directory by default).
+Most take a folder: one repo, or a folder full of them (the current directory by default). A
+folder laid out by clone rules (`~/ext/{owner}/{name}`) counts as one: its checkouts are found
+along the layout, named by their path in it (`psf/requests`). `clone` and `info` take a link or a
+short name instead.
 
 | Command    |     | Does                                                         |
 |------------|-----|--------------------------------------------------------------|
@@ -86,16 +130,21 @@ Each takes a folder: one repo, or a folder full of them (the current directory b
 | `pull`     | `p` | fast-forward pull when nothing local is in the way           |
 | `groom`    | `g` | fetch, delete merged branches (local and remote), pull       |
 | `branches` | `b` | local branches, and how each stands against the default one  |
+| `pending`  |     | what each checkout has pending: changes, stashes, unpushed   |
 | `main`     | `m` | check out the default branch, whatever it's called           |
 | `legend`   | `l` | every symbol and color, explained                            |
+| `clone`    | `c` | clone a repo from any link to it, into its folder            |
+| `info`     | `i` | where a repo is, or would be, cloned                         |
 | `tune`     |     | make git faster where it would gain (`⎈`)                    |
 
-The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`. A `⎈` marks a big repo
-git could handle faster: `mgit tune` packs its refs, writes a commit-graph and turns on the
-untracked cache, what git uses when it's there. Nothing else changes: every branch, local or
-remote, stays as it was. Add `-v` for a summary
-of the git commands run, and how long they took: each one is listed too on a single checkout, on a
-workspace with `-vv`.
+The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`.
+
+A `⎈` marks a big repo git could handle faster: `mgit tune` packs its refs, writes a commit-graph
+and turns on the untracked cache, all things git picks up on its own. Nothing else changes: every
+branch, local or remote, stays as it was.
+
+Add `-v` for a summary of the git commands run and how long they took, `-vv` to list each one
+(`-v` already does on a single checkout).
 
 
 ## Keeping it

@@ -29,6 +29,14 @@ class MgitError(Exception):
         self.exit_code = exit_code
 
 
+def required[T](value: T | None, message: str) -> T:
+    """`value`, which only a bug in mgit can leave `None`: stops with `message` then (kept by `python -O`, unlike `assert`)"""
+    if value is None:
+        raise MgitError(f"internal error: {message}")
+
+    return value
+
+
 class GitPrompted(MgitError):
     """git wanted to ask something: never expected (docs/running-git.md), the whole command stops, even in a workspace"""
 
@@ -262,15 +270,15 @@ class Git:
         env["SSH_ASKPASS_REQUIRE"] = "never"
         return env
 
-    def run(self, *args: str, env: dict[str, str] | None = None, input: str | None = None) -> GitRun:  # noqa: A002
-        """Run git with `args` (and `env` on top of ours, `input` on stdin), failures are returned for the caller to report"""
+    def run(self, *args: str, env: dict[str, str] | None = None, stdin: str | None = None) -> GitRun:
+        """Run git with `args` (`env` on top of ours, `stdin` fed to it), failures are returned for the caller to report"""
         LOG.debug("git -C %s %s", short_path(self.path), " ".join(args))
         started = time.perf_counter()
         cmd = [git_executable(), "-C", str(self.path), *args]
         # A new session has no controlling terminal: ssh can't ask for anything either
         popen = subprocess.Popen(  # noqa: S603
             cmd,
-            stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -280,7 +288,7 @@ class Git:
         )
         with popen as proc, self._tracked(proc):
             try:
-                stdout, stderr = proc.communicate(input)
+                stdout, stderr = proc.communicate(stdin)
 
             except BaseException:  # Ctrl-C: in its own session, git didn't get it
                 self._interrupt(proc)

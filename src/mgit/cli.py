@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
 import sys
 from abc import ABC, abstractmethod
@@ -12,7 +13,8 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from mgit import render
-from mgit.git import Git, GitStats, LOG, MgitError
+from mgit.clone import CloneConfig
+from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
 from mgit.model import Checkout, find_target, GroomPlan, Report, TuneCall, TunePlan
 
 if TYPE_CHECKING:
@@ -24,6 +26,11 @@ if TYPE_CHECKING:
 def command_name_from_class(cls: type) -> str:
     name = cls.__name__.removesuffix("Command")
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def user_path(value: str) -> Path:
+    """`value` from the command line, `~` expanded on the string: `./~jzhan` stays a folder (pathlib would drop `./`)"""
+    return Path(os.path.expanduser(value))
 
 
 class CliCommand(ABC):
@@ -39,14 +46,14 @@ class CliCommand(ABC):
 
     @classmethod
     def summary(cls) -> str:
-        """Every command class must have a summary (intentional crash otherwise)"""
-        assert cls.__doc__  # noqa: S101, internal error
-        return cls.__doc__.splitlines()[0]
+        """Every command class must have a summary (stops otherwise, on every run: the parser asks them all)"""
+        return required(cls.__doc__, f"{cls.__name__} has no docstring").splitlines()[0]
 
-    # Hooks take their argument positionally (`/`): named `_parser` here (unused), `parser` in overrides
-    @classmethod  # noqa: B027 - optional hook
-    def add_arguments(cls, _parser: argparse.ArgumentParser, /):
-        """Add command-specific arguments."""
+    # Hooks take their argument positionally (`/`): an override not using it names it `_parser`
+    @classmethod
+    @abstractmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser, /):
+        """Add command-specific arguments (a group's subcommands get theirs: the group's own is never called)."""
 
     @classmethod
     @abstractmethod
@@ -63,13 +70,14 @@ class FolderTargetCommand(CliCommand, ABC):
 
     single_only = False  # Refuse workspaces
     workers = 8  # Checkouts handled at once in a workspace
+    doing: str | None = None  # What `act()` is doing, for a spinner on one checkout (`fetching`): worth it when it can be slow
 
     def __init__(self, folder: Path | None):
         self.folder = folder
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser):
-        parser.add_argument("folder", nargs="?", type=Path)
+        parser.add_argument("folder", nargs="?", type=user_path)
 
     @classmethod
     def from_namespace(cls, namespace: argparse.Namespace) -> FolderTargetCommand:
@@ -93,7 +101,8 @@ class FolderTargetCommand(CliCommand, ABC):
 
     def run_single(self, console: Console, checkout: Checkout) -> bool:
         report = Report()
-        self.act(checkout, report)
+        with render.spinner(console, f"{self.doing} {short_path(checkout.path)}", bool(self.doing) and live_view(console)):
+            self.act(checkout, report)
         console.print(render.checkout_status(checkout.snapshot, report))
         self.add_tune_hints([checkout])
         return not report.problems
@@ -114,8 +123,7 @@ class FolderTargetCommand(CliCommand, ABC):
         ok = True
         shown = []  # Checkouts whose row could be built
         progress = render.WorkspaceProgress(console, [checkout.name for checkout in workspace.checkouts])
-        live = console.is_interactive and not LOG.isEnabledFor(logging.DEBUG)  # `-v` lines would garble it
-        with progress.shown(live):
+        with progress.shown(live_view(console)):
             for index, result in workspace.completed(row, self.workers):
                 if isinstance(result, MgitError):
                     progress.cells[index] = render.error_cells(result)
@@ -131,14 +139,36 @@ class FolderTargetCommand(CliCommand, ABC):
         return ok
 
 
+def live_view(console: Console) -> bool:
+    """Whether to show progress drawn in place: on a real terminal, and not with `-v` (its lines would garble it)"""
+    return console.is_interactive and not LOG.isEnabledFor(logging.DEBUG)
+
+
+class CommandGroup(CliCommand, ABC):
+    """A command made of subcommands, `mgit <group> <subcommand> ...`: parsing yields the subcommand, never the group"""
+
+    subcommands: tuple[type[CliCommand], ...] = ()  # `from_namespace()` and `run()` stay abstract: never instantiated
+    default_subcommand: type[CliCommand] | None = None  # Run when the first argument isn't a subcommand: `mgit clone <link>`
+
+    @classmethod
+    def normalized_args(cls, args: list[str]) -> list[str]:
+        """`args` after the group's name, with the default subcommand inserted before the first one that isn't a subcommand
+        Options before it go after it (`mgit clone -n <link>`): its parser takes them, global ones included.
+        """
+        options, rest = split_global_args(args)
+        tokens = {sub.command_name() for sub in cls.subcommands} | {sub.short_name for sub in cls.subcommands if sub.short_name}
+        if cls.default_subcommand and rest and rest[0] not in tokens:
+            return [cls.default_subcommand.command_name(), *options, *rest]
+
+        return options + rest
+
+
 COMMANDS: list[type[CliCommand]] = []
 COMMAND_BY_TOKEN: dict[str, type[CliCommand]] = {}
 
 
-def register_cli_command(name: str | None, command: type[CliCommand]):
-    assert name  # noqa: S101, this would be an internal error, detected at test time
-    assert name not in COMMAND_BY_TOKEN  # noqa: S101
-    COMMAND_BY_TOKEN[name] = command
+def register_cli_command(name: str, command: type[CliCommand]):
+    COMMAND_BY_TOKEN[name] = command  # Two commands with the same name or alias: argparse refuses it, on every run
 
 
 def cli_command[C: CliCommand](command: type[C]) -> type[C]:
@@ -162,6 +192,7 @@ class FetchCommand(FolderTargetCommand):
 
     short_name = "f"
     workers = 16  # Fetches are mostly network wait (docs/speed.md)
+    doing = "fetching"
 
     def act(self, checkout: Checkout, report: Report):
         report.failed("fetch failed", checkout.fetch())
@@ -173,6 +204,7 @@ class PullCommand(FolderTargetCommand):
 
     short_name = "p"
     workers = 16
+    doing = "pulling"
 
     def act(self, checkout: Checkout, report: Report):
         checkout.safe_pull(report)
@@ -241,10 +273,49 @@ class BranchesCommand(FolderTargetCommand):
 
 
 @cli_command
+class PendingCommand(FolderTargetCommand):
+    """Show what each checkout has pending: changes, stashes, unpushed commits."""
+
+    @staticmethod
+    def lines(checkout: Checkout, indent: str) -> list[Text]:
+        """Runs in a worker thread for a workspace: pending files, stashes, then unpushed commits"""
+        return [*render.file_lines(checkout.snapshot, indent), *render.local_work_lines(checkout.snapshot, indent)]
+
+    def run_single(self, console: Console, checkout: Checkout) -> bool:
+        lines = self.lines(checkout, " ") or [Text("nothing pending", style=render.Style.note)]
+        console.print(*lines, sep="\n")
+        return True
+
+    def run_multi(self, console: Console, workspace: Workspace) -> bool:
+        ok = True
+        listed = 0
+        results = workspace.run(lambda checkout: self.lines(checkout, "  "))
+        for checkout, lines in zip(workspace.checkouts, results, strict=True):
+            if isinstance(lines, MgitError):
+                console.print(Text(f"{checkout.name}:", style=render.Style.heading))
+                console.print(Text(f"  {lines.message.splitlines()[0]}", style=render.Style.problem))
+                ok = False
+
+            elif lines:
+                listed += 1
+                console.print(Text(f"{checkout.name}:", style=render.Style.heading))
+                console.print(*lines, sep="\n")
+
+        if not listed and ok:
+            console.print(Text(f"nothing pending in {len(workspace.checkouts)} checkouts", style=render.Style.note))
+
+        return ok
+
+
+@cli_command
 class LegendCommand(CliCommand):
     """Explain status and branch symbols."""
 
     short_name = "l"
+
+    @classmethod
+    def add_arguments(cls, _parser: argparse.ArgumentParser, /):
+        """No arguments."""
 
     @classmethod
     def from_namespace(cls, _namespace: argparse.Namespace) -> LegendCommand:
@@ -260,10 +331,187 @@ class GroomCommand(FolderTargetCommand):
     """Fetch, then delete every merged branch, local and remote."""
 
     short_name = "g"
+    doing = "grooming"
     workers = 8  # Deletes remote branches with `git push`: over ssh, sshd drops connections past 10 being set up at once
 
     def act(self, checkout: Checkout, report: Report):
         GroomPlan(checkout).run(report)
+
+
+@cli_command
+class InfoCommand(CliCommand):
+    """Show where a repo is, or would be, cloned."""
+
+    short_name = "i"
+
+    def __init__(self, link: str | None):
+        self.link = link
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser):
+        what = "A link (web page, clone URL...), a short name (`requests`), or a checkout (default: the current one)"
+        parser.add_argument("link", nargs="?", help=what)
+
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> InfoCommand:
+        return cls(namespace.link)
+
+    def run(self, console: Console) -> bool:
+        config = CloneConfig.load(link=self.link)
+        path: Path | None  # The checkout to judge, if any
+        if self.link is None:
+            checkout = Checkout.containing(Path.cwd())
+            if not checkout:
+                raise MgitError("Not in a checkout: give a link, a short name, or a checkout's folder")
+
+            path = checkout.path
+
+        else:
+            path = user_path(self.link)
+            if not (path / ".git").exists():
+                path = config.named_checkout(self.link)  # A short name finding a checkout: judged as its folder
+
+            if path is None:  # A link, or a short name finding no checkout
+                target = config.resolve(self.link)
+                console.print(render.clone_details(target))
+                return not target.problem
+
+        entry = config.audits(path)[0].scan().entries[0]  # A checkout: as `mgit clone audit` sees it
+        if not entry.placement:
+            console.print(render.unplaced_details(entry))
+            return False
+
+        console.print(render.clone_details(config.target(entry.placement), entry))
+        return entry.verdict.severity == "ok"
+
+
+@cli_command
+class CloneCommand(CommandGroup):
+    """Clone repos from pasted links, into the folders the config assigns them."""
+
+    short_name = "c"
+
+    class LinkCommand(CliCommand, ABC):
+        """A subcommand taking one link"""
+
+        def __init__(self, link: str):
+            self.link = link
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            parser.add_argument("link", help="A link to the repo: web page, clone URL, code search result...")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.LinkCommand:
+            return cls(namespace.link)
+
+    class GetCommand(LinkCommand):
+        """Clone a link's repo, unless already there (the default)."""
+
+        def __init__(self, link: str, dry_run: bool):
+            super().__init__(link)
+            self.dry_run = dry_run
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            super().add_arguments(parser)
+            parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.GetCommand:
+            return cls(namespace.link, namespace.dry_run)
+
+        def run(self, console: Console) -> bool:
+            target = CloneConfig.load(link=self.link).resolve(self.link)
+            if target.placement.arbitrary_note:
+                LOG.warning("%s: %s", target.repo, target.placement.declared_source)
+
+            if target.problem or target.cloned:
+                console.print(render.clone_outcome(target))
+                return not target.problem
+
+            if self.dry_run:
+                console.print(render.clone_outcome(target, dry_run=True))
+                return True
+
+            with render.spinner(console, f"cloning {target.url} into {short_path(target.folder)}", live_view(console)):
+                run = target.clone()
+
+            console.print(render.clone_outcome(target, run))
+            return run.ok
+
+    class AuditCommand(CliCommand):
+        """Audit a folder of checkouts against the clone rules (all their folders by default)."""
+
+        def __init__(self, folder: Path | None, listed: bool):
+            self.folder = folder
+            self.listed = listed
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            parser.add_argument("folder", nargs="?", type=user_path, help="Folder to audit (default: every folder of the rules)")
+            parser.add_argument("--list", action="store_true", dest="listed", help="List each entry that isn't ok.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.AuditCommand:
+            return cls(namespace.folder, namespace.listed)
+
+        def run(self, console: Console) -> bool:
+            ok = True
+            for index, audit in enumerate(CloneConfig.load().audits(self.folder)):
+                if index:
+                    console.print()
+
+                with render.AuditProgress(console, audit).shown(live_view(console)):
+                    audit.scan()
+
+                console.print(render.clone_audit(audit, self.listed))
+                ok = ok and all(entry.verdict.severity == "ok" for entry in audit.entries)
+
+            return ok
+
+    class RepairCommand(CliCommand):
+        """Set the `origin` of checkouts to their canonical URLs, after checking each answers."""
+
+        workers = 8  # Checkouts repaired at once: each new URL is checked over the network first
+
+        def __init__(self, folder: Path, dry_run: bool):
+            self.folder = folder
+            self.dry_run = dry_run
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            parser.add_argument("folder", type=user_path, help="A checkout, or a folder of them")
+            parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.RepairCommand:
+            return cls(namespace.folder, namespace.dry_run)
+
+        def run(self, console: Console) -> bool:
+            ok = True
+            for index, audit in enumerate(CloneConfig.load().audits(self.folder)):
+                if index:
+                    console.print()
+
+                with render.AuditProgress(console, audit).shown(live_view(console)):
+                    audit.scan()
+
+                entries = [entry for entry in audit.entries if entry.repair]
+                width = min(max((len(render.audit_name(audit, entry)) for entry in entries), default=0), 40)
+                failed = 0
+                for entry, repair, problem in audit.repaired(self.dry_run, self.workers):
+                    failed += bool(problem)
+                    for line in render.repair_lines(repair, render.audit_name(audit, entry), width, problem, self.dry_run):
+                        console.print(line)
+
+                console.print(render.repair_summary(audit, len(entries) - failed, failed, self.dry_run))
+                ok = ok and not failed
+
+            return ok
+
+    subcommands = (GetCommand, AuditCommand, RepairCommand)
+    default_subcommand = GetCommand
 
 
 @cli_command
@@ -339,8 +587,10 @@ def add_command_parser(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     command: type[CliCommand],
     global_options: argparse.ArgumentParser,
+    prog: str = "mgit",
 ):
     aliases = [command.short_name] if command.short_name else []
+    prog = f"{prog} {command.command_name()}"
     parser = subparsers.add_parser(
         command.command_name(),
         aliases=aliases,
@@ -348,8 +598,15 @@ def add_command_parser(
         formatter_class=CommandHelpFormatter,
         help=command.summary(),
         parents=[global_options],
-        prog=f"mgit {command.command_name()}",
+        prog=prog,
     )
+    if issubclass(command, CommandGroup):
+        group_subparsers = parser.add_subparsers(title="Commands", metavar="COMMAND", required=True)
+        for subcommand in command.subcommands:
+            add_command_parser(group_subparsers, subcommand, global_options, prog)
+
+        return
+
     parser._action_groups[0].title = "Arguments"
     command.add_arguments(parser)
     parser.set_defaults(command_type=command)
@@ -396,6 +653,8 @@ def normalized_cli_args(args: list[str]) -> list[str]:
         command = COMMAND_BY_TOKEN.get(command_args[0])
         if command:
             command_args[0] = command.command_name()
+            if issubclass(command, CommandGroup):
+                command_args[1:] = command.normalized_args(command_args[1:])
 
         else:
             command_args.insert(0, StatusCommand.command_name())

@@ -5,6 +5,10 @@ checking out any remote branch (`git switch <branch>`), `groom` seeing every rem
 bringing everything in. Allowed: speed-ups git uses on its own when it finds them, and maintenance
 git would have done eventually anyway (`gc --auto`). Read this before adding a step to `mgit tune`.
 
+The one other write to a checkout's config, `mgit clone repair`, keeps that: it points `origin` at
+the same repo through its canonical URL, after checking the URL answers, see
+[repair](./audit.md#repair).
+
 ## What `tune` adds
 
 `Tuning.read()` (`src/mgit/model.py`) says which steps a checkout lacks, `TunePlan` runs them. The

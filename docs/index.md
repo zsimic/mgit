@@ -9,19 +9,27 @@ it (a group of classes gets its own module when it forms a layer, not to cap a f
 
 - `git.py` — `Git` runs git, never letting it prompt, see [running git](./running-git.md).
 - `model.py` — what mgit knows about a checkout, see the [object model](./model.md) and the
-  [git reads](./git-reads.md) feeding it.
+  [git reads](./git-reads.md) feeding it. The one exception to the layering: its
+  `layout_checkouts()` imports `clone.py` inside the function, reading the config only for a
+  folder with no checkout directly inside.
+- `clone.py` — from a pasted link (or a short name) to the folder its repo goes in, per the config
+  file, see [clone](./clone.md), and how far a folder of checkouts is from that, see
+  [audit](./audit.md).
 - `render.py` — turns the model into `rich` output, see [output](./output.md).
 - `cli.py` — the commands. Each one is a `CliCommand` subclass registered with `@cli_command`: its
   name comes from the class name, `short_name` is its alias, the docstring's first line its help.
   Start reading at `main()`: `normalized_cli_args()` is why a bare `mgit`, or `mgit <folder>`,
-  means `status`; `find_target()` picks one checkout or a workspace folder. A command parses
-  arguments, asks the model, prints. Most are a `FolderTargetCommand` overriding `act()`: what to
-  do to a checkout before its status is shown, run in the worker threads on a workspace.
+  means `status`; `find_target()` picks one checkout or a workspace: the checkouts directly in a
+  folder, else along the clone rules' folders under it. A command parses arguments, asks the
+  model, prints. Most are a `FolderTargetCommand` overriding `act()`: what to
+  do to a checkout before its status is shown, run in the worker threads on a workspace. A
+  `CommandGroup` (`clone`) has subcommands instead, and maybe a default one.
 
 ## What drives the design
 
-- **One checkout first**: its output and speed come first. A workspace overview (`mgit ~/dev`) is
-  rarer: it runs the same model in parallel, never at the expense of the single checkout.
+- **One checkout first**: its output and speed come first. A workspace overview
+  (`mgit ~/projects`) is rarer: it runs the same model in parallel, never at the expense of the
+  single checkout.
 - **One owner per concept**: a class holds what was parsed from git and answers questions about
   it; callers ask it rather than reach into its fields.
 - **The model knows nothing about colors or symbols**: they all live in `render.Style`.
@@ -48,3 +56,8 @@ environment, and the GitHub workflows only call them.
 - [Output](./output.md) — what the renderer draws, and why it looks that way.
 - [Speed](./speed.md) — checkouts in parallel, few and cheap git calls.
 - [Tune](./tune.md) — what `mgit tune` may change in a checkout (nothing of what git does), and why.
+- [Clone](./clone.md) — `mgit clone <link>`: from any pasted link to a checkout in the right
+  folder, and `mgit info`: where a repo goes.
+- [Audit and repair](./audit.md) — `mgit clone audit` and `repair`: how far a folder of checkouts is
+  from what the rules would clone, and fixing `origin` URLs.
+- [Config](./config.md) — the config file, and the clone rules in it.

@@ -13,7 +13,7 @@ from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.git import Git, GitPrompted, GitRun, MgitError, short_path
+from mgit.git import Git, GitPrompted, MgitError, short_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -309,7 +309,7 @@ class Cleanup:
 
         # `--full-index`: binary changes get their patch-id from the blob ids on the `index` line, never abbreviated
         log = self.git.run("log", "--no-walk=unsorted", *self.plain_diff, "-p", "--format=commit %H", *commits)
-        ids = self.git.run("patch-id", "--stable", input=squash + log.stdout) if log.ok else log
+        ids = self.git.run("patch-id", "--stable", stdin=squash + log.stdout) if log.ok else log
         result = {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
         squash_id = result.pop("0" * len(commits[0]), None)  # `squash` went first: no `commit` line, the null oid
         if squash_id:
@@ -786,6 +786,10 @@ class TuneAction(enum.Enum):
     CACHE_OFF = ("config", "core.untrackedCache", "false")  # When they can't: no cache, as before, said in the config
 
 
+def plural(count: int, singular: str, plural: str | None = None) -> str:
+    return f"{count} {singular if count == 1 else plural or f'{singular}s'}"
+
+
 def git_bool(value: str | None) -> bool | None:
     """A git config value as a boolean, None when it isn't one (`keep`): a key without `=` means true"""
     if value is None:
@@ -875,6 +879,43 @@ class Tuning:
         return [reasons[step] for step in self.steps]
 
 
+class LocalWork:
+    """What only this checkout has, besides its pending changes (`Worktree`): stashes, commits on no remote branch (as of
+    the last fetch), other worktrees. Lost if the checkout were removed and cloned again.
+    """
+
+    listed = 30  # Unpushed commits listed, at most: the newest
+
+    def __init__(self, git: Git):
+        self.stashes = git.run("stash", "list", "--format=%gd %s").output.splitlines()  # `stash@{0} WIP on main: ...`
+        unpushed = ("HEAD", "--branches", "--not", "--remotes")
+        count = git.run("rev-list", "--count", *unpushed)
+        self.unpushed_count = int(count.output or 0) if count.ok else 0  # Fails on an unborn branch: nothing to lose
+        log = git.run("log", f"--max-count={self.listed}", "--format=%h %s", *unpushed) if self.unpushed_count else None
+        self.unpushed = log.output.splitlines() if log and log.ok else []  # `ca8ad79 subject`, newest first
+        worktrees = git.run("worktree", "list", "--porcelain").output.splitlines()
+        self.other_worktrees = [line.partition(" ")[2] for line in worktrees if line.startswith("worktree ")][1:]
+
+    def __repr__(self):
+        return f"LocalWork({len(self.stashes)} stashes, {self.unpushed_count} unpushed, {len(self.other_worktrees)} worktrees)"
+
+    @classmethod
+    def lost(cls, path: Path) -> list[str]:
+        """Runs in a worker thread: what only the checkout at `path` has, lost if it were removed and cloned again, as
+        counts (`1 stash`): uncommitted changes too (untracked files included, ignored ones aside). Empty: nothing, safe
+        to clone again (a `.venv` and other ignored files aside).
+        """
+        git = Git(path)
+        work = cls(git)
+        counts = (
+            (len(Worktree(git).changes), "uncommitted change", None),
+            (len(work.stashes), "stash", "stashes"),
+            (work.unpushed_count, "unpushed commit", None),
+            (len(work.other_worktrees), "other worktree", None),
+        )
+        return [plural(count, singular, plural_form) for count, singular, plural_form in counts if count]
+
+
 class Snapshot:
     """One moment of a checkout: each part is read on first access, and lives as long as the snapshot"""
 
@@ -895,6 +936,10 @@ class Snapshot:
     @cached_property
     def worktree(self) -> Worktree:
         return Worktree(self.checkout.git)
+
+    @cached_property
+    def local_work(self) -> LocalWork:
+        return LocalWork(self.checkout.git)
 
     @cached_property
     def tuning(self) -> Tuning:
@@ -949,8 +994,9 @@ class Checkout:
     Every method changing the checkout drops the snapshot, whether git succeeded or not: the next access re-reads.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, name: str | None = None):
         self.path = path
+        self.name = name or path.name  # As shown in a workspace: its path in it, when deeper than one level
         self.git = Git(path)
         self._snapshot: Snapshot | None = None
 
@@ -982,10 +1028,6 @@ class Checkout:
                 return (self.path / value.strip()).resolve()
 
         raise MgitError(f"{short_path(self.path)}: not a git checkout")
-
-    @property
-    def name(self) -> str:
-        return self.path.name
 
     @property
     def git_dirs(self) -> list[Path]:
@@ -1057,7 +1099,7 @@ class Checkout:
 
 
 class Workspace:
-    """The checkouts directly inside a folder, which commands handle in parallel"""
+    """The checkouts directly inside a folder, or along the clone rules' folders under it: commands handle them in parallel"""
 
     def __init__(self, path: Path, checkouts: list[Checkout]):
         self.path = path
@@ -1068,9 +1110,14 @@ class Workspace:
 
     @classmethod
     def scan(cls, path: Path) -> Workspace:
-        """Every checkout directly inside `path`, hidden folders excepted"""
+        """Every checkout directly inside `path`, hidden folders excepted. With none, the checkouts along the levels of the
+        clone rules' folders under `path` (`~/projects/{group}/{name}` for `~/projects`), named by their path in it.
+        """
         children = sorted(path.iterdir(), key=lambda x: x.name)
         checkouts = [Checkout(child) for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
+        if not checkouts:
+            checkouts = [Checkout(child, str(child.relative_to(path))) for child in layout_checkouts(path)]
+
         if not checkouts:
             raise MgitError(f"{short_path(path)}: no git checkouts")
 
@@ -1116,6 +1163,13 @@ class Workspace:
                 raise
 
 
+def layout_checkouts(path: Path) -> list[Path]:
+    """The checkouts along the clone rules' folders under `path`, when there is a config file, see docs/config.md"""
+    from mgit.clone import CloneConfig, config_path  # Only for a folder with no checkout directly inside
+
+    return CloneConfig.load().layout_checkouts(path) if config_path().is_file() else []
+
+
 def find_target(folder: Path | None) -> Checkout | Workspace:
     """What a command applies to: the checkout we're in when no folder is given, else `folder` as a checkout or workspace"""
     if folder is None:
@@ -1126,7 +1180,7 @@ def find_target(folder: Path | None) -> Checkout | Workspace:
 
         folder = cwd
 
-    folder = folder.expanduser().absolute()
+    folder = folder.absolute()  # `~` expanded by the CLI already, see `cli.user_path()`
     if not folder.is_dir():
         raise MgitError(f"No folder '{short_path(folder)}'")
 
