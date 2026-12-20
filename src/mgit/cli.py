@@ -13,7 +13,7 @@ from rich.text import Text
 
 from mgit import render
 from mgit.git import Git, GitStats, LOG, MgitError
-from mgit.model import Checkout, find_target, GroomPlan, Report
+from mgit.model import Checkout, find_target, GroomPlan, Report, TuneCall, TunePlan
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -31,6 +31,7 @@ class CliCommand(ABC):
 
     short_name: str | None = None
     verbosity = 0  # How many `-v`: set by `main()`
+    hints: tuple[Text, ...] = ()  # Shown with `-v`, on stderr before the git summary
 
     @classmethod
     def command_name(cls) -> str:
@@ -94,7 +95,14 @@ class FolderTargetCommand(CliCommand, ABC):
         report = Report()
         self.act(checkout, report)
         console.print(render.checkout_status(checkout.snapshot, report))
+        self.add_tune_hints([checkout])
         return not report.problems
+
+    def add_tune_hints(self, checkouts: list[Checkout]):
+        """`-v`: why `⎈` shows, their snapshot already read"""
+        if self.verbosity:
+            tunings = ((checkout.name, checkout.snapshot.tuning) for checkout in checkouts)
+            self.hints = tuple(render.tune_hint(name, tuning) for name, tuning in tunings if tuning.steps)
 
     def run_multi(self, console: Console, workspace: Workspace) -> bool:
         def row(checkout: Checkout) -> tuple[list[Text], bool]:
@@ -104,6 +112,7 @@ class FolderTargetCommand(CliCommand, ABC):
             return render.StatusLine(checkout.snapshot, report).cells, not report.problems
 
         ok = True
+        shown = []  # Checkouts whose row could be built
         progress = render.WorkspaceProgress(console, [checkout.name for checkout in workspace.checkouts])
         live = console.is_interactive and not LOG.isEnabledFor(logging.DEBUG)  # `-v` lines would garble it
         with progress.shown(live):
@@ -115,8 +124,10 @@ class FolderTargetCommand(CliCommand, ABC):
                 else:
                     progress.cells[index] = result[0]
                     ok = ok and result[1]
+                    shown.append(workspace.checkouts[index])
 
         console.print(progress.table())
+        self.add_tune_hints(sorted(shown, key=lambda checkout: checkout.name))
         return ok
 
 
@@ -133,7 +144,8 @@ def register_cli_command(name: str | None, command: type[CliCommand]):
 def cli_command[C: CliCommand](command: type[C]) -> type[C]:
     COMMANDS.append(command)
     register_cli_command(command.command_name(), command)
-    register_cli_command(command.short_name, command)
+    if command.short_name:
+        register_cli_command(command.short_name, command)
     return command
 
 
@@ -252,6 +264,53 @@ class GroomCommand(FolderTargetCommand):
 
     def act(self, checkout: Checkout, report: Report):
         GroomPlan(checkout).run(report)
+
+
+@cli_command
+class TuneCommand(FolderTargetCommand):
+    """Make git faster where it would gain (`⎈`), changing nothing of what it does."""
+
+    # No `short_name`: rare, typed in full. Shows the git commands run and what came of each, rather than the status
+
+    def run_single(self, console: Console, checkout: Checkout) -> bool:
+        plan = TunePlan(checkout)
+        calls: list[TuneCall] = []
+        for call in plan.calls():  # Each command shown before it runs: the untracked cache probe takes ~6 s
+            console.print(render.tune_command(call))
+            call.run()
+            calls.append(call)
+            for line in render.tune_outcome(call, plan.tuning):
+                console.print(line)
+
+        if not calls:
+            console.print(render.nothing_to_tune())
+
+        return not any(call.failed for call in calls)
+
+    def run_multi(self, console: Console, workspace: Workspace) -> bool:
+        def tune(checkout: Checkout) -> tuple[TunePlan, list[TuneCall]]:
+            plan = TunePlan(checkout)
+            return plan, plan.run()
+
+        ok = True
+        untouched = 0  # Checkouts with nothing to tune: counted, not listed
+        for checkout, result in zip(workspace.checkouts, workspace.run(tune), strict=True):  # In name order, as each is done
+            if isinstance(result, MgitError):
+                console.print(Text(f"{checkout.name}: ", style=render.Style.heading).append(result.message, style=render.Style.problem))
+                ok = False
+
+            elif result[1]:
+                plan, calls = result
+                console.print(render.tune_report(checkout.name, plan.tuning, calls))
+                ok = ok and not any(call.failed for call in calls)
+
+            else:
+                untouched += 1
+
+        if untouched:
+            console.print(render.nothing_to_tune(untouched))
+
+        return ok
 
 
 class CommandHelpFormatter(argparse.HelpFormatter):
@@ -396,4 +455,8 @@ def main():
     finally:
         Git.stats = None
         if stats and stats.calls:  # Last on stderr, after any error
-            render.console(color, stderr=True).print(render.git_summary(stats))
+            stderr = render.console(color, stderr=True)
+            for hint in command.hints:
+                stderr.print(hint)
+
+            stderr.print(render.git_summary(stats))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import os
 import time
 from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
@@ -767,6 +768,113 @@ class Freshness:
             return time.time() - self.fetched_at
 
 
+class TuneStep(enum.Enum):
+    """A speed-up git uses when it's there, doing exactly the same otherwise (docs/tune.md)"""
+
+    PACK_REFS = enum.auto()
+    COMMIT_GRAPH = enum.auto()
+    UNTRACKED_CACHE = enum.auto()
+
+
+class TuneAction(enum.Enum):
+    """What one git command run by `mgit tune` does, and its arguments (the probe's are `TunePlan.probe`)"""
+
+    PACK_REFS = ("pack-refs", "--all")
+    WRITE_GRAPH = ("commit-graph", "write", "--reachable")
+    PROBE_MTIMES = ()  # Can folder mtimes be trusted: the untracked cache relies on them
+    CACHE_ON = ("config", "core.untrackedCache", "true")
+    CACHE_OFF = ("config", "core.untrackedCache", "false")  # When they can't: no cache, as before, said in the config
+
+
+def git_bool(value: str | None) -> bool | None:
+    """A git config value as a boolean, None when it isn't one (`keep`): a key without `=` means true"""
+    if value is None:
+        return True
+
+    value = value.lower()
+    if value in ("true", "yes", "on", "1"):
+        return True
+
+    if value in ("false", "no", "off", "0", ""):
+        return False
+
+    return None
+
+
+@dataclass(frozen=True)
+class Tuning:
+    """Speed-ups git would use in a checkout, and that it doesn't have yet (docs/tune.md)
+
+    Read from files in the git dir, plus one `git config` read in a big checkout only: no cost to a small one.
+    """
+
+    loose_refs: int  # Refs stored one per file, rather than in `packed-refs`
+    refs: int  # Branch refs, local and remote
+    files: int  # Tracked files, from the index header
+    steps: tuple[TuneStep, ...]
+
+    loose_refs_min: ClassVar[int] = 1_000  # Each one is a file `for-each-ref` opens: ~1 s for 12k of them
+    graph_refs_min: ClassVar[int] = 1_000  # `for-each-ref --merged` walks history from each ref: a commit-graph speeds that up
+    cache_files_min: ClassVar[int] = 10_000  # `status` lists every folder to find untracked files: ~0.7 s for 14k files
+    settings = ("core.commitgraph", "core.untrackedcache", "feature.manyfiles")  # Read only for a big checkout
+
+    @classmethod
+    def read(cls, checkout: Checkout, refs: int) -> Tuning:
+        common = checkout.git_dirs[-1]  # Refs and objects are shared by linked worktrees, the index isn't
+        loose_refs = sum(len(files) for _, _, files in os.walk(common / "refs"))
+        files = cls.index_entries(checkout.git_dir / "index")
+        objects_info = common / "objects" / "info"
+        has_graph = (objects_info / "commit-graph").exists() or (objects_info / "commit-graphs").exists()
+        wants_graph = refs >= cls.graph_refs_min and not has_graph and not (common / "shallow").exists()
+        wants_cache = files >= cls.cache_files_min
+        settings = cls.read_settings(checkout.git) if wants_graph or wants_cache else {}
+        steps = []
+        if loose_refs >= cls.loose_refs_min:
+            steps.append(TuneStep.PACK_REFS)
+
+        if wants_graph and settings.get("core.commitgraph") is not False:  # Turned off on purpose: left alone
+            steps.append(TuneStep.COMMIT_GRAPH)
+
+        # `keep` (git's default) or unset only: `false` was set on purpose, `feature.manyFiles` turns it on already
+        if wants_cache and settings.get("core.untrackedcache") is None and not settings.get("feature.manyfiles"):
+            steps.append(TuneStep.UNTRACKED_CACHE)
+
+        return cls(loose_refs, refs, files, tuple(steps))
+
+    @staticmethod
+    def index_entries(path: Path) -> int:
+        """Entries in the index, from its header: `DIRC`, version, then the count (4 bytes each, big-endian)"""
+        try:
+            with path.open("rb") as fh:
+                header = fh.read(12)
+
+        except OSError:  # No index yet (no commit), ...
+            return 0
+
+        return int.from_bytes(header[8:12]) if len(header) == 12 and header.startswith(b"DIRC") else 0
+
+    @classmethod
+    def read_settings(cls, git: Git) -> dict[str, bool | None]:
+        """The `settings` configured, from any config file: git lowercases their keys"""
+        pattern = "^({})$".format("|".join(key.replace(".", r"\.") for key in cls.settings))
+        result = {}
+        for line in git.run("config", "--get-regexp", pattern).lines:  # Exits 1 when none is set
+            key, _, value = line.partition(" ")
+            result[key] = git_bool(value if " " in line else None)
+
+        return result
+
+    @property
+    def reasons(self) -> list[str]:
+        """Why each step pays, for `-v`"""
+        reasons = {
+            TuneStep.PACK_REFS: f"{self.loose_refs:,} loose refs",
+            TuneStep.COMMIT_GRAPH: f"no commit-graph for {self.refs:,} refs",
+            TuneStep.UNTRACKED_CACHE: f"no untracked cache for {self.files:,} files",
+        }
+        return [reasons[step] for step in self.steps]
+
+
 class Snapshot:
     """One moment of a checkout: each part is read on first access, and lives as long as the snapshot"""
 
@@ -787,6 +895,10 @@ class Snapshot:
     @cached_property
     def worktree(self) -> Worktree:
         return Worktree(self.checkout.git)
+
+    @cached_property
+    def tuning(self) -> Tuning:
+        return Tuning.read(self.checkout, len(self.refs.refs))
 
     # Marker git leaves in the git dir while an operation waits for the user, and the operation's name
     operation_markers = (
@@ -928,6 +1040,10 @@ class Checkout:
         report.note(Pulled(commits, switched_to))
 
         return True
+
+    def optimize(self, *args: str) -> GitRun:
+        """Run a git command making git faster here, and changing nothing of what it does (docs/tune.md)"""
+        return self._change(*args)
 
     def delete(self, cleanup: BranchCleanup) -> GitRun:
         """Delete the upstream first, then the local branch: a refused remote deletion keeps the local branch too"""
@@ -1154,3 +1270,67 @@ class GroomPlan:
 
         elif not report.notes and not report.problems:
             report.note("nothing to groom")
+
+
+class TuneCall:
+    """One git command `mgit tune` runs in a checkout, and its outcome once `run()`"""
+
+    def __init__(self, checkout: Checkout, action: TuneAction, args: tuple[str, ...]):
+        self.checkout = checkout
+        self.action = action
+        self.args = args
+        self.result: GitRun | None = None
+
+    def __repr__(self):
+        return f"TuneCall({self.checkout.name}: git {' '.join(self.args)})"
+
+    def run(self) -> GitRun:
+        checkout = self.checkout
+        probe = self.action is TuneAction.PROBE_MTIMES  # Changes nothing: creates then removes a folder in the worktree
+        self.result = checkout.git.run(*self.args) if probe else checkout.optimize(*self.args)
+        return self.result
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.result and self.result.ok)
+
+    @property
+    def failed(self) -> bool:
+        """Ran, and failed: a failed probe isn't a failure, it tells the untracked cache can't be used here"""
+        return bool(self.result) and not self.ok and self.action is not TuneAction.PROBE_MTIMES
+
+
+class TunePlan:
+    """`mgit tune` on one checkout: the git commands adding the speed-ups git would use (see docs/tune.md)"""
+
+    # git checks that it can trust folder mtimes, which the untracked cache relies on (not on some network drives): ~6 s
+    probe = ("update-index", "--test-untracked-cache")
+
+    def __init__(self, checkout: Checkout):
+        self.checkout = checkout
+        self.tuning = checkout.snapshot.tuning  # As it was before tuning: what the report counts
+
+    def __repr__(self):
+        return f"TunePlan({self.checkout.name})"
+
+    def calls(self) -> Iterator[TuneCall]:
+        """Each git command to run, in turn: the caller runs each one before asking for the next, which can depend on it"""
+        actions = {TuneStep.PACK_REFS: TuneAction.PACK_REFS, TuneStep.COMMIT_GRAPH: TuneAction.WRITE_GRAPH}
+        for step in self.tuning.steps:
+            if step is TuneStep.UNTRACKED_CACHE:
+                probe = TuneCall(self.checkout, TuneAction.PROBE_MTIMES, self.probe)
+                yield probe
+                action = TuneAction.CACHE_ON if probe.ok else TuneAction.CACHE_OFF
+                yield TuneCall(self.checkout, action, action.value)
+
+            else:
+                yield TuneCall(self.checkout, actions[step], actions[step].value)
+
+    def run(self) -> list[TuneCall]:
+        """Run every call"""
+        result = []
+        for call in self.calls():
+            call.run()
+            result.append(call)
+
+        return result

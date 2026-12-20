@@ -9,7 +9,7 @@ from rich.text import Text
 
 from mgit import render
 from mgit.git import GitRun, MgitError
-from mgit.model import Checkout, Report
+from mgit.model import Checkout, Report, Tuning
 from mgit.render import duration, StatusLine
 
 
@@ -65,7 +65,7 @@ def test_status(cli, git):  # noqa: ARG001
         " ? notes [x].txt",
     ]
     # Workspace row: compact sync in the `†` column (either-or)
-    assert [cell.plain for cell in StatusLine(checkout.snapshot).cells] == ["+1 Δ1 ?1", "4w", "↑1↓3", "feature +2†", ""]
+    assert [cell.plain for cell in StatusLine(checkout.snapshot).cells] == ["", "+1 Δ1 ?1", "4w", "↑1↓3", "feature +2†", ""]
 
     # Problems: short on the line (workspace), in full below (one checkout), notes after the segments
     report = Report()
@@ -133,8 +133,9 @@ def test_file_lines(cli, git):  # noqa: ARG001
     assert str(StatusLine(checkout.snapshot).changes) == "→1 !1"  # The rename: not counted as modified
 
 
-def test_workspace_table(cli, git):  # noqa: ARG001
+def test_workspace_table(cli, git, monkeypatch):  # noqa: ARG001
     # Rows come from each checkout's snapshot, or from the error that stopped a checkout
+    monkeypatch.setattr(Tuning, "loose_refs_min", 2)  # `done` has two branches: `⎈`
     mgit = Checkout(git.init("ws/mgit").cwd)
     runez = git.init("ws/runez")
     runez.write_file("README.md", "modified")
@@ -150,15 +151,15 @@ def test_workspace_table(cli, git):  # noqa: ARG001
         ("broken", render.error_cells(MgitError("git status failed:\nfatal: not a git repository"))),
     ]
     assert lines_of(render.workspace_table(rows), width=60) == [
-        "  mgit       main",  # Each kind of marker in its column: changes, (age, sync,) `†`
-        " runez  Δ1   main  can't pull: remote gone, and a reason lo…",
-        "  done  Δ1 † done",
-        "broken             git status failed:",
+        "  mgit         main",  # Each kind of marker in its column: `⎈`, changes, (age, sync,) `†`
+        " runez    Δ1   main  can't pull: remote gone, and a reason …",
+        "  done  ⎈ Δ1 † done",
+        "broken               git status failed:",
     ]
 
     # Long names get cut, the longest first, so that notes and problems stay readable
     long_branch = Text("bulk-upgrade-campaign-3342-final")
-    rows = [("acme-integration-test-containers", [Text(), Text(), Text(), long_branch, Text("can't pull: remote gone")])]
+    rows = [("acme-integration-test-containers", [Text(), Text(), Text(), Text(), long_branch, Text("can't pull: remote gone")])]
     assert lines_of(render.workspace_table(rows), width=60) == ["acme-integration-t…  bulk-upgrade-camp…  can't pull: remote…"]
 
 

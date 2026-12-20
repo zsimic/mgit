@@ -88,8 +88,12 @@ Each takes a folder: one repo, or a folder full of them (the current directory b
 | `branches` | `b` | local branches, and how each stands against the default one  |
 | `main`     | `m` | check out the default branch, whatever it's called           |
 | `legend`   | `l` | every symbol and color, explained                            |
+| `tune`     |     | make git faster where it would gain (`⎈`)                    |
 
-The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`. Add `-v` for a summary
+The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`. A `⎈` marks a big repo
+git could handle faster: `mgit tune` packs its refs, writes a commit-graph and turns on the
+untracked cache, what git uses when it's there. Nothing else changes: every branch, local or
+remote, stays as it was. Add `-v` for a summary
 of the git commands run, and how long they took: each one is listed too on a single checkout, on a
 workspace with `-vv`.
 

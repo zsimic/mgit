@@ -5,6 +5,7 @@ All in `src/mgit/model.py`, on top of `Git` (`git.py`):
 ```text
 Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                        └─> Snapshot ─┬─> Freshness
+                                     ├─> Tuning ─> TuneStep
                                      ├─> Worktree ─> FileChange
                                      └─> Refs ─┬─> Head
                                                ├─> Ref (all, by refname)
@@ -14,12 +15,12 @@ Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                                                │           └─> BranchCleanup (lazy)
                                                └─> Cleanup (lazy) ─> Absorbed (per commit)
 GroomPlan(Checkout)    Report ─┬─> notes: str, Pulled, Deleted ─> DeletedBranch
-                               └─> Problem
+TunePlan(Checkout) ─> TuneCall └─> Problem
 ```
 
 - `Checkout` is a working tree: main, linked worktree or submodule. Its git dir comes from `.git`,
   a folder or a file with a `gitdir:` line, read without calling git. Every method changing it
-  (`fetch()`, `checkout()`, `pull()`, `delete()`) returns its `GitRun` and drops the snapshot,
+  (`fetch()`, `checkout()`, `pull()`, `delete()`, `optimize()`) returns its `GitRun` and drops the snapshot,
   whether git succeeded or not.
 - `Snapshot` is one moment of a checkout: `freshness`, `refs`, `worktree` and `operation` are each
   read on first access, see [git reads](./git-reads.md). `pull_blocker` is the rule of
@@ -47,7 +48,11 @@ GroomPlan(Checkout)    Report ─┬─> notes: str, Pulled, Deleted ─> Delete
   or `Pulled` and `Deleted`, which name branches for the renderer to color), and `Problem`s, each
   with a `short` form (a workspace row) and a `full` one (git's whole message, for one checkout).
   A command fails (exit code 1) when any checkout had a problem.
-- `GroomPlan` holds `groom`'s steps, so the CLI command is one line.
+- `GroomPlan` holds `groom`'s steps, so the CLI command is one line. `TunePlan` turns the
+  `TuneStep`s `Snapshot.tuning` found missing into `TuneCall`s, each a git command
+  ([tune](./tune.md)): `calls()` hands them out one at a time, the caller running each before
+  asking for the next, so one checkout shows a command before it runs, and the probe's outcome
+  picks the next one. No `Report`: `tune` shows what it ran, not the status.
 
 ## Errors
 

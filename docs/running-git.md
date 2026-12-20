@@ -51,7 +51,8 @@ groom tests commit Latin-1 content.
 
 ## `-v`
 
-Ends with a summary on stderr (`render.git_summary()`): calls and time spent per git subcommand,
+Ends with a summary on stderr (`render.git_summary()`), after a hint for each `⎈` shown
+([tune](./tune.md)): calls and time spent per git subcommand,
 the most time first, the slowest call of each, and on a workspace the time it took overall
 (`wall`) and its slowest checkouts. `Git.run()` times every run into `Git.stats`, a `GitStats`
 set by `main()`, behind a lock: workspace checkouts run git from worker threads. A bucket is the

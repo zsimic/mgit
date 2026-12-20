@@ -9,6 +9,8 @@ Every read happens on first access to the class it feeds, and its result lives a
 | --- | --- | --- |
 | mtime of `FETCH_HEAD` (own git dir, and common dir for a linked worktree) | `Freshness` | first `snapshot.freshness` |
 | marker files in the git dir (`MERGE_HEAD`, `rebase-merge`, ...) | `Snapshot.operation` | before a pull (`pull`, `groom`) |
+| files under `refs/`, index header, commit-graph and `shallow` files | `Tuning` | first `snapshot.tuning` (the `⎈`) |
+| `git config --get-regexp` | `Tuning` | then, only for a checkout with many refs or files, see [tune](./tune.md) |
 | `git for-each-ref refs/heads refs/remotes` | `Refs`, `Head`, `Branch`, `Upstream` | first `snapshot.refs` |
 | `git rev-parse --verify --quiet HEAD` | `Head` | only when `HEAD` is on no existing branch: the commit when detached |
 | `git symbolic-ref --short HEAD` | `Head` | only when the above fails: the name of an unborn branch |

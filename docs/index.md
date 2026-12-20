@@ -27,6 +27,8 @@ it (a group of classes gets its own module when it forms a layer, not to cap a f
 - **The model knows nothing about colors or symbols**: they all live in `render.Style`.
 - **One snapshot of a checkout at a time**, dropped whole by any change made to the checkout.
 - **git never prompts**: a run that would ask for anything fails at once.
+- **mgit never changes what git does**: `tune` adds only speed-ups git uses on its own, see
+  [tune](./tune.md).
 
 Not in scope: a git library (GitPython, pygit2, ...), caching between runs, remotes other than
 `origin`.
@@ -45,3 +47,4 @@ environment, and the GitHub workflows only call them.
 - [Pull and groom](./safety.md) — the guarantees of the commands that change a checkout.
 - [Output](./output.md) — what the renderer draws, and why it looks that way.
 - [Speed](./speed.md) — checkouts in parallel, few and cheap git calls.
+- [Tune](./tune.md) — what `mgit tune` may change in a checkout (nothing of what git does), and why.

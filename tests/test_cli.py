@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from mgit.cli import normalized_cli_args
+from mgit.model import TunePlan, Tuning
 
 
 def stdout_lines(cli) -> list[str]:
@@ -454,3 +455,90 @@ def test_main(cli, git):
     cli.run("m repo")
     assert cli.succeeded
     assert stdout_lines(cli) == ["main (+2†)  already on default branch"]
+
+
+def test_tune(cli, git, monkeypatch):
+    # Thresholds made tiny: a few branches and one file make a checkout worth tuning
+    monkeypatch.setattr(Tuning, "loose_refs_min", 4)
+    monkeypatch.setattr(Tuning, "graph_refs_min", 4)
+    monkeypatch.setattr(Tuning, "cache_files_min", 1)
+    monkeypatch.setattr(TunePlan, "probe", ("--version",))  # The real one takes ~6 s
+    repo = git.seeded("repo")  # `repo-seed` next to it: 2 refs, 1 file
+    for branch in ("a", "b", "c"):
+        repo.branch(branch)
+
+    git_dir = repo.cwd / ".git"
+    repo.run_git("config", "core.untrackedCache", "false")  # Turned off on purpose: left alone
+    cli.run("-v repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main (+3†)  ⎈"]
+    assert "⎈ mgit tune would help repo: 5 loose refs, no commit-graph for 5 refs\n" in cli.logged.stderr
+
+    repo.run_git("config", "--unset", "core.untrackedCache")
+    cli.run("-v .")  # A workspace: a hint for each checkout showing `⎈`
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["     repo  ⎈ main +3†", "repo-seed  ⎈ main"]
+    hints = [line for line in str(cli.logged.stderr).splitlines() if line.startswith("⎈")]
+    assert hints == [
+        "⎈ mgit tune would help repo: 5 loose refs, no commit-graph for 5 refs, no untracked cache for 1 files",
+        "⎈ mgit tune would help repo-seed: no untracked cache for 1 files",
+    ]
+
+    cli.run("tune .")  # A workspace: a report per checkout, in name order
+    assert cli.succeeded
+    assert stdout_lines(cli) == [
+        "repo:",
+        "  $ git pack-refs --all",
+        "    └ 5 loose refs packed",
+        "  $ git commit-graph write --reachable",
+        "    └ commit-graph written, for 5 refs",
+        "  $ git --version",  # The probe, `update-index --test-untracked-cache` for real
+        "    └ folder mtimes reliable",
+        "  $ git config core.untrackedCache true",
+        "    └ untracked cache on, for 1 files",
+        "repo-seed:",
+        "  $ git --version",
+        "    └ folder mtimes reliable",
+        "  $ git config core.untrackedCache true",
+        "    └ untracked cache on, for 1 files",
+    ]
+    assert not list((git_dir / "refs" / "heads").iterdir())
+    assert (git_dir / "objects" / "info" / "commit-graph").exists()
+    assert repo.run_git("config", "core.untrackedCache") == "true"
+    for branch in ("main", "a", "b", "c"):  # Every branch still there
+        assert repo.has_branch(branch)
+
+    cli.run("repo")
+    assert stdout_lines(cli) == ["main (+3†)"]  # No more `⎈`
+    assert b"UNTR" in (git_dir / "index").read_bytes()  # The untracked cache, built by `status`
+
+    cli.run("tune .")  # Checkouts with nothing to tune: only counted
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["2 checkouts had nothing to tune"]
+
+    # Folder mtimes can't be trusted: the untracked cache gets turned off, the `⎈` goes
+    repo.run_git("config", "--unset", "core.untrackedCache")
+    monkeypatch.setattr(TunePlan, "probe", ("rev-parse", "--verify", "--quiet", "nope"))
+    cli.run("tune repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == [
+        "$ git rev-parse --verify --quiet nope",
+        "  └ folder mtimes unreliable",
+        "$ git config core.untrackedCache false",
+        "  └ untracked cache off",
+    ]
+    assert repo.run_git("config", "core.untrackedCache") == "false"
+
+    cli.run("tune repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["nothing to tune"]
+
+    # A failing command: said, with git's message, and the exit code tells
+    for branch in ("d", "e", "f", "g"):
+        repo.branch(branch)
+
+    lock = git_dir / "packed-refs.lock"
+    lock.touch()
+    cli.run("tune repo")
+    assert cli.failed
+    assert stdout_lines(cli)[:2] == ["$ git pack-refs --all", f"  └ failed: Unable to create '{lock}': File exists"]
