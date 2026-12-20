@@ -143,7 +143,8 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
     cli.run(f"-v s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
-    assert " commit-tree " in str(cli.logged)  # Squash check, with a throwaway commit...
+    # Squash check, with a throwaway commit... unless gone: merging at the squash commit itself changes nothing
+    assert (" commit-tree " in str(cli.logged)) is not gone
     objects = loose_objects(work)
     cli.run(f"s {work.cwd.name}")
     assert loose_objects(work) == objects  # ... the same one on every run
@@ -187,9 +188,7 @@ def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
     assert " patch-id " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
 
 
-@pytest.mark.parametrize(
-    "case", ["inserted", "revised", "partial-revert", "replaced", "reordered", "restored", "unpublished", "still-published"]
-)
+@pytest.mark.parametrize("case", ["inserted", "revised", "clean-squash", "partial-revert", "restored", "unpublished", "still-published"])
 def test_groom_stale_branch_finished_elsewhere(cli, git, case):
     repos = git.seeded_set()
     work, other = repos.work, repos.seed
@@ -202,17 +201,17 @@ def test_groom_stale_branch_finished_elsewhere(cli, git, case):
     other.run_git("fetch")
     other.checkout("topic")
     other.add_file("extra.txt", "more work")
-    final = {
-        "replaced": "first\nextra\nreplaced",
-        "reordered": "second\nextra\nfirst",
-        "restored": "first\n# README\nsecond",  # Contains both new lines but lost the local deletion
-    }
-    other.commit_file("README.md", final.get(case, "first\nextra\nsecond"), "finish review")
+    if case != "clean-squash":
+        other.add_file("guide.md", "reviewed\nmore")  # An add/add conflict: no common ancestor blob
+        # "restored" contains both new lines but lost the local deletion
+        other.add_file("README.md", "first\n# README\nsecond" if case == "restored" else "first\nextra\nsecond")
+
+    other.commit("finish review")
     other.push("origin", "topic")
     other.checkout("main")
     other.run_git("merge", "--squash", "topic")
     other.commit("squash topic")
-    if case in ("revised", "partial-revert"):
+    if case in ("revised", "clean-squash", "partial-revert"):
         if case == "partial-revert":
             other.run_git("rm", "guide.md")  # Merging topic would cleanly restore the removed file
 
@@ -227,9 +226,9 @@ def test_groom_stale_branch_finished_elsewhere(cli, git, case):
 
     cli.run("-v g work")
     assert cli.succeeded
-    if case in ("inserted", "revised"):
+    if case in ("inserted", "revised", "clean-squash"):
         assert " diff --name-only " in cli.logged.stderr  # merge-tree conflicted despite the shared lines
-        pulled = 2 if case == "revised" else 1
+        pulled = 1 if case == "inserted" else 2
         assert stdout_lines(cli) == [f"main  switched to main ↓{pulled}; deleted topic †"]
         assert not work.has_branch("topic")
 

@@ -8,7 +8,7 @@ from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import batched, islice
+from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
@@ -93,31 +93,31 @@ class Absorbed(enum.Enum):
 
 @dataclass(frozen=True)
 class Conflict:
-    """The three blobs of a regular file in a conflicted merge-tree"""
+    """The blobs of a regular file in a conflicted merge-tree, no `fork` when both sides added the file"""
 
     path: str
-    fork: str
+    fork: str | None
     base: str
     topic: str
 
     @classmethod
-    def parse(cls, entries: tuple[str, ...]) -> Conflict | None:
-        """Require all three stages at one path with the same regular file mode"""
-        blobs = []
+    def parse(cls, entries: list[str]) -> Conflict | None:
+        """Require stages 1 to 3 (or 2 and 3, an add/add) at one path, all with the same regular file mode"""
         mode = entries[0].partition(" ")[0]
         path = entries[0].partition("\t")[2]
-        if len(entries) != 3 or mode not in ("100644", "100755") or not path:
-            return None
-
-        for stage, entry in enumerate(entries, 1):
+        stages = {}
+        for entry in entries:
             info, _, name = entry.partition("\t")
             fields = info.split()
-            if name != path or len(fields) != 3 or fields[0] != mode or fields[2] != str(stage):
+            if name != path or len(fields) != 3 or fields[0] != mode or fields[2] in stages:
                 return None
 
-            blobs.append(fields[1])
+            stages[fields[2]] = fields[1]
 
-        return cls(path, *blobs)
+        if mode not in ("100644", "100755") or not path or list(stages) not in (["1", "2", "3"], ["2", "3"]):
+            return None
+
+        return cls(path, stages.get("1"), stages["2"], stages["3"])
 
     def extended(self, git: Git) -> bool:
         """The same edits, with extra lines inserted on the base, even inside a replacement"""
@@ -126,10 +126,16 @@ class Conflict:
         if not stats.ok or stats.stdout.split("\t")[1:2] != ["0"]:
             return False
 
+        if not self.fork:
+            return True  # Both sides added the file: the base has every line of the topic's, in order, and deleted nothing
+
         # Insertions alone could restore something the branch deleted. Check the edits at their original positions.
-        topic = self._hunks(git, self.topic)
-        base = self._hunks(git, self.base)
-        if not topic or topic == base or topic.keys() != base.keys():
+        topic = self._hunks(git, self.fork, self.topic)
+        if not topic:
+            return False
+
+        base = self._hunks(git, self.fork, self.base)
+        if topic == base or topic.keys() != base.keys():
             return False
 
         for region, lines in topic.items():
@@ -141,9 +147,10 @@ class Conflict:
 
         return True
 
-    def _hunks(self, git: Git, tip: str) -> dict[str, list[str]]:
-        """Added lines keyed by the exact range removed from the common ancestor, including zero-length ranges"""
-        run = git.run("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "--inter-hunk-context=0", self.fork, tip)
+    @staticmethod
+    def _hunks(git: Git, fork: str, tip: str) -> dict[str, list[str]]:
+        """Added lines keyed by the exact range removed from `fork`, including zero-length ranges"""
+        run = git.run("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "--inter-hunk-context=0", fork, tip)
         hunks: dict[str, list[str]] = {}
         if run.ok:
             for chunk in run.stdout.split("\n@@ -")[1:]:
@@ -207,29 +214,30 @@ class Cleanup:
             return None
 
         # A stale local tip: another checkout may have added lines before squashing and deleting the upstream.
-        conflicts = self._conflicts(self.base.tree, run.lines) if gone else []
-        if conflicts and all(c.extended(self.git) for c in conflicts):
+        conflicts = self._conflicts(self.base.tree, run) if gone else None
+        if conflicts is not None and all(c.extended(self.git) for c in conflicts):
             return Absorbed.SQUASHED
 
         # The base may have changed the same lines since. Retry the insertion check in history only if
         # merging today would change nothing outside the conflicts (in particular, undo no clean revert).
-        return self._landed(ref, retry_extensions=bool(conflicts))
+        return self._landed(ref, retry_extensions=conflicts is not None)
 
-    def _conflicts(self, base: str, merge: list[str]) -> list[Conflict]:
-        """Regular file conflicts, only when nothing else in the merge changes this base"""
-        if len(merge) < 4:
-            return []
+    def _conflicts(self, base: str, merge: GitRun) -> list[Conflict] | None:
+        """Regular file conflicts of `merge` into `base` (none for a clean one), None if anything else changes `base`"""
+        if merge.exit_code not in (0, 1) or not merge.lines:
+            return None
 
+        tree, *entries = merge.lines
         conflicts = {}
-        for entries in batched(merge[1:], 3, strict=False):
-            conflict = Conflict.parse(entries)
-            if not conflict or conflict.path in conflicts:
-                return []
+        for path, group in groupby(entries, key=lambda entry: entry.partition("\t")[2]):
+            conflict = Conflict.parse(list(group))
+            if not conflict or path in conflicts:
+                return None
 
-            conflicts[conflict.path] = conflict
+            conflicts[path] = conflict
 
-        diff = self.git.run("diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, merge[0])
-        return list(conflicts.values()) if diff.ok and set(diff.lines) == conflicts.keys() else []
+        diff = self.git.run("diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, tree)
+        return list(conflicts.values()) if diff.ok and set(diff.lines) == conflicts.keys() else None
 
     def _landed(self, ref: Ref, *, retry_extensions: bool) -> Absorbed | None:
         """`ref`'s commits each have an equivalent on the base (rebased, cherry-picked), or all of them as one commit
@@ -260,13 +268,9 @@ class Cleanup:
             earlier = (oid for oid, files in candidates.items() if oid != self.base.oid and paths <= files)
             for oid in islice(earlier, self.max_squash_candidates):
                 merge = self.git.run("merge-tree", "--write-tree", "--no-messages", oid, ref.oid)
-                if merge.exit_code not in (0, 1):
-                    return None
-
-                if merge.exit_code == 1:
-                    conflicts = self._conflicts(oid, merge.lines)
-                    if conflicts and all(c.extended(self.git) for c in conflicts):
-                        return Absorbed.SQUASHED
+                conflicts = self._conflicts(oid, merge)  # A clean merge must leave that commit's tree as it is
+                if conflicts is not None and all(c.extended(self.git) for c in conflicts):
+                    return Absorbed.SQUASHED
 
         if len(commits) < 2:  # A single commit was just compared on its own
             return None
