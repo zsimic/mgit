@@ -89,8 +89,9 @@ Each takes a folder: one repo, or a folder full of them (the current directory b
 | `main`     | `m` | check out the default branch, whatever it's called           |
 | `legend`   | `l` | every symbol and color, explained                            |
 
-The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`. Add `-v` to see each git
-command run.
+The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`. Add `-v` for a summary
+of the git commands run, and how long they took: each one is listed too on a single checkout, on a
+workspace with `-vv`.
 
 
 ## Keeping it

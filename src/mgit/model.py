@@ -167,7 +167,7 @@ class Cleanup:
     """Which refs are absorbed into `base`: cached per commit and eligibility for the stale branch check"""
 
     def __init__(self, git: Git, base: Ref):
-        self.git = git
+        self.git = git.lossless()  # Patches and paths compared byte for byte: `�` for two different bytes would match
         self.base = base
         self._verdicts: dict[tuple[str, bool], Absorbed | None] = {}
 
@@ -188,15 +188,6 @@ class Cleanup:
 
         return self._verdicts[key]
 
-    # Fixed identity and dates: the throwaway commit of the squash check is the same object on every run
-    squash_env: ClassVar[dict[str, str]] = {
-        "GIT_AUTHOR_NAME": "mgit",
-        "GIT_AUTHOR_EMAIL": "mgit@localhost",
-        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00+0000",
-        "GIT_COMMITTER_NAME": "mgit",
-        "GIT_COMMITTER_EMAIL": "mgit@localhost",
-        "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+0000",
-    }
     literal: ClassVar[dict[str, str]] = {"GIT_LITERAL_PATHSPECS": "1"}  # Paths are paths, not patterns
     max_paths: ClassVar[int] = 1000  # Past this many, compare with every base commit: a command line has its limits
     max_squash_candidates: ClassVar[int] = 8  # Bound merge-tree calls for a branch touching one frequently edited file
@@ -254,16 +245,28 @@ class Cleanup:
 
         pathspec = ("--", *sorted(paths)) if len(paths) <= self.max_paths else ()
         candidates = self._files(f"{ref.refname}..{self.base.refname}", *pathspec)
+        candidate_sets = set(candidates.values())
+        # Patch-ids only where one may match: a commit's equivalent touches the same files. Every commit needs one
+        # for the per-commit check, the squash diff is read only if a base commit touches no file the branch didn't.
+        per_commit = list(commits) if set(commits.values()) <= candidate_sets else []
+        squash_files, squash = (None, "")
+        if len(commits) > 1 and any(files <= paths for files in candidate_sets):  # A single commit is its own squash
+            squash_files, squash = self._squash(ref)
+            if squash_files not in candidate_sets:
+                squash = ""
 
-        def landed(*file_sets: frozenset[str]) -> set[str]:
-            """Patch-ids of the base commits touching exactly one of `file_sets`"""
-            return set(self._patch_ids(*(commit for commit, files in candidates.items() if files in file_sets)).values())
-
-        patch_ids = self._patch_ids(*commits)
-        if patch_ids and set(patch_ids.values()) <= landed(*set(commits.values())):
+        wanted = {commits[commit] for commit in per_commit} | ({squash_files} if squash else set())
+        matching = [commit for commit, files in candidates.items() if files in wanted]
+        patch_ids = self._patch_ids(*per_commit, *matching, squash=squash) if matching else {}
+        landed = {patch_ids[commit] for commit in matching if commit in patch_ids}
+        own = {patch_ids[commit] for commit in per_commit if commit in patch_ids}
+        if own and own <= landed:
             return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
 
-        if retry_extensions and patch_ids:
+        if patch_ids.get(self.squash_key) in landed:
+            return Absorbed.SQUASHED  # All of them as one commit
+
+        if retry_extensions:
             # A squash finished elsewhere can touch extra files. Test the whole branch at one candidate at a time.
             earlier = (oid for oid, files in candidates.items() if oid != self.base.oid and paths <= files)
             for oid in islice(earlier, self.max_squash_candidates):
@@ -272,19 +275,18 @@ class Cleanup:
                 if conflicts is not None and all(c.extended(self.git) for c in conflicts):
                     return Absorbed.SQUASHED
 
-        if len(commits) < 2:  # A single commit was just compared on its own
-            return None
-
-        fork = self.git.run("merge-base", self.base.refname, ref.refname)
-        if fork.ok:
-            message = "mgit squash check"
-            squashed = self.git.run("commit-tree", ref.tree, "-p", fork.output, "-m", message, env=self.squash_env)
-            if squashed.ok:
-                files = self._files("-1", squashed.output).get(squashed.output)
-                if files and set(self._patch_ids(squashed.output).values()) & landed(files):
-                    return Absorbed.SQUASHED
-
         return None
+
+    # Text diffs only, whatever the git config: patch-ids must come from what the commits change, never from a filter
+    plain_diff: ClassVar[tuple[str, ...]] = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index")
+    squash_key: ClassVar[str] = "squash"  # The patch-id of `_squash()`'s patch, in `_patch_ids()`
+
+    def _squash(self, ref: Ref) -> tuple[frozenset[str] | None, str]:
+        """Files changed by `ref` since its fork point from the base, and the patch, as one squash commit would have it"""
+        # `--raw` lists the files first, quoted as `_files()` does: `git patch-id` skips those lines
+        run = self.git.run("-c", "core.quotePath=false", "diff", *self.plain_diff, "--raw", "-p", f"{self.base.refname}...{ref.refname}")
+        files = frozenset(line.partition("\t")[2] for line in run.lines if line.startswith(":")) if run.ok else None
+        return (files, run.stdout) if files else (None, "")
 
     def _files(self, *args: str) -> dict[str, frozenset[str]]:
         """Files touched by each commit `git log <args>` lists, merges skipped: all of them, even with a pathspec"""
@@ -299,15 +301,20 @@ class Cleanup:
 
         return result
 
-    def _patch_ids(self, *commits: str) -> dict[str, str]:
-        """Patch-id of each of `commits`, by commit"""
+    def _patch_ids(self, *commits: str, squash: str = "") -> dict[str, str]:
+        """Patch-id of each of `commits`, by commit, and of `squash` (a patch of no commit) as `squash_key`: one run"""
         if not commits:
             return {}
 
         # `--full-index`: binary changes get their patch-id from the blob ids on the `index` line, never abbreviated
-        log = self.git.run("log", "--no-walk=unsorted", "--no-renames", "--full-index", "-p", "--format=commit %H", *commits)
-        ids = self.git.run("patch-id", "--stable", input=log.stdout) if log.ok else log
-        return {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
+        log = self.git.run("log", "--no-walk=unsorted", *self.plain_diff, "-p", "--format=commit %H", *commits)
+        ids = self.git.run("patch-id", "--stable", input=squash + log.stdout) if log.ok else log
+        result = {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
+        squash_id = result.pop("0" * len(commits[0]), None)  # `squash` went first: no `commit` line, the null oid
+        if squash_id:
+            result[self.squash_key] = squash_id
+
+        return result
 
 
 class Rewrite(enum.Enum):

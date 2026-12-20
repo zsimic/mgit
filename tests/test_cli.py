@@ -17,6 +17,12 @@ def git_calls(cli) -> list[str]:
     return [line.split(" ", 4)[4] for line in str(cli.logged.stderr).splitlines() if line.startswith("DEBUG git -C ")]
 
 
+def git_summary(cli) -> dict[str, int]:
+    """Calls per git subcommand, from the summary `-v` shows at the end"""
+    rows = (line.split() for line in str(cli.logged.stderr).splitlines() if line.startswith("  "))
+    return {row[0]: int(row[1].removesuffix("x")) for row in rows if len(row) > 1 and row[1].endswith("x")}
+
+
 def make_fetched(repo, hours_ago=0.0):
     """Give `repo` a `FETCH_HEAD`, dated `hours_ago`"""
     repo.run_git("fetch")
@@ -112,6 +118,17 @@ def test_status_single(cli, git):
     assert cli.failed
     assert "repo/sub: no git checkouts" in cli.logged.stderr
 
+    # Too many files of one kind: not listed, the others still are
+    for i in range(1000):
+        (repo.cwd / f"file{i}.txt").touch()
+
+    cli.run(str(repo.cwd))
+    assert stdout_lines(cli) == ["main  Δ1 ?1,001", " Δ README.md", " ⋯✂︎⋯ ?1,001 not shown"]
+
+    repo.run_git("checkout", "README.md")  # Then nothing is listed: no counts to repeat
+    cli.run(str(repo.cwd))
+    assert stdout_lines(cli) == ["main  ?1,001", " ⋯✂︎⋯ changeset too big to show"]
+
 
 def test_status_branches_and_age(cli, git):
     repo = git.seeded("repo")
@@ -149,6 +166,8 @@ def test_verbose(cli, git):
     assert cli.succeeded
     assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "for-each-ref", "status"]
     assert git_calls(cli)[1].startswith("for-each-ref --merged=refs/remotes/origin/main ")
+    assert "git: 3 calls, " in cli.logged.stderr  # Then a summary, per subcommand
+    assert git_summary(cli) == {"for-each-ref": 2, "status": 1}
 
     cli.run("-v b repo")
     assert cli.succeeded
@@ -212,7 +231,14 @@ def test_branches_workspace_and_unborn(cli, git):
         "  main       Initial commit",
         "  topic  ↑1  topic work",
     ]
-    assert "symbolic-ref --short HEAD" in git_calls(cli)  # Unborn branch
+    # On a workspace, `-v` only summarizes: a line per git command would drown it
+    assert not git_calls(cli)
+    assert " calls in 2 checkouts, " in cli.logged.stderr
+    assert git_summary(cli)["symbolic-ref"] == 1  # Unborn branch
+
+    cli.run("-vv branches workspace")
+    assert cli.succeeded
+    assert "symbolic-ref --short HEAD" in git_calls(cli)
 
 
 def test_color_option(cli, git, monkeypatch):

@@ -11,6 +11,9 @@ import signal
 import subprocess
 import sys
 import threading
+import time
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
@@ -147,8 +150,89 @@ class GitRun:
         return self
 
 
+@dataclass(frozen=True)
+class GitCall:
+    """One git command run: its subcommand, in which checkout, for how long, and whether it succeeded"""
+
+    command: str
+    path: Path
+    seconds: float
+    ok: bool
+
+    @staticmethod
+    def subcommand(args: tuple[str, ...]) -> str:
+        """`log` for `-c core.quotePath=false log ...`: the options before the subcommand skipped, with their values"""
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in ("-c", "-C") else 1
+
+        return args[i] if i < len(args) else "?"
+
+
+@dataclass(frozen=True)
+class GitBucket:
+    """The runs of one git subcommand"""
+
+    command: str
+    calls: list[GitCall]
+
+    @property
+    def seconds(self) -> float:
+        return sum(call.seconds for call in self.calls)
+
+    @property
+    def slowest(self) -> GitCall:
+        return max(self.calls, key=lambda call: call.seconds)
+
+    @property
+    def nonzero(self) -> int:
+        """Runs exiting non-zero: not always a failure, `merge-tree` says "conflicts" that way"""
+        return sum(not call.ok for call in self.calls)
+
+
+class GitStats:
+    """Every git command run while it is `Git.stats` (with `-v`), for the summary shown at the end"""
+
+    def __init__(self):
+        self.started = time.perf_counter()
+        self.calls: list[GitCall] = []
+        self._lock = threading.Lock()  # Workspace checkouts run git from worker threads
+
+    def __repr__(self):
+        return f"GitStats({len(self.calls)} calls)"
+
+    def add(self, call: GitCall):
+        with self._lock:
+            self.calls.append(call)
+
+    @property
+    def wall(self) -> float:
+        """Seconds since this started: less than the time spent in git when checkouts run in parallel"""
+        return time.perf_counter() - self.started
+
+    @property
+    def seconds(self) -> float:
+        return sum(call.seconds for call in self.calls)
+
+    def buckets(self) -> list[GitBucket]:
+        """Calls per subcommand, the one git spent the most time on first"""
+        calls = defaultdict(list)
+        for call in self.calls:
+            calls[call.command].append(call)
+
+        return sorted((GitBucket(command, runs) for command, runs in calls.items()), key=lambda b: -b.seconds)
+
+    def checkouts(self) -> list[tuple[Path, float]]:
+        """Time spent in git per checkout, the slowest first"""
+        seconds: dict[Path, float] = defaultdict(float)
+        for call in self.calls:
+            seconds[call.path] += call.seconds
+
+        return sorted(seconds.items(), key=lambda item: -item[1])
+
+
 class Git:
-    """Runs git commands in one checkout, logging each run at debug level (shown with `-v`)
+    """Runs git commands in one checkout, logging each run at debug level (shown with `-v`), timed in `stats`
 
     git never prompts (docs/running-git.md): no terminal, no askpass helper, nothing on stdin. A run that wanted to ask
     raises `GitPrompted`. ssh agents and git credential helpers work as usual.
@@ -156,12 +240,18 @@ class Git:
 
     _running: ClassVar[set[subprocess.Popen[str]]] = set()  # Across threads, see `interrupt_all()`
     _lock: ClassVar[threading.Lock] = threading.Lock()
+    stats: ClassVar[GitStats | None] = None  # Set by `main()` with `-v`
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, errors: str = "replace"):
         self.path = path
+        self.errors = errors  # Bytes that aren't UTF-8 (a Latin-1 file in a patch): shown as `�` by default, never a crash
 
     def __repr__(self):
         return f"Git({short_path(self.path)})"
+
+    def lossless(self) -> Git:
+        """Same checkout, output decoded so it encodes back to the exact bytes git gave: for comparing, or piping back in"""
+        return Git(self.path, errors="surrogateescape")
 
     @staticmethod
     def env() -> dict[str, str]:
@@ -175,6 +265,7 @@ class Git:
     def run(self, *args: str, env: dict[str, str] | None = None, input: str | None = None) -> GitRun:  # noqa: A002
         """Run git with `args` (and `env` on top of ours, `input` on stdin), failures are returned for the caller to report"""
         LOG.debug("git -C %s %s", short_path(self.path), " ".join(args))
+        started = time.perf_counter()
         cmd = [git_executable(), "-C", str(self.path), *args]
         # A new session has no controlling terminal: ssh can't ask for anything either
         popen = subprocess.Popen(  # noqa: S603
@@ -183,6 +274,7 @@ class Git:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors=self.errors,
             env={**self.env(), **(env or {})},
             start_new_session=True,
         )
@@ -195,6 +287,9 @@ class Git:
                 raise
 
         run = GitRun(args, proc.returncode, stdout, stderr)
+        if self.stats:
+            self.stats.add(GitCall(GitCall.subcommand(args), self.path, time.perf_counter() - started, run.ok))
+
         if run.prompted:
             raise GitPrompted(run, self.path)
 

@@ -29,7 +29,11 @@ terminal wins: check changes there, not only in tests.
 ## Layouts
 
 - **One checkout** (`checkout_status()`): the status line, the pending files with the same symbols,
-  then each problem in full (git's whole message).
+  then each problem in full (git's whole message). The files are an overview, not `git status`: a
+  kind of change with more than `MAX_FILES` files isn't listed at all, a dim `⋯✂︎⋯ -12,579 not shown`
+  says so after the files that are, the counts in their colors. With none listed, it's just
+  `⋯✂︎⋯ changeset too big to show`: the status line has the counts. Every count gets thousands
+  separators: changes, `↑`/`↓`, etc.
 - **A workspace** (`workspace_table()`): a borderless table, one row per checkout, each kind of
   marker in a right-aligned column of its own so they line up. The `†` replaces the sync (a
   groomable branch has nothing left to sync). When too wide, `WorkspaceTable` (sized at render
@@ -39,7 +43,7 @@ terminal wins: check changes there, not only in tests.
   spaces. On an interactive terminal (`WorkspaceProgress`), a `rich` `Live` shows the table while
   checkouts are looked at: every name from the start, a dim spinner in the branch column until its
   row is done. It is erased at the end and the final table printed, so scrollback holds what a
-  pipe gets. Not with `-v` (its stderr lines would garble it), nor on a pipe colored with
+  pipe gets. Not with `-vv` (its stderr lines would garble it), nor on a pipe colored with
   `--color always`: `render.console()` ties `is_interactive` to a real tty. Taller than the
   terminal, it shows the rows that fit.
 - **Branch list** (`branch_table()`): pending changes on the `HEAD` row, only the subject gets

@@ -41,8 +41,25 @@ saying why, for a workspace row ("Permission denied (publickey)"): it skips git'
 not read from remote repository", "failed to push some refs" and the like (`GitRun.noise`), and
 falls back to the first meaningful line. `rich` cuts it to the row's width, no character cap.
 
+## Decoding
+
+Output that isn't UTF-8 (a Latin-1 file in a patch, a commit subject) never stops mgit: `Git`
+decodes it with `errors="replace"`, shown as `�`. `Cleanup` reads with `Git.lossless()` instead
+(`surrogateescape`): it compares patches and paths, and pipes patches back into `git patch-id`,
+where `�` standing for two different bytes would make them match. The squash, rebase and partial
+groom tests commit Latin-1 content.
+
 ## `-v`
 
-Logs each run as `DEBUG git -C <path> <args>` on stderr, with stdlib `logging` and a plain handler
+Ends with a summary on stderr (`render.git_summary()`): calls and time spent per git subcommand,
+the most time first, the slowest call of each, and on a workspace the time it took overall
+(`wall`) and its slowest checkouts. `Git.run()` times every run into `Git.stats`, a `GitStats`
+set by `main()`, behind a lock: workspace checkouts run git from worker threads. A bucket is the
+subcommand alone (`GitCall.subcommand()` skips `-c key=value`), so `log` covers several reads.
+Exiting non-zero shows as such, not as a failure: `merge-tree` reports conflicts that way.
+
+On one checkout, `-v` also logs each run, before it starts (a hanging one shows), as
+`DEBUG git -C <path> <args>` on stderr, with stdlib `logging` and a plain handler
 (`cli.setup_logging()`). Not `RichHandler`: it wraps long lines at the terminal width, which breaks
-grepping them, and counting them in tests (`git_calls()` in `tests/test_cli.py`).
+grepping them, and counting them in tests (`git_calls()` in `tests/test_cli.py`). On a workspace,
+those lines would drown the output and keep the live table off: only `-vv` shows them there.

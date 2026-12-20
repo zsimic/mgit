@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from mgit import render
-from mgit.git import LOG, MgitError
+from mgit.git import Git, GitStats, LOG, MgitError
 from mgit.model import Checkout, find_target, GroomPlan, Report
 
 if TYPE_CHECKING:
@@ -30,6 +30,7 @@ class CliCommand(ABC):
     """API for all CLI commands."""
 
     short_name: str | None = None
+    verbosity = 0  # How many `-v`: set by `main()`
 
     @classmethod
     def command_name(cls) -> str:
@@ -80,6 +81,9 @@ class FolderTargetCommand(CliCommand, ABC):
 
         if self.single_only:
             raise MgitError(f"{self.command_name()} only supports one git checkout")
+
+        if self.verbosity == 1:
+            LOG.setLevel(logging.INFO)  # A line per git command run would drown a workspace: `-vv` for those, the summary tells
 
         return self.run_multi(console, target)
 
@@ -262,8 +266,10 @@ class CommandHelpFormatter(argparse.HelpFormatter):
 
 def add_global_arguments(parser: argparse.ArgumentParser, with_defaults: bool):
     """Options accepted before the command, and after it: there without defaults, not to override those given before it"""
-    verbose, color = (False, "auto") if with_defaults else (argparse.SUPPRESS, argparse.SUPPRESS)
-    parser.add_argument("-v", "--verbose", action="store_true", default=verbose, help="Show each git command run.")
+    verbose, color = (0, "auto") if with_defaults else (argparse.SUPPRESS, argparse.SUPPRESS)
+    parser.add_argument(
+        "-v", "--verbose", action="count", default=verbose, help="Summarize the git commands run, list each for one checkout (-vv: always)."
+    )
     parser.add_argument("--color", choices=("auto", "always", "never"), default=color, help="Control ANSI color output.")
     parser.add_argument(
         "--no-color", action="store_const", const="never", dest="color", default=argparse.SUPPRESS, help="Same as `--color never`."
@@ -295,7 +301,7 @@ def split_global_args(args: list[str]) -> tuple[list[str], list[str]]:
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg in {"--help", "-v", "--verbose", "--version", "--no-color"}:
+        if arg in {"--help", "-v", "-vv", "--verbose", "--version", "--no-color"}:
             global_args.append(arg)
             i += 1
             continue
@@ -342,7 +348,9 @@ def normalized_cli_args(args: list[str]) -> list[str]:
 
 
 def setup_logging(verbose: bool):
-    """`-v` shows each git command run (docs/running-git.md), on stderr: plain lines, never wrapped, easy to grep"""
+    """`-v` shows each git command run (docs/running-git.md), on stderr: plain lines, never wrapped, easy to grep
+    A workspace shows them only with `-vv` (`FolderTargetCommand.run()`)
+    """
     for handler in list(LOG.handlers):
         LOG.removeHandler(handler)
 
@@ -374,7 +382,9 @@ def main():
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
     command = namespace.command_type.from_namespace(namespace)
     color = None if namespace.color == "auto" else namespace.color == "always"
-    setup_logging(namespace.verbose)
+    setup_logging(namespace.verbose > 0)
+    command.verbosity = namespace.verbose
+    stats = Git.stats = GitStats() if namespace.verbose else None
     try:
         if not command.run(render.console(color)):
             sys.exit(1)
@@ -382,3 +392,8 @@ def main():
     except MgitError as e:
         render.console(color, stderr=True).print(Text(e.message, style=render.Style.problem))
         sys.exit(e.exit_code)
+
+    finally:
+        Git.stats = None
+        if stats and stats.calls:  # Last on stderr, after any error
+            render.console(color, stderr=True).print(render.git_summary(stats))

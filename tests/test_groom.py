@@ -109,8 +109,11 @@ def test_groom_deletes_cleanable_current_remote_branch(cli, git, squash):
 def make_absorbed_branch_that_main_changed_since(work, how, gone=False):
     """Branch `topic`, 2 commits, landed on main `how`, then main changed the same lines: `merge-tree` conflicts"""
     work.checkout("-b", "topic")
-    work.commit_file("topic.txt", "first", "topic 1")
-    work.commit_file("topic.txt", "second", "topic 2")
+    for index, word in enumerate(("first", "second"), 1):
+        (work.cwd / "topic.txt").write_bytes(f"{word} café\n".encode("latin-1"))  # Not UTF-8: patches are read as bytes
+        work.add("topic.txt")
+        work.commit(f"topic {index}")
+
     work.push("-u", "origin", "topic")
     work.checkout("main")
     if how == "squash":
@@ -131,10 +134,6 @@ def make_absorbed_branch_that_main_changed_since(work, how, gone=False):
     work.checkout("topic")
 
 
-def loose_objects(work) -> str:
-    return work.run_git("count-objects").split(",")[0]
-
-
 @pytest.mark.parametrize("gone", [False, True])
 def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
     work = git.seeded(f"work-{gone}")
@@ -143,11 +142,10 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
     cli.run(f"-v s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
-    # Squash check, with a throwaway commit... unless gone: merging at the squash commit itself changes nothing
-    assert (" commit-tree " in str(cli.logged)) is not gone
-    objects = loose_objects(work)
-    cli.run(f"s {work.cwd.name}")
-    assert loose_objects(work) == objects  # ... the same one on every run
+    # Squash check: the branch's changes since its fork point, as one patch, all patch-ids in one run
+    assert "refs/remotes/origin/main...refs/heads/topic" in cli.logged.stderr
+    assert cli.logged.stderr.contents().count(" patch-id --stable") == 1
+    assert cli.logged.stderr.contents().count(" merge-tree --write-tree") == 1  # Found before any retry at earlier commits
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
@@ -165,7 +163,7 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]
     assert " patch-id " in str(cli.logged)  # Recognized by patch-ids, not by `--merged`
-    assert " commit-tree " not in str(cli.logged)  # Each commit has its equivalent: no squash check needed
+    assert cli.logged.stderr.contents().count(" patch-id --stable") == 1  # Each commit has its equivalent
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded

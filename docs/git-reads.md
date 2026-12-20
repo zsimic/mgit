@@ -16,9 +16,8 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git for-each-ref --merged=<base>` | `Cleanup` | first cleanup verdict asked |
 | `git merge-tree --write-tree` | `Cleanup` | each branch (or upstream) tip not listed by `--merged`, when asked about |
 | `git diff --name-only`, then blob diffs | `Cleanup`, `Conflict` | conflicts on a local branch whose upstream on `origin` is gone, with a remote base |
-| `git log --name-only` (twice), `git log -p` + `git patch-id` | `Cleanup` | conflicts still unresolved after the above: the per-commit check |
+| `git log --name-only` (twice), `git diff --raw -p <base>...<ref>`, `git log -p` + one `git patch-id` | `Cleanup` | conflicts still unresolved after the above: the per-commit and squash checks (no `diff` for a single commit) |
 | `git merge-tree` at earlier base commits, then the same diffs | `Cleanup`, `Conflict` | then, for a gone upstream as above: up to `max_squash_candidates` of them |
-| `git merge-base`, `git commit-tree`, `git log -p` + `git patch-id` | `Cleanup` | then, for one with more than one commit of its own (per the first `git log`): the squash check |
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
 | `git log --left-right <branch>...<upstream>`, author, dates, parents | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
 | `git rev-list --count <before>..<after>` | `Pulled` note | after a pull that moved `HEAD`, for `pulled ↓3` (or `switched to main ↓3`) |
@@ -29,8 +28,12 @@ Every read happens on first access to the class it feeds, and its result lives a
   `mgit b` shows no distance from the base. It is not used instead of `--merged` for that reason.
 - `status -z` gives paths as they are (no quoting, spaces kept), and a rename's origin as an entry
   of its own: each entry type is split into its known number of fields.
-- The squash check's throwaway commit has fixed author, committer and dates
-  (`Cleanup.squash_env`): the same object on every run, not a new dangling one each time.
+- The squash check writes nothing: `git diff <base>...<ref>` is the patch a squash commit would
+  have (diffed from the fork point, as `git merge-base` would pick it), and gets the same patch-id.
+  Its `--raw` lines name the files, quoted like `git log --name-only`'s, and `git patch-id` skips
+  them. The patch goes first into the one `git patch-id` run, which then gives it the null oid.
+- Patch reads pass `--no-ext-diff --no-textconv --no-color` (`Cleanup.plain_diff`): a diff driver,
+  text filter or forced color in the user's config would change the patches, and their patch-ids.
 
 ## A squash finished in another checkout
 
@@ -49,18 +52,24 @@ files, `Cleanup._landed` repeats the check at earlier base commits touching ever
 touched: a clean merge there must leave that commit's tree as it is, a conflicted one must pass the
 same check. The branch's work must be in that one commit's tree, which need not be the commit that
 brought it. Only the first eight matches in `git log` order are tried (`max_squash_candidates`), to
-bound the cost for a branch touching a busy file. This also finds the squash of an up-to-date
-branch in two calls, before the squash check below would take four.
+bound the cost for a branch touching a busy file. It comes last: the squash check below is
+already paid for by then.
 
 ## Patch-ids without `git cherry`
 
 The per-commit patch-id check in `Cleanup._landed()` answers what `git cherry <base> <ref>` would,
 faster. `git cherry` computes a patch-id for every base commit the branch doesn't have: 28,469 for
-a branch forked 19 months ago in a large repo, 2.5 s, run twice by the squash check. An
-equivalent commit touches exactly the same files, so `_landed()` lists the files of the base commits touching any of the branch's
-(`--full-diff --name-only`, cheap: no diff content), and computes patch-ids only for those whose
-file set matches. Only listing them was not enough: 198 commits there touched some of the same
-files, giant ones included, 64 MB of patches, 4.5 s. Now 0.6 s, same verdicts on 90 checkouts.
+a branch forked 19 months ago in a large repo, 2.5 s. An equivalent commit touches exactly the same
+files, so `_landed()` lists the files of the base commits touching any of the branch's
+(`--full-diff --name-only`, cheap: no diff content), and computes patch-ids only where one may
+match. The per-commit check needs every branch commit to find a base commit with its file set,
+else none of the branch's patches are read. The squash diff is read only when a base commit
+touches nothing outside the branch's files, its patch-id computed only when one has the squash's
+exact file set. One `git log -p` and one `git patch-id` cover what's left; often nothing is, and
+neither runs. Only listing them was not enough: 198 commits there touched some of the same files,
+giant ones included, 64 MB of patches, 4.5 s. Now 0.6 s, same verdicts on 90 checkouts. And a
+branch adding 11,521 files in one commit, then removing them in another, piped 226 MB of patches
+through for nothing: 4.8 s, then a crash on a Latin-1 byte. Now 0.1 s, and no file set matches.
 Binary changes are safe: `git patch-id` hashes the blob ids on the `index` line
 (`test_groom_keeps_branch_with_another_binary_change`).
 

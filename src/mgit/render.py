@@ -19,10 +19,11 @@ from rich.text import Text
 from mgit.model import Change, Deleted, Pulled, Rewrite, Stage
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Collection, Generator
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
+    from mgit.git import GitStats
     from mgit.model import Branch, MgitError, Note, Report, Snapshot, Worktree
 
 DAY = 24 * 60 * 60
@@ -48,6 +49,8 @@ class Style:
     behind = "turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
     note = "dim"
     problem = "red"
+    git_command = "cyan"  # `-v` summary: a git subcommand
+    slow = "dark_orange"  # `-v` summary: a second or more spent in git
     # Fetch or commit age: slightly dim, a notch above `dim` (terminals have one dim level: fixed colors instead)
     age = "grey62"  # Gray while fresh (under 12h), #9e9e9e
     older_age = "dark_goldenrod"  # Stale: past 12h, #af8700, `orange3`'s hue, muted
@@ -153,11 +156,11 @@ def sync_text(ahead: int = 0, behind: int = 0, gone: bool = False, sep: str = " 
     parts = []
     if ahead:
         local_superseded = rewrite and rewrite.local_superseded
-        parts.append(Text(f"↑{ahead}", style=Style.superseded if local_superseded else Style.ahead))
+        parts.append(Text(f"↑{ahead:,}", style=Style.superseded if local_superseded else Style.ahead))
 
     if behind:
         upstream_superseded = rewrite and rewrite.upstream_superseded
-        parts.append(Text(f"↓{behind}", style=Style.superseded if upstream_superseded else Style.behind))
+        parts.append(Text(f"↓{behind:,}", style=Style.superseded if upstream_superseded else Style.behind))
 
     return Text(sep).join(parts)
 
@@ -176,10 +179,10 @@ def branch_style(branch: Branch | None) -> str:
     return Style.local
 
 
-def changes_text(worktree: Worktree) -> Text:
-    """Pending changes counted by kind: `+1 Δ2 ?1`, empty when clean"""
-    counts = worktree.counts
-    return Text(" ").join(Text(f"{Style.changes[kind][0]}{n}", style=Style.changes[kind][1]) for kind, n in counts.items())
+def changes_text(worktree: Worktree, kinds: Collection[Change] = tuple(Change)) -> Text:
+    """Pending changes counted by kind (only `kinds`): `+1 Δ2 ?1,024`, empty when clean"""
+    counts = {kind: n for kind, n in worktree.counts.items() if kind in kinds}
+    return Text(" ").join(Text(f"{Style.changes[kind][0]}{n:,}", style=Style.changes[kind][1]) for kind, n in counts.items())
 
 
 def branch_mark(branch: Branch | None) -> Text:
@@ -246,7 +249,7 @@ class StatusLine:
         if not others:
             return Text()
 
-        text = Text().append(f"+{len(others)}", style=Style.note)  # Styled span: the `†` keeps its own color
+        text = Text().append(f"+{len(others):,}", style=Style.note)  # Styled span: the `†` keeps its own color
         if any(b.cleanup for b in others):
             text.append(Style.cleanable_symbol, style=Style.cleanable)
 
@@ -299,7 +302,7 @@ class StatusLine:
             style = f"{branch_style(self.snapshot.refs.branch(note.switched_to))} {Style.note}"
             text.append(note.switched_to, style=style).append(" ")
 
-        return text.append(f"↓{note.commits or '-'}", style=Style.behind)
+        return text.append(f"↓{note.commits:,}" if note.commits else "↓-", style=Style.behind)
 
     @property
     def problems(self) -> Text:
@@ -324,12 +327,21 @@ class StatusLine:
         return Text("  ").join(segment for segment in segments if segment)
 
 
+MAX_FILES = 30  # Files listed per kind of change, at most: an overview, `git status` lists them all
+
+
 def file_lines(snapshot: Snapshot, indent: str = " ") -> list[Text]:
     """Pending changes, one per line: `Δ README.md`, the symbol of their kind (as counted on the status line),
     colored by stage like git does: green staged, red not staged, yellow partially staged
+
+    A kind with more than `MAX_FILES` files isn't listed at all (a line says so): thousands would flood the terminal.
     """
     result = []
+    cut = {kind for kind, count in snapshot.worktree.counts.items() if count > MAX_FILES}
     for change in snapshot.worktree.changes:
+        if change.kind in cut:
+            continue
+
         symbol, color = Style.changes[change.kind]
         stage = change.stage
         line = Text(indent).append(symbol, style=Style.stages[stage] if stage else color).append(" ")
@@ -338,6 +350,13 @@ def file_lines(snapshot: Snapshot, indent: str = " ") -> list[Text]:
 
         line.append(change.path)
         result.append(line)
+
+    if cut and not result:  # Nothing listed: the status line already has every count
+        result.append(Text(f"{indent}⋯✂︎⋯ changeset too big to show", style=Style.note))
+
+    elif cut:  # `⋯✂︎⋯ -167,579 not shown`: dim, the counts in the colors of their kind
+        line = Text().append(f"{indent}⋯✂︎⋯ ", style=Style.note).append_text(changes_text(snapshot.worktree, cut))
+        result.append(line.append(" not shown", style=Style.note))
 
     return result
 
@@ -520,3 +539,47 @@ class BranchRow:
             return Text().append(branch.refs.default_branch, style=Style.note).append(" ").append_text(sync)
 
         return sync
+
+
+def elapsed(seconds: float) -> Text:
+    """Time spent in git: dim under 100 ms, orange from a second on"""
+    text = f"{seconds * 1000:.0f} ms" if seconds < 1 else f"{seconds:.1f} s" if seconds < 10 else f"{seconds:.0f} s"
+    return Text(text, style=Style.note if seconds < 0.1 else Style.slow if seconds >= 1 else "")
+
+
+def git_summary(stats: GitStats) -> Group:
+    """`-v`: the git commands run per subcommand, the most time spent first, and the slowest checkouts of a workspace"""
+    checkouts = stats.checkouts()
+    multi = len(checkouts) > 1
+    title = Text.assemble((f"git: {len(stats.calls):,} calls", Style.heading), f" in {len(checkouts):,} checkouts" if multi else "")
+    title.append(", ").append_text(elapsed(stats.seconds))
+    if multi:
+        title.append(" (").append_text(elapsed(stats.wall)).append(" wall)")
+
+    rows = []
+    for bucket in stats.buckets():
+        row = [Text.assemble("  ", (bucket.command, Style.git_command)), Text(f"{len(bucket.calls):,}x"), elapsed(bucket.seconds)]
+        slowest = bucket.slowest if len(bucket.calls) > 1 else None
+        row.append(Text("slowest", style=Style.note) if slowest else Text())
+        row.append(elapsed(slowest.seconds) if slowest else Text())
+        row.append(Text(slowest.path.name, style=Style.note) if slowest and multi else Text())
+        row.append(Text(f"{bucket.nonzero:,} non-zero", style=Style.note) if bucket.nonzero else Text())
+        rows.append(row)
+
+    table = Table.grid(padding=(0, 1))
+    shown = [index for index in range(len(rows[0])) if any(row[index] for row in rows)]  # Columns empty on every row left out
+    for index in shown:
+        table.add_column(justify="right" if index in (1, 2, 4) else "left")
+
+    for row in rows:
+        table.add_row(*(row[index] for index in shown))
+
+    lines: list[RenderableType] = [title, table]
+    if multi:
+        slow = Text("slowest checkouts: ", style=Style.note)
+        for index, (path, seconds) in enumerate(checkouts[:3]):
+            slow.append(", " if index else "").append(path.name).append(" ").append_text(elapsed(seconds))
+
+        lines.append(slow)
+
+    return Group(*lines)
