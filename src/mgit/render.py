@@ -328,35 +328,42 @@ class StatusLine:
 
 
 MAX_FILES = 30  # Files listed per kind of change, at most: an overview, `git status` lists them all
+SAMPLE_FILES = 6  # Files listed of a kind past `MAX_FILES`: what they look like
+CHANGE_NOUNS: dict[Change, str] = {  # For "⋯✂︎⋯ + 167,573 deletions not shown"
+    Change.ADDED: "additions",
+    Change.MODIFIED: "changes",
+    Change.RENAMED: "renames",
+    Change.DELETED: "deletions",
+    Change.UNTRACKED: "untracked files",
+    Change.CONFLICTED: "conflicts",
+}
 
 
 def file_lines(snapshot: Snapshot, indent: str = " ") -> list[Text]:
     """Pending changes, one per line: `Δ README.md`, the symbol of their kind (as counted on the status line),
     colored by stage like git does: green staged, red not staged, yellow partially staged
 
-    A kind with more than `MAX_FILES` files isn't listed at all (a line says so): thousands would flood the terminal.
+    Grouped by kind, in status line order. A kind with more than `MAX_FILES` files shows only its first `SAMPLE_FILES`,
+    then how many more there are: thousands would flood the terminal.
     """
     result = []
-    cut = {kind for kind, count in snapshot.worktree.counts.items() if count > MAX_FILES}
-    for change in snapshot.worktree.changes:
-        if change.kind in cut:
-            continue
+    for kind, count in snapshot.worktree.counts.items():
+        changes = [change for change in snapshot.worktree.changes if change.kind is kind]
+        shown = changes if count <= MAX_FILES else changes[:SAMPLE_FILES]
+        for change in shown:
+            symbol, color = Style.changes[kind]
+            stage = change.stage
+            line = Text(indent).append(symbol, style=Style.stages[stage] if stage else color).append(" ")
+            if change.origin:
+                line.append(f"{change.origin} -> ")
 
-        symbol, color = Style.changes[change.kind]
-        stage = change.stage
-        line = Text(indent).append(symbol, style=Style.stages[stage] if stage else color).append(" ")
-        if change.origin:
-            line.append(f"{change.origin} -> ")
+            line.append(change.path)
+            result.append(line)
 
-        line.append(change.path)
-        result.append(line)
-
-    if cut and not result:  # Nothing listed: the status line already has every count
-        result.append(Text(f"{indent}⋯✂︎⋯ changeset too big to show", style=Style.note))
-
-    elif cut:  # `⋯✂︎⋯ -167,579 not shown`: dim, the counts in the colors of their kind
-        line = Text().append(f"{indent}⋯✂︎⋯ ", style=Style.note).append_text(changes_text(snapshot.worktree, cut))
-        result.append(line.append(" not shown", style=Style.note))
+        if len(shown) < count:  # Dim, but the count in the color of its kind
+            line = Text().append(f"{indent}⋯✂︎⋯ + ", style=Style.note)
+            line.append(f"{count - len(shown):,} {CHANGE_NOUNS[kind]}", style=Style.changes[kind][1])
+            result.append(line.append(" not shown", style=Style.note))
 
     return result
 

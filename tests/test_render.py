@@ -60,8 +60,8 @@ def test_status(cli, git):  # noqa: ARG001
     checkout = Checkout(work.cwd)
     assert lines_of(render.checkout_status(checkout.snapshot)) == [
         "feature (+2†) ↑1 ↓3  +1 Δ1 ?1  4w",
+        " + my file.txt",  # Grouped by kind, in status line order
         " Δ README.md",
-        " + my file.txt",
         " ? notes [x].txt",
     ]
     # Workspace row: compact sync in the `†` column (either-or)

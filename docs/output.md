@@ -29,11 +29,10 @@ terminal wins: check changes there, not only in tests.
 ## Layouts
 
 - **One checkout** (`checkout_status()`): the status line, the pending files with the same symbols,
-  then each problem in full (git's whole message). The files are an overview, not `git status`: a
-  kind of change with more than `MAX_FILES` files isn't listed at all, a dim `⋯✂︎⋯ -12,579 not shown`
-  says so after the files that are, the counts in their colors. With none listed, it's just
-  `⋯✂︎⋯ changeset too big to show`: the status line has the counts. Every count gets thousands
-  separators: changes, `↑`/`↓`, etc.
+  then each problem in full (git's whole message). The files are an overview, not `git status`:
+  grouped by kind, in status line order, and a kind with more than `MAX_FILES` files shows only its
+  first `SAMPLE_FILES`, then `⋯✂︎⋯ + 12,573 deletions not shown`, dim but for the count, in the
+  kind's color. Every count gets thousands separators: changes, `↑`/`↓`, etc.
 - **A workspace** (`workspace_table()`): a borderless table, one row per checkout, each kind of
   marker in a right-aligned column of its own so they line up. The `†` replaces the sync (a
   groomable branch has nothing left to sync). When too wide, `WorkspaceTable` (sized at render

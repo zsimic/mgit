@@ -118,16 +118,15 @@ def test_status_single(cli, git):
     assert cli.failed
     assert "repo/sub: no git checkouts" in cli.logged.stderr
 
-    # Too many files of one kind: not listed, the others still are
+    # Too many files of one kind: a sample of them, then how many more, the others listed in full
     for i in range(1000):
         (repo.cwd / f"file{i}.txt").touch()
 
     cli.run(str(repo.cwd))
-    assert stdout_lines(cli) == ["main  Δ1 ?1,001", " Δ README.md", " ⋯✂︎⋯ ?1,001 not shown"]
-
-    repo.run_git("checkout", "README.md")  # Then nothing is listed: no counts to repeat
-    cli.run(str(repo.cwd))
-    assert stdout_lines(cli) == ["main  ?1,001", " ⋯✂︎⋯ changeset too big to show"]
+    lines = stdout_lines(cli)
+    assert lines[:3] == ["main  Δ1 ?1,001", " Δ README.md", " ? file0.txt"]
+    assert len(lines) == 9
+    assert lines[-1] == " ⋯✂︎⋯ + 995 untracked files not shown"
 
 
 def test_status_branches_and_age(cli, git):
