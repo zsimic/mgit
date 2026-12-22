@@ -11,8 +11,8 @@ it (a group of classes gets its own module when it forms a layer, not to cap a f
 - `git.py` — `Git` runs git, never letting it prompt, see [running git](./running-git.md).
 - `model.py` — what mgit knows about a checkout, see the [object model](./model.md) and the
   [git reads](./git-reads.md) feeding it. The one exception to the layering: its
-  `layout_checkouts()` imports `clone.py` inside the function, reading the config only for a
-  folder with no checkout directly inside.
+  `layout_checkouts()` imports `clone.py` inside the function, reading the config for a workspace
+  (the checkouts along the rules' folders under it).
 - `clone.py` — from a pasted link (or a short name) to the folder its repo goes in, per the config
   file, see [clone](./clone.md), and how far a folder of checkouts is from that, see
   [audit](./audit.md).
@@ -43,7 +43,7 @@ Not in scope: a git library (GitPython, pygit2, ...), caching between runs, remo
 `origin`.
 
 Tests drive the CLI end to end against throwaway git repos created by the fixtures in
-`tests/conftest.py`, counting git calls from the `-v` output. Model tests (`tests/test_model.py`)
+`tests/conftest.py`, counting git calls from the `-vv` output. Model tests (`tests/test_model.py`)
 cover answers the CLI output is too coarse for. `tox.ini` is the hub: every check is a tox
 environment, and the GitHub workflows only call them.
 

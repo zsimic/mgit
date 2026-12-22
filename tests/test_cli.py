@@ -14,7 +14,7 @@ def stdout_lines(cli) -> list[str]:
 
 
 def git_calls(cli) -> list[str]:
-    """git commands shown by `-v`, without the `DEBUG git -C <path>` prefix"""
+    """git commands shown by `-vv`, without the `DEBUG git -C <path>` prefix"""
     return [line.split(" ", 4)[4] for line in str(cli.logged.stderr).splitlines() if line.startswith("DEBUG git -C ")]
 
 
@@ -167,15 +167,19 @@ def test_verbose(cli, git):
     assert cli.succeeded
     assert "DEBUG" not in cli.logged
 
-    # Each git command run is shown: one `for-each-ref`, one `--merged` for all cleanup verdicts, one `status`
-    cli.run("-v repo")
+    cli.run("-v repo")  # A summary of the git commands run, per subcommand
+    assert cli.succeeded
+    assert not git_calls(cli)
+    assert "⋯⋯⋯\ngit stats: 3 calls, " in cli.logged.stderr  # After a separator
+    assert git_summary(cli) == {"for-each-ref": 2, "status": 1}
+
+    # `-vv`: each one too, as it runs: one `for-each-ref`, one `--merged` for all cleanup verdicts, one `status`
+    cli.run("-vv repo")
     assert cli.succeeded
     assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "for-each-ref", "status"]
     assert git_calls(cli)[1].startswith("for-each-ref --merged=refs/remotes/origin/main ")
-    assert "git: 3 calls, " in cli.logged.stderr  # Then a summary, per subcommand
-    assert git_summary(cli) == {"for-each-ref": 2, "status": 1}
 
-    cli.run("-v b repo")
+    cli.run("-vv b repo")
     assert cli.succeeded
     # One more `for-each-ref` for last commits and distances, `status` for the current branch's pending changes
     assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "status", "for-each-ref", "for-each-ref"]
@@ -237,7 +241,7 @@ def test_branches_workspace_and_unborn(cli, git, monkeypatch):
         "  main       Initial commit",
         "  topic  ↑1  topic work",
     ]
-    # On a workspace, `-v` only summarizes: a line per git command would drown it
+    # `-v` only summarizes (a line per git command would drown a workspace), `-vv` lists them
     assert not git_calls(cli)
     assert " calls in 2 checkouts, " in cli.logged.stderr
     assert git_summary(cli)["symbolic-ref"] == 1  # Unborn branch
@@ -476,7 +480,7 @@ def test_main(cli, git):
     repo.checkout("-b", "feature")
 
     # Cleanup verdicts are computed only for the snapshot shown, after the checkout
-    cli.run("-v m repo")
+    cli.run("-vv m repo")
     assert cli.succeeded
     assert stdout_lines(cli) == ["main (+2†)  checked out main"]
     assert repo.current_branch == "main"

@@ -57,4 +57,4 @@ branch, local or remote, stays as it was. `mgit -v` says why a checkout gets a `
   commit.
 - `mgit pending`: what each checkout holds that exists nowhere else: changes, stashes, unpushed
   commits.
-- `-v` summarizes the git commands mgit ran and how long they took, `-vv` lists each one.
+- `-v` summarizes the git commands mgit ran and how long they took, `-vv` lists each one too.

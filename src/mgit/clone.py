@@ -26,7 +26,7 @@ from mgit.model import LocalWork
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-CONFIG_DOCS = "https://github.com/zsimic/mgit/blob/main/docs/config.md"
+CONFIG_DOCS = "https://zsimic.github.io/mgit/config/"  # The user guide's page, from guide/config.md
 BUILTIN_ALIASES = {  # Well-known other names of public hosts, on top of the config's, see docs/config.md#hosts
     "github.com": ["sourcegraph.com/github.com", "sourcegraph.com/r/github.com"],
     "gitlab.com": ["sourcegraph.com/gitlab.com", "sourcegraph.com/r/gitlab.com"],
@@ -81,6 +81,16 @@ def starter_config(link: str | None) -> str:
             host = link_segments(link)[0]
 
     return f'[clone]\n"~/src/{{owner}}/{{name}}" = "{host}/{{owner}}/{{name}}"'
+
+
+class NoConfigError(MgitError):
+    """No config file at `path`: the message suggests a first rule to paste (`starter`), `render.problem()` colors it"""
+
+    def __init__(self, path: Path, starter: str):
+        self.path = path
+        self.starter = starter
+        example = "\n".join(f"  {line}" for line in starter.splitlines())
+        super().__init__(f"No config file {short_path(path)}: it says where repos go, for example:\n\n{example}\n\nMore in {CONFIG_DOCS}")
 
 
 def link_segments(text: str) -> list[str]:
@@ -656,6 +666,27 @@ class ConfigFile:
         file.include = [path.parent / Path(name).expanduser() for name in include]
         return file
 
+    @classmethod
+    def texts(cls, path: Path) -> list[tuple[Path, str | None]]:
+        """The main config file at `path`, then each file its `include` names, with their text as written (`None` when not
+        there): what `mgit config` shows, even when something in them is wrong (reported by `CloneConfig.load()`)
+        """
+        try:
+            main = cls.read(path)
+
+        except MgitError:
+            main = None  # Its includes can't be told: shown alone
+
+        texts: list[tuple[Path, str | None]] = []
+        for file in (path, *(main.include if main else ())):
+            try:
+                texts.append((file, file.read_text()))
+
+            except OSError:
+                texts.append((file, None))
+
+        return texts
+
     def problem(self, message: str) -> MgitError:
         return MgitError(f"{short_path(self.path)}: {message}")
 
@@ -737,9 +768,7 @@ class CloneConfig:
         path = path or config_path()
         main = ConfigFile.read(path)
         if main is None:
-            example = "\n".join(f"  {line}" for line in starter_config(link).splitlines())
-            message = f"No config file {short_path(path)}: it says where repos go, for example:\n{example}\nMore in {CONFIG_DOCS}"
-            raise MgitError(message)
+            raise NoConfigError(path, starter_config(link))
 
         files = [main]
         included = []
@@ -971,21 +1000,28 @@ class CloneConfig:
             folder = folder.absolute()  # `~` expanded by the CLI already
             checkout = folder if (folder / ".git").exists() else None  # One checkout: judged within its folder
             folder = folder.parent if checkout else folder
-            rules = [rule for rule in self.rules if rule.covers(folder)]
+            rules = self.covering(folder)
             if not rules:
                 raise MgitError(f"No rule in {short_path(self.path)} places checkouts in {short_path(folder)}")
 
             return [FolderAudit(self, folder, rules, only=checkout)]
 
+        return [FolderAudit(self, root, self.covering(root)) for root in self.roots()]
+
+    def roots(self) -> list[Path]:
+        """Every folder the rules place checkouts in, sorted: the topmost ones (`~/a` covers `~/a/b`)"""
         roots = sorted({rule.root for rule in self.rules})
-        roots = [root for root in roots if not any(other in root.parents for other in roots)]  # `~/a` covers `~/a/b`
-        return [FolderAudit(self, root, [rule for rule in self.rules if rule.covers(root)]) for root in roots]
+        return [root for root in roots if not any(other in root.parents for other in roots)]
+
+    def covering(self, folder: Path) -> list[CloneRule]:
+        """The rules placing checkouts somewhere under `folder`"""
+        return [rule for rule in self.rules if rule.covers(folder)]
 
     def layout_checkouts(self, folder: Path) -> list[Path]:
         """The checkouts in `folder` along the levels of the rules' folders under it (none when no rule places checkouts
-        under it): a workspace, for a folder with no checkout directly in it (`~/projects/{group}/{name}`)
+        under it): in a workspace, with those directly in it (`~/projects/{group}/{name}`, `~/ws/ha/{name}`)
         """
-        rules = [rule for rule in self.rules if rule.covers(folder)]
+        rules = self.covering(folder)
         return FolderAudit(self, folder, rules).find_checkouts(peek=False) if rules else []
 
     def origin_repo(self, url: str) -> Repo:

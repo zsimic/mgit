@@ -8,6 +8,10 @@ it to find checkouts in [folders laid out by it](workspaces.md#where-mgit-looks)
 `~/.config/mgit/mgit.toml` (`$XDG_CONFIG_HOME/mgit/mgit.toml` when that's set, on macOS too).
 `$MGIT_CONFIG` points elsewhere. It's [TOML](https://toml.io): plain text, comments start with `#`.
 
+`mgit config` shows it: where it is, what's in it (and in the files it [includes](rules.md#several-files)),
+and anything wrong in it. No config yet? It says where it goes, with a first rule to start from.
+`mgit config --path` prints only its path, there or not: `$EDITOR $(mgit config --path)`.
+
 ## Your first rule
 
 ```toml

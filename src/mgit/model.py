@@ -7,13 +7,13 @@ import os
 import time
 from collections import Counter
 from concurrent.futures import as_completed, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from functools import cached_property
 from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.git import Git, GitPrompted, MgitError, short_path
+from mgit.git import Git, GitPrompted, LOG, MgitError, short_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -753,6 +753,7 @@ class Worktree:
 class Freshness:
     """When the checkout was last fetched: the mtime of its newest `FETCH_HEAD`, None if it never was"""
 
+    stale_after: ClassVar[float] = 4 * 7 * 24 * 60 * 60  # 4 weeks: a fetch this old is shown red, `mgit overview` counts it
     fetched_at: float | None
 
     @classmethod
@@ -766,6 +767,12 @@ class Freshness:
         """Seconds since the last fetch (attempt: a failed fetch touches `FETCH_HEAD` too)"""
         if self.fetched_at is not None:
             return time.time() - self.fetched_at
+
+    @property
+    def is_stale(self) -> bool:
+        """Last fetched more than `stale_after` ago (never fetched isn't stale: there's no age to tell)"""
+        age = self.age
+        return age is not None and age > self.stale_after
 
 
 class TuneStep(enum.Enum):
@@ -885,16 +892,34 @@ class LocalWork:
     """
 
     listed = 30  # Unpushed commits listed, at most: the newest
+    unpushed_range = ("HEAD", "--branches", "--not", "--remotes")
 
     def __init__(self, git: Git):
-        self.stashes = git.run("stash", "list", "--format=%gd %s").output.splitlines()  # `stash@{0} WIP on main: ...`
-        unpushed = ("HEAD", "--branches", "--not", "--remotes")
-        count = git.run("rev-list", "--count", *unpushed)
-        self.unpushed_count = int(count.output or 0) if count.ok else 0  # Fails on an unborn branch: nothing to lose
-        log = git.run("log", f"--max-count={self.listed}", "--format=%h %s", *unpushed) if self.unpushed_count else None
-        self.unpushed = log.output.splitlines() if log and log.ok else []  # `ca8ad79 subject`, newest first
-        worktrees = git.run("worktree", "list", "--porcelain").output.splitlines()
-        self.other_worktrees = [line.partition(" ")[2] for line in worktrees if line.startswith("worktree ")][1:]
+        self.git = git  # Each part is read on first access (`mgit overview` needs only the counts)
+
+    @cached_property
+    def stashes(self) -> list[str]:
+        """`stash@{0} WIP on main: ...`"""
+        return self.git.run("stash", "list", "--format=%gd %s").output.splitlines()
+
+    @cached_property
+    def unpushed_count(self) -> int:
+        count = self.git.run("rev-list", "--count", *self.unpushed_range)
+        return int(count.output or 0) if count.ok else 0  # Fails on an unborn branch: nothing to lose
+
+    @cached_property
+    def unpushed(self) -> list[str]:
+        """`ca8ad79 subject`, newest first, at most `listed`"""
+        if not self.unpushed_count:
+            return []
+
+        log = self.git.run("log", f"--max-count={self.listed}", "--format=%h %s", *self.unpushed_range)
+        return log.output.splitlines() if log.ok else []
+
+    @cached_property
+    def other_worktrees(self) -> list[str]:
+        worktrees = self.git.run("worktree", "list", "--porcelain").output.splitlines()
+        return [line.partition(" ")[2] for line in worktrees if line.startswith("worktree ")][1:]
 
     def __repr__(self):
         return f"LocalWork({len(self.stashes)} stashes, {self.unpushed_count} unpushed, {len(self.other_worktrees)} worktrees)"
@@ -1110,13 +1135,29 @@ class Workspace:
 
     @classmethod
     def scan(cls, path: Path) -> Workspace:
-        """Every checkout directly inside `path`, hidden folders excepted. With none, the checkouts along the levels of the
-        clone rules' folders under `path` (`~/projects/{group}/{name}` for `~/projects`), named by their path in it.
+        """Every checkout directly inside `path`, and those along the levels of the clone rules' folders under it
+        (`~/projects/{group}/{name}` for `~/projects`, `~/ws/ha/{name}` for `~/ws`), named by their path in it, hidden
+        folders excepted: a layout can mix depths, checkouts deeper than the rules say aren't looked for
         """
         children = sorted(path.iterdir(), key=lambda x: x.name)
-        checkouts = [Checkout(child) for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
-        if not checkouts:
-            checkouts = [Checkout(child, str(child.relative_to(path))) for child in layout_checkouts(path)]
+        direct = [child for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
+        try:
+            laid_out = layout_checkouts(path)
+
+        except MgitError as e:
+            if not direct:
+                raise
+
+            LOG.warning("%s", e.message)  # A broken config doesn't hide the checkouts directly inside
+            laid_out = []
+
+        found = set(direct)
+        for checkout in laid_out:
+            name = checkout.relative_to(path)
+            if checkout not in found and not any(part.startswith(".") for part in name.parts):
+                found.add(checkout)
+
+        checkouts = [Checkout(child, str(child.relative_to(path))) for child in sorted(found, key=lambda x: x.relative_to(path).parts)]
 
         if not checkouts:
             raise MgitError(f"{short_path(path)}: no git checkouts")
@@ -1163,9 +1204,69 @@ class Workspace:
                 raise
 
 
+@dataclass
+class Tally:
+    """What `mgit overview` counts in a checkout, added up for several: only local reads, nothing fetched"""
+
+    checkouts: int = 0
+    changes: int = 0  # Checkouts with uncommitted changes, untracked files included
+    unpushed: int = 0  # Checkouts with commits on no remote branch
+    groomable: int = 0  # Branches `groom` would delete (`†`)
+    stashes: int = 0
+    stale: int = 0  # Checkouts whose current branch has an upstream, last fetched long ago (red in `mgit status`)
+
+    def __add__(self, other: Tally) -> Tally:
+        return Tally(*(a + b for a, b in zip(astuple(self), astuple(other), strict=True)))
+
+    @classmethod
+    def read(cls, checkout: Checkout) -> Tally:
+        """Runs in a worker thread: `git status`, refs, stashes and unpushed commits, as `mgit` and `mgit pending` read them"""
+        snapshot = checkout.snapshot
+        work = snapshot.local_work
+        current = snapshot.refs.current
+        return cls(
+            checkouts=1,
+            changes=int(not snapshot.worktree.is_clean),
+            unpushed=int(work.unpushed_count > 0),
+            groomable=sum(1 for branch in snapshot.refs.branches.values() if branch.cleanup),
+            stashes=len(work.stashes),
+            stale=int(bool(current and current.upstream and snapshot.freshness.is_stale)),
+        )
+
+    @property
+    def pending(self) -> int:
+        """What could be forgotten work, or cleanup: a stale fetch aside (it says nothing about local work)"""
+        return self.changes + self.unpushed + self.groomable + self.stashes
+
+
+class Overview:
+    """`mgit overview`: the checkouts of a workspace tallied per first level in it (a `{group}`, or a checkout itself)"""
+
+    def __init__(self, workspace: Workspace):
+        self.workspace = workspace
+        self.groups: dict[str, Tally] = {}
+        self.problems: list[tuple[Checkout, MgitError]] = []  # Checkouts that couldn't be read
+
+    def add(self, checkout: Checkout, result: Tally | MgitError):
+        if isinstance(result, MgitError):
+            self.problems.append((checkout, result))
+            return
+
+        group = Path(checkout.name).parts[0]
+        self.groups[group] = self.groups.get(group, Tally()) + result
+
+    @property
+    def total(self) -> Tally:
+        return sum(self.groups.values(), Tally())
+
+    def ranked(self) -> list[tuple[str, Tally]]:
+        """The groups, the ones with the most pending first, then the biggest"""
+        return sorted(self.groups.items(), key=lambda item: (-item[1].pending, -item[1].checkouts, item[0]))
+
+
 def layout_checkouts(path: Path) -> list[Path]:
     """The checkouts along the clone rules' folders under `path`, when there is a config file, see docs/config.md"""
-    from mgit.clone import CloneConfig, config_path  # Only for a folder with no checkout directly inside
+    from mgit.clone import CloneConfig, config_path  # Not at the top: `clone.py` builds on this module
 
     return CloneConfig.load().layout_checkouts(path) if config_path().is_file() else []
 

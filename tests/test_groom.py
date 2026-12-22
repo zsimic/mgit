@@ -76,7 +76,7 @@ def test_groom_on_default_branch(cli, git):
     work.run_git("reset", "--hard", "HEAD~1")
     work.write_file("scratch.txt", "pending")
 
-    cli.run("-v g work")
+    cli.run("-vv g work")
     assert cli.succeeded
     assert stdout_lines(cli)[0] == "main ↓2  ?1  deleted published †↥"
     assert "fetch --all --prune" in cli.logged.stderr
@@ -139,7 +139,7 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
     work = git.seeded(f"work-{gone}")
     make_absorbed_branch_that_main_changed_since(work, "squash", gone=gone)
 
-    cli.run(f"-v s {work.cwd.name}")
+    cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
     # Squash check: the branch's changes since its fork point, as one patch, all patch-ids in one run
@@ -159,7 +159,7 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
     work = git.seeded("work")
     make_absorbed_branch_that_main_changed_since(work, "rebase", gone=True)
 
-    cli.run(f"-v s {work.cwd.name}")
+    cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]
     assert " patch-id " in str(cli.logged)  # Recognized by patch-ids, not by `--merged`
@@ -180,7 +180,7 @@ def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
     work.push("origin", "--delete", "topic")
     work.checkout("topic")
 
-    cli.run(f"-v s {work.cwd.name}")
+    cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic ↑gone"]
     assert " patch-id " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
@@ -222,7 +222,7 @@ def test_groom_stale_branch_finished_elsewhere(cli, git, case):
     if case == "unpublished":
         work.commit_file("local.txt", "mine", "local work merges cleanly but changes the base")
 
-    cli.run("-v g work")
+    cli.run("-vv g work")
     assert cli.succeeded
     if case in ("inserted", "revised", "clean-squash"):
         assert " diff --name-only " in cli.logged.stderr  # merge-tree conflicted despite the shared lines
@@ -272,7 +272,7 @@ def test_groom_keeps_branch_with_another_binary_change(cli, git):
     work.push("origin", "main")
     work.checkout("topic")
 
-    cli.run(f"-v s {work.cwd.name}")
+    cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic"]
     assert " patch-id " in str(cli.logged)  # `merge-tree` conflicts: patch-ids decide

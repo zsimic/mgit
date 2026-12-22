@@ -14,21 +14,25 @@ from typing import ClassVar, TYPE_CHECKING
 
 from rich.console import Console, Group
 from rich.live import Live
+from rich.padding import Padding
 from rich.progress_bar import ProgressBar
+from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from mgit.clone import CONFIG_DOCS, NoConfigError
 from mgit.git import short_path
-from mgit.model import Change, Deleted, Pulled, Rewrite, Stage, TuneAction
+from mgit.model import Change, Deleted, Freshness, Pulled, Rewrite, Stage, Tally, TuneAction
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Sequence
+    from pathlib import Path
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneTarget, FolderAudit, OriginRepair
+    from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneRule, CloneTarget, FolderAudit, OriginRepair
     from mgit.git import GitRun, GitStats
-    from mgit.model import Branch, MgitError, Note, Report, Snapshot, TuneCall, Tuning, Worktree
+    from mgit.model import Branch, MgitError, Note, Overview, Report, Snapshot, TuneCall, Tuning, Worktree
 
 DAY = 24 * 60 * 60
 WEEK = 7 * DAY
@@ -50,6 +54,8 @@ class Style:
     remote_symbol = "↥"  # After a groomed branch: its upstream was on the remote, and got deleted too
     remote = "turquoise4"  # Teal, like a pushed branch
     url = "turquoise4"  # `mgit info`: a repo's clone URL, teal like what's on the remote
+    config_file = "bold blue"  # `mgit config`: the path of each file, above its text
+    link = "blue"  # A web page, clickable in terminals that can
     ahead = "purple"  # Local commits not on the upstream: local state, like a not-pushed branch
     behind = "turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
     note = "dim"
@@ -151,7 +157,7 @@ def age_text(seconds: float) -> Text:
     if seconds < 60:
         return Text()
 
-    style = Style.old_age if seconds > 4 * WEEK else Style.older_age if seconds > FRESH else Style.age
+    style = Style.old_age if seconds > Freshness.stale_after else Style.older_age if seconds > FRESH else Style.age
     return Text(duration(seconds), style=style)
 
 
@@ -545,6 +551,92 @@ class AuditProgress:
             yield
 
 
+class OverviewProgress:
+    """`mgit overview` while checkouts are read: how many are done"""
+
+    def __init__(self, console: Console, folder: Path, total: int):
+        self.console = console
+        self.folder = folder
+        self.total = total
+        self.done = 0  # Counted by the caller, as results come in
+
+    def view(self) -> Table:
+        frame = WorkspaceProgress.spinner[int(self.console.get_time() * 10) % len(WorkspaceProgress.spinner)]
+        head = Table.grid(padding=(0, 2))
+        target = Text(f"{frame} ", style=Style.note).append(short_path(self.folder), style=Style.heading)
+        bar = ProgressBar(total=self.total, completed=self.done, width=30)
+        head.add_row(target, bar, Text(f"{self.done:,}/{self.total:,} checkouts", style=Style.note))
+        return head
+
+    @contextlib.contextmanager
+    def shown(self, live: bool) -> Generator[None]:
+        """Redraw the view in place while in this context, when `live`: erased at the end, for the overview"""
+        if not live:
+            yield
+            return
+
+        with Live(console=self.console, transient=True, refresh_per_second=10, get_renderable=self.view):
+            yield
+
+
+def overview(found: Overview, rules: Sequence[CloneRule], shown: int = 5) -> Group:
+    """`mgit overview`: the folder and the rules placing checkouts in it, then a row per first level in it (a `{group}`),
+    the ones with the most pending first, the others added up on one row, then the total
+    """
+    total = found.total
+    groups = found.ranked()
+    head = Text().append(short_path(found.workspace.path), style=Style.heading)
+    count = f"  {total.checkouts:,} checkout{'' if total.checkouts == 1 else 's'}"
+    if len(groups) != total.checkouts:  # Some levels hold several checkouts (`{group}/{name}`)
+        count += f" in {len(groups):,} folders"
+
+    head.append(count, style=Style.note)
+    lines: list[RenderableType] = [head]
+    if rules:
+        lines.extend(detail_lines([("rule", Text(repr(rule))) for rule in rules]))
+
+    table = Table.grid(padding=(0, 2))
+    table.add_column(no_wrap=True, overflow="ellipsis", max_width=40)  # The one cut when the terminal is too narrow
+    for _ in OVERVIEW_COLUMNS:
+        table.add_column(justify="right", no_wrap=True)
+
+    table.add_row(Text(), *(Text(label, style=Style.note) for label, _ in OVERVIEW_COLUMNS))
+    others = groups[shown:] if len(groups) > shown + 1 else []  # Hiding a single row saves nothing
+    for name, tally in groups[: len(groups) - len(others)]:
+        table.add_row(Text(name), *tally_cells(tally))
+
+    if others:
+        rest = sum((tally for _, tally in others), Tally())
+        table.add_row(Text(f"⋯ {len(others):,} more", style=Style.note), *tally_cells(rest))
+
+    if len(groups) > 1:
+        table.add_row(Text("total", style=Style.heading), *tally_cells(total))
+
+    lines.extend((Text(), Padding(table, (0, 0, 0, 2), expand=False)))
+    for checkout, error in found.problems:
+        lines.append(Text(f"  {checkout.name}: ", style=Style.heading).append(error.message.splitlines()[0], style=Style.problem))
+
+    return Group(*lines)
+
+
+# `mgit overview` columns: label, and the color of a count (a zero shows as a dim `·`)
+OVERVIEW_COLUMNS = (
+    ("checkouts", ""),
+    ("changes", Style.changes[Change.MODIFIED][1]),
+    ("unpushed", Style.ahead),
+    ("groomable", Style.cleanable),
+    ("stashes", Style.ahead),
+    ("stale fetch", Style.old_age),  # Over 4 weeks ago, see `Freshness.stale_after`
+)
+
+
+def tally_cells(tally: Tally) -> list[Text]:
+    counts = (tally.checkouts, tally.changes, tally.unpushed, tally.groomable, tally.stashes, tally.stale)
+    return [
+        Text(f"{n:,}", style=style) if n else Text("·", style=Style.note) for n, (_, style) in zip(counts, OVERVIEW_COLUMNS, strict=True)
+    ]
+
+
 def error_cells(error: MgitError) -> list[Text]:
     """Cells for a checkout that couldn't be looked at, the error in the last column"""
     return [*(Text() for _ in range(WorkspaceTable.branch + 1)), Text(error.message.splitlines()[0], style=Style.problem)]
@@ -640,11 +732,17 @@ def elapsed(seconds: float) -> Text:
     return Text(text, style=Style.note if seconds < 0.1 else Style.slow if seconds >= 1 else "")
 
 
+def verbose_separator() -> Text:
+    """`-v`: between the command's output and what `-v` adds at the end (hints, the git summary)"""
+    return Text("⋯⋯⋯", style=Style.note)
+
+
 def git_summary(stats: GitStats) -> Group:
     """`-v`: the git commands run per subcommand, the most time spent first, and the slowest checkouts of a workspace"""
     checkouts = stats.checkouts()
     multi = len(checkouts) > 1
-    title = Text.assemble((f"git: {len(stats.calls):,} calls", Style.heading), f" in {len(checkouts):,} checkouts" if multi else "")
+    title = Text.assemble(("git stats: ", Style.note), (f"{len(stats.calls):,} calls", Style.heading))
+    title.append(f" in {len(checkouts):,} checkouts" if multi else "")
     title.append(", ").append_text(elapsed(stats.seconds))
     if multi:
         title.append(" (").append_text(elapsed(stats.wall)).append(" wall)")
@@ -836,6 +934,59 @@ def config_files_text(config: CloneConfig) -> Text:
         text.append(", ").append(name if there else f"{name} (not there)", style="" if there else Style.note)
 
     return text
+
+
+class TomlText:
+    """TOML text, highlighted in the terminal's own colors (any background), indented: a long line wraps, indented too
+    `Syntax.highlight()` rather than `Syntax` itself, and no `Padding`: both pad every line to the terminal's width
+    """
+
+    indent = 2
+
+    def __init__(self, text: str):
+        toml = Syntax("", "toml", theme="ansi_dark", background_color="default")
+        self.lines = toml.highlight(text.strip("\n")).split("\n")
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        width = max(options.max_width - self.indent, 20)
+        for line in self.lines:
+            for part in line.wrap(console, width, no_wrap=False) if line.plain else [line]:
+                part.rstrip()  # A line wrapped at a space keeps it
+                yield Text(" " * self.indent).append_text(part) if part.plain else part
+
+
+def problem(error: MgitError) -> RenderableType:
+    """What stopped a command, as `main()` shows it on stderr: in red, a missing config file with a first rule to paste"""
+    if not isinstance(error, NoConfigError):
+        return Text(error.message, style=Style.problem)
+
+    header = Text().append("No config file", style=Style.problem).append(" ")
+    header.append(short_path(error.path), style=Style.config_file).append(": it says where repos go, for example:")
+    docs = Text().append("More in ", style=Style.note).append(CONFIG_DOCS, style=f"{Style.link} link {CONFIG_DOCS}")
+    return Group(header, Text(), TomlText(error.starter), Text(), docs)
+
+
+def config_files(texts: list[tuple[Path, str | None]], origin: str | None = None) -> Group:
+    """`mgit config`: each file of the config (the main one, then those it includes), its path then its text as written,
+    highlighted as TOML in the terminal's own colors. `origin`: where the main file's path came from, if not the default
+    """
+    parts: list[RenderableType] = []
+    for path, text in texts:
+        header = Text().append(short_path(path), style=Style.config_file)
+        if origin and not parts:
+            header.append(f"  from {origin}", style=Style.note)
+
+        if text is None:
+            header.append("  not there", style=Style.note)
+
+        if parts:
+            parts.append(Text())
+
+        parts.append(header)
+        if text and text.strip():
+            parts.append(TomlText(text))
+
+    return Group(*parts)
 
 
 def checkouts_folder(found: CheckoutsFolder) -> Group:

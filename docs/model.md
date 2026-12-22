@@ -17,6 +17,7 @@ Workspace ─> Checkout ─┬─> Git ─> GitRun         (runs git commands)
                                                └─> Cleanup (lazy) ─> Absorbed (per commit)
 GroomPlan(Checkout)    Report ─┬─> notes: str, Pulled, Deleted ─> DeletedBranch
 TunePlan(Checkout) ─> TuneCall └─> Problem
+Overview(Workspace) ─> Tally (per first level: `{group}`, or a checkout)
 ```
 
 - `Checkout` is a working tree: main, linked worktree or submodule. Its git dir comes from `.git`,
@@ -47,7 +48,10 @@ TunePlan(Checkout) ─> TuneCall └─> Problem
   both `↑` and `↓` are non-zero: its `git log` costs nothing to an undiverged branch.
 - `LocalWork` is what a checkout has besides its pending changes, lost if it were cloned again:
   `mgit pending` lists it, `LocalWork.lost()` counts it (uncommitted changes included) for
-  [audit](./audit.md).
+  [audit](./audit.md). Each part is read on first access: `mgit overview` needs only two.
+- `Overview` adds up a `Tally` per checkout of a workspace (`Tally.read()`, in a worker thread: the
+  reads of `mgit` and `mgit pending`, nothing fetched), by first level in it. `mgit overview` with
+  no folder recaps each of `CloneConfig.roots()`, the folders `clone audit` audits too.
 - `Report` collects what a command says beyond the status: notes in the order added (plain text,
   or `Pulled` and `Deleted`, which name branches for the renderer to color), and `Problem`s, each
   with a `short` form (a workspace row) and a `full` one (git's whole message, for one checkout).
