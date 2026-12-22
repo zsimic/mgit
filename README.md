@@ -12,6 +12,8 @@ and branches whose PRs got squash-merged weeks ago (`git branch -d` doesn't see 
 so they never leave). `mgit` shows it all at a glance. It's not a git replacement, just the
 answer without typing five git commands in every repo.
 
+The [guide](https://zsimic.github.io/mgit/) has it all, from a first run to cloning from any link.
+
 
 ## Try it
 
@@ -115,7 +117,7 @@ prints only the folder (nothing when it fails, the error going to stderr), so th
 goes there, or just goes there when a short name finds a checkout:
 
 ```zsh
-mc() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
+ccd() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
 ```
 
 Folders filled by hand or by another tool? `mgit clone audit` lists what isn't where the rules

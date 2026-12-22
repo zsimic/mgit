@@ -1,0 +1,98 @@
+/* A few touches on top of the theme: a hero on the home page, terminal snippets in mgit's own colors */
+
+:root {
+  --mgit-term-bg: #1e1f24;
+  --mgit-term-fg: #d6d8de;
+}
+
+/* Home page hero */
+.mgit-hero {
+  margin: 0.5rem 0 1.5rem;
+}
+.mgit-hero h1 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.4rem;
+}
+.mgit-hero .mgit-tagline {
+  font-size: 1.15rem;
+  opacity: 0.85;
+  margin-top: 0;
+}
+.mgit-hero .md-button {
+  margin: 0.3rem 0.4rem 0.3rem 0;
+}
+
+/* A terminal window, for output shown in color: <pre class="mgit-term"> */
+pre.mgit-term {
+  background: var(--mgit-term-bg);
+  color: var(--mgit-term-fg);
+  border-radius: 0.5rem;
+  padding: 2.1rem 1.2rem 1rem;
+  position: relative;
+  overflow-x: auto;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 15%);
+}
+pre.mgit-term::before {  /* The three window buttons */
+  content: "";
+  position: absolute;
+  top: 0.75rem;
+  left: 1rem;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: #ff5f57;
+  box-shadow: 1rem 0 0 #febc2e, 2rem 0 0 #28c840;
+}
+pre.mgit-term code {
+  background: none;
+  color: inherit;
+  padding: 0;
+}
+
+/* mgit's colors (`render.Style`), as a terminal shows them */
+.mgit-term .p { color: #8a8f99; }                       /* prompt */
+.mgit-term .default { color: #5fd75f; font-weight: 700; } /* default branch */
+.mgit-term .local { color: #c678dd; }                   /* not pushed, ahead */
+.mgit-term .pushed { color: #2bbfb3; }                  /* pushed, behind, URLs */
+.mgit-term .groom { color: #ff8700; }                   /* groomable † */
+.mgit-term .mod { color: #e5c07b; }                     /* Δ */
+.mgit-term .add { color: #5fd75f; }                     /* + */
+.mgit-term .del { color: #e06c75; }                     /* - , not staged */
+.mgit-term .dim { color: #7f848e; }
+.mgit-term .age { color: #9e9e9e; }
+.mgit-term .stale { color: #af8700; }
+.mgit-term .old { color: #d75f5f; }
+.mgit-term .u { text-decoration: underline; }
+
+/* One colored word in text or a table, as the terminal shows it: <span class="mgit-c local"> */
+.mgit-c {
+  background: var(--mgit-term-bg);
+  border-radius: 0.2rem;
+  padding: 0.1em 0.4em;
+  font-family: var(--md-code-font-family);
+  font-size: 0.85em;
+}
+.mgit-c.default { color: #5fd75f; font-weight: 700; }
+.mgit-c.local { color: #c678dd; }
+.mgit-c.pushed { color: #2bbfb3; }
+.mgit-c.groom { color: #ff8700; }
+
+/* Terminal output isn't for copying: no copy button on it */
+pre.mgit-term .md-code__nav {
+  display: none;
+}
+
+/* Home page cards: two by two on a wide screen */
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.mgit-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Pages are short: no table of contents, the navigation lists pages only */
+.md-nav.md-nav--secondary {  /* !important: the theme shows it under the active page, more specifically */
+  display: none !important;
+}

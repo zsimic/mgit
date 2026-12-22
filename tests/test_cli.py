@@ -185,9 +185,9 @@ def test_verbose(cli, git):
 def test_legend(cli):
     cli.run("legend")
     assert cli.succeeded
-    assert "main         default branch" in stdout_lines(cli)
-    assert "topic †      can be groomed: merged, squash-merged or rebased" in stdout_lines(cli)
-    assert "↑gone        upstream gone from the remote" in stdout_lines(cli)
+    assert "main          default branch" in stdout_lines(cli)
+    assert "my-branch †   can be groomed: merged, squash-merged or rebased" in stdout_lines(cli)
+    assert "↑gone         upstream gone from the remote" in stdout_lines(cli)
 
 
 def test_branches(cli, git):
@@ -219,7 +219,7 @@ def test_branches(cli, git):
 
     cli.run("b -l repo")
     assert cli.succeeded
-    assert stdout_lines(cli)[4:6] == ["", "main         default branch"]
+    assert stdout_lines(cli)[4:6] == ["", "main          default branch"]
 
 
 def test_branches_workspace_and_unborn(cli, git, monkeypatch):

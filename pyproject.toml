@@ -37,6 +37,7 @@ dynamic = ["version"]
 mgit = "mgit.cli:main"
 
 [project.urls]
+Documentation = "https://zsimic.github.io/mgit/"
 Source = "https://github.com/zsimic/mgit"
 
 [dependency-groups]

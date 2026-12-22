@@ -93,12 +93,13 @@ class Style:
             "time since the last fetch (orange ", ("past 12h", cls.older_age), ", red ", ("past 4w", cls.old_age), ")"
         )
         stages = Text(" ").join(Text(cls.changes[Change.MODIFIED][0], style=color) for color in cls.stages.values())
-        groomed = Text(f"topic {cls.cleanable_symbol}", style=cls.cleanable).append(cls.remote_symbol, style=cls.remote)
+        branch = "my-branch"  # An example branch name
+        groomed = Text(f"{branch} {cls.cleanable_symbol}", style=cls.cleanable).append(cls.remote_symbol, style=cls.remote)
         rows: list[tuple[Text, str | Text]] = [
             (Text("main", style=cls.default), "default branch"),
-            (Text("topic", style=cls.local), "local branch, not pushed"),
-            (Text("topic", style=cls.pushed), "branch pushed to the remote"),
-            (Text(f"topic {cls.cleanable_symbol}", style=cls.cleanable), "can be groomed: merged, squash-merged or rebased"),
+            (Text(branch, style=cls.local), "local branch, not pushed"),
+            (Text(branch, style=cls.pushed), "branch pushed to the remote"),
+            (Text(f"{branch} {cls.cleanable_symbol}", style=cls.cleanable), "can be groomed: merged, squash-merged or rebased"),
             (groomed, "groomed, from the remote too"),
             (Text.assemble(("(+3", cls.note), (cls.cleanable_symbol, cls.cleanable), (")", cls.note)), "other branches, some groomable"),
             (sync_text(1, 2), "commits ahead of, behind upstream"),
@@ -110,7 +111,7 @@ class Style:
             (Text("@abc1234"), "detached HEAD, at that commit"),
             (Text(cls.tunable_symbol, style=cls.tunable), "git would be faster after `mgit tune` (-v says why)"),
             (Text("4w", style=cls.older_age), fetch_age),
-            (Text("topic", style=cls.current), "current branch is underlined"),
+            (Text(branch, style=cls.current), "current branch is underlined"),
         ]
         table = Table.grid(padding=(0, 2))
         for symbols, meaning in rows:
