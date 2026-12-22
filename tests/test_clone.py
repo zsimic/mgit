@@ -494,6 +494,26 @@ command = "'{root}/kind.sh' {{path}}"
     assert cli.failed
     assert "No repo found for 'nope', none of these answer:\n  https://local.example.com/me/nope\n" in cli.logged.stderr
 
+    # No checkout by that name, but a folder of checkouts (a level above them, `{group}` here): listed, no network
+    cli.run("info", "web")
+    assert cli.succeeded
+    assert (
+        cli.logged.stdout.contents().replace(str(root), "<root>") == "<root>/apps/web  1 checkout\n  kit  local.example.com/acme/web-kit\n"
+    )
+    cli.run("clone", "--print-folder", "web")  # Nothing to clone: the folder, to `cd` into
+    assert cli.logged.stdout.contents() == f"{root}/apps/web\n"
+
+    git.init("src/other/bare", include_readme=False)
+    Path("apps/other").mkdir()
+    cli.run("info", "other")  # Two such folders: pick one, by its path
+    assert cli.failed
+    assert "2 folders found for 'other', pick one:\n  <root>/apps/other\n  <root>/src/other\n" in cli.logged.stderr.contents().replace(
+        str(root), "<root>"
+    )
+    cli.run("info", "src/other")
+    assert cli.succeeded
+    assert "src/other  2 checkouts\n  bare  no valid origin\n  kit   local.example.com/other/kit\n" in cli.logged.stdout
+
 
 @pytest.mark.usefixtures("config")
 def test_clone_get(cli, git, monkeypatch):
@@ -505,6 +525,16 @@ def test_clone_get(cli, git, monkeypatch):
     assert "\n  $ git clone --quiet -- local.example.com:acme/tool.git <root>/local/tool\n" in stdout
     assert "$ git remote set-url --push origin local.example.com:push/acme/tool.git  unless git already pushes there" in stdout
     assert not Path("local").exists()
+
+    def ctrl_c(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:  # Ctrl-C during the clone: no traceback, the folders created for it are gone
+        patched.setattr(Git, "run", ctrl_c)
+        cli.run("clone", "local.example.com/acme/tool")
+        assert cli.exit_code == 130
+        assert cli.logged.stderr.contents() == "Interrupted\n"
+        assert not Path("local").exists()
 
     cli.run("clone", "local.example.com:acme/nope.git")
     assert cli.failed

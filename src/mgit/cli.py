@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from mgit import render
-from mgit.clone import CloneConfig
+from mgit.clone import CheckoutsFolder, CloneConfig
 from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
 from mgit.model import Checkout, find_target, GroomPlan, Report, TuneCall, TunePlan
 
@@ -374,6 +374,10 @@ class InfoCommand(CliCommand):
 
             if path is None:  # A link, or a short name finding no checkout
                 target = config.resolve(self.link)
+                if isinstance(target, CheckoutsFolder):
+                    console.print(render.checkouts_folder(target))
+                    return True
+
                 console.print(render.clone_details(target, config=config))
                 return not target.problem
 
@@ -427,6 +431,15 @@ class CloneCommand(CommandGroup):
 
         def run(self, console: Console) -> bool:
             target = CloneConfig.load(link=self.link).resolve(self.link)
+            if isinstance(target, CheckoutsFolder):  # Nothing to clone: a folder of checkouts, to go to
+                if self.print_folder:
+                    print(target.folder)  # Plain: no wrapping, no `~`, no color
+
+                else:
+                    console.print(render.checkouts_folder(target))
+
+                return True
+
             if target.placement.arbitrary_note:
                 LOG.warning("%s: %s", target.repo, target.placement.declared_source)
 
@@ -732,6 +745,10 @@ def main():
     except MgitError as e:
         render.console(color, stderr=True).print(Text(e.message, style=render.Style.problem))
         sys.exit(e.exit_code)
+
+    except KeyboardInterrupt:  # Ctrl-C: git was interrupted too (see `Git.run()`), no traceback
+        render.console(color, stderr=True).print(Text("Interrupted", style=render.Style.problem))
+        sys.exit(130)  # 128 + SIGINT, as shells report it
 
     finally:
         Git.stats = None

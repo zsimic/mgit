@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.clone import AuditEntry, CloneConfig, CloneTarget, FolderAudit, OriginRepair
+    from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneTarget, FolderAudit, OriginRepair
     from mgit.git import GitRun, GitStats
     from mgit.model import Branch, MgitError, Note, Report, Snapshot, TuneCall, Tuning, Worktree
 
@@ -835,6 +835,18 @@ def config_files_text(config: CloneConfig) -> Text:
         text.append(", ").append(name if there else f"{name} (not there)", style="" if there else Style.note)
 
     return text
+
+
+def checkouts_folder(found: CheckoutsFolder) -> Group:
+    """`mgit info` on a folder of checkouts (`astral-sh`): the folder, then each checkout in it and the repo it is of"""
+    count = len(found.checkouts)
+    folder = Text().append(short_path(found.folder), style=Style.heading)
+    folder.append(f"  {count} checkout{'' if count == 1 else 's'}", style=Style.note)
+    rows = [
+        (str(path.relative_to(found.folder)), Text(repr(repo)) if repo else Text("no valid origin", style=Style.note))
+        for path, repo in found.checkouts.items()
+    ]
+    return Group(folder, *(detail_lines(rows) if rows else ()))
 
 
 def unplaced_details(entry: AuditEntry) -> Group:

@@ -76,7 +76,13 @@ folder it is, or would be, cloned to, under a rule's root (`CloneConfig.short_na
    `~/github/requests`); a name shorter than a rule's folder gets the levels above it found by
    looking (`~/src/*/requests` for `requests`).
    One found (or several of the same repo): its `origin` is the repo.
-2. **Else the candidates** the rules give, read back from the folder as for
+2. **Else a folder of checkouts**, no network either: a level of a rule's folder above its checkouts
+   (`astral-sh` for `~/src/astral-sh`, a `{group}` folder), or a path to one. `info` lists the
+   checkouts in it and their repo, `clone` has nothing to clone (`--print-folder` prints it, to `cd`
+   into): `CheckoutsFolder`. Two such folders (`~/src/acme`, `~/projects/acme`): an error listing
+   them, their path picks one. A vague name finds what's there rather than asking the network about
+   a repo by that name, a link or `owner/name` doesn't guess.
+3. **Else the candidates** the rules give, read back from the folder as for
    [renamed repos](./audit.md#renamed-repos): `requests` is `zsimic/requests` or `codrsquad/requests`,
    as `~/github/requests`. The one answering `git ls-remote <url> HEAD` (in parallel, git never
    prompts) is the repo, among those the rules place in that very folder if any: a fallback pattern

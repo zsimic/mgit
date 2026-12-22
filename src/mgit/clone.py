@@ -833,11 +833,47 @@ class CloneConfig:
 
         raise MgitError(f"No rule in {short_path(self.path)} matches {'/'.join(segments)}")
 
-    def resolve(self, text: str) -> CloneTarget:
-        """Where the repo `text` points to goes: a link, or a short name (`web/kit`, `runez`), see `short_name()`"""
+    def resolve(self, text: str) -> CloneTarget | CheckoutsFolder:
+        """Where the repo `text` points to goes: a link, or a short name (`web/kit`, `runez`), see `short_name()`; or the
+        folder of checkouts it names, when it names no checkout (`astral-sh`, see `named_folder()`)
+        """
         text = text.strip()
-        segments = self.short_name(text) if RE_SHORT_NAME.fullmatch(text) else link_segments(text)
-        return self.target(self.place(self.unaliased(segments)))
+        if not RE_SHORT_NAME.fullmatch(text):
+            folder = self.named_folder(text)
+            return CheckoutsFolder(self, folder) if folder else self.target(self.place(self.unaliased(link_segments(text))))
+
+        candidates, checkouts = self._short_name_lookup(text)
+        if not checkouts and (folder := self.named_folder(text)):  # Checkouts first, then folders, no network for either
+            return CheckoutsFolder(self, folder)
+
+        return self.target(self.place(self.unaliased(self.short_name(text, candidates, checkouts))))
+
+    def named_folder(self, text: str) -> Path | None:
+        """The folder of checkouts `text` names, when it's there: a level of a rule's folder above its checkouts, as a
+        short name (`astral-sh`: `~/src/astral-sh` with `~/src/{owner}/{name}`) or a path. Several: an error listing them.
+        """
+        folders = {Path(os.path.expanduser(text)).absolute()}
+        if RE_SHORT_NAME.fullmatch(text):
+            folders.update(rule.root.joinpath(*text.strip("/").split("/")) for rule in self.rules)
+
+        found = sorted(
+            folder
+            for folder in folders
+            if folder.is_dir() and not (folder / ".git").exists() and any(rule.covers(folder) for rule in self.rules)
+        )
+        if len(found) > 1:
+            listed = "".join(f"\n  {short_path(folder)}" for folder in found)
+            raise MgitError(f"{len(found)} folders found for '{text}', pick one:{listed}")
+
+        return found[0] if found else None
+
+    def checkout_repo(self, path: Path) -> Repo | None:
+        """The repo the checkout at `path` is of, per its `origin`, if it has a valid one"""
+        run = Git(path).run("remote", "get-url", "origin")
+        with contextlib.suppress(MgitError):
+            return self.origin_repo(run.output) if run.ok else None
+
+        return None
 
     def _short_name_lookup(self, name: str) -> tuple[dict[Repo, Path], dict[Path, Repo]]:
         """Each repo the rules would put at the short name `name` (with the folder it would go to), and the checkouts
@@ -859,9 +895,8 @@ class CloneConfig:
 
         checkouts: dict[Path, Repo] = {}
         for folder in dict.fromkeys(folders):
-            run = Git(folder).run("remote", "get-url", "origin") if (folder / ".git").exists() else None
-            with contextlib.suppress(MgitError):
-                checkouts.update({folder: self.origin_repo(run.output)} if run and run.ok else {})
+            if (folder / ".git").exists() and (repo := self.checkout_repo(folder)):
+                checkouts[folder] = repo
 
         if len(set(checkouts.values())) > 1:
             listed = "".join(f"\n  {short_path(folder)}" for folder in sorted(checkouts))
@@ -888,15 +923,15 @@ class CloneConfig:
         except MgitError:
             return False
 
-    def short_name(self, name: str) -> list[str]:
+    def short_name(self, name: str, candidates: dict[Repo, Path], checkouts: dict[Path, Repo]) -> list[str]:
         """The repo a short name stands for: the folder it names under a rule's root (`psf/requests`: `~/src/psf/requests`)
 
         Checkouts first, no network: the one checkout in such a folder, levels above it left out found by looking
         (`requests`: `~/src/*/requests`), says which. Else the rules read back from the folder give the candidates: the
         one answering `git ls-remote` is the repo, among those the rules place in that very folder (not elsewhere, through
-        a fallback rule), if any. Several, or none: an error listing them.
+        a fallback rule), if any. Several, or none: an error listing them. `candidates` and `checkouts`: from
+        `_short_name_lookup()`.
         """
-        candidates, checkouts = self._short_name_lookup(name)
         found = set(checkouts.values())
         if not found and not candidates:
             raise MgitError(f"No rule in {short_path(self.path)} places a checkout at '{name}', and no checkout found")
@@ -964,6 +999,16 @@ def remove_empty(folders: list[Path]):
     for path in reversed(folders):
         with contextlib.suppress(OSError):
             path.rmdir()
+
+
+class CheckoutsFolder:
+    """A folder of checkouts a short name names, a level of a rule's folder above them (`astral-sh`: `~/src/astral-sh`,
+    with `~/src/{owner}/{name}`), with the checkouts in it and the repo each is of (`None`: no valid `origin`)
+    """
+
+    def __init__(self, config: CloneConfig, folder: Path):
+        self.folder = folder
+        self.checkouts = {path: config.checkout_repo(path) for path in config.layout_checkouts(folder)}
 
 
 class CloneTarget:
