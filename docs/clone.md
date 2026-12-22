@@ -8,13 +8,16 @@ is `clone_details()` in `render.py`, see [output](./output.md#layouts)):
 
 ```console
 $ mgit clone https://github.com/psf/requests/blob/main/src/requests/api.py#L14
-~/ext/psf/requests  cloned
+~/src/psf/requests  cloned
 https://github.com/psf/requests.git
-  rule  github.com/{owner}/{name} -> ~/ext/{owner}/{name}
+  rule  github.com/{owner}/{name} -> ~/src/{owner}/{name}
   repo  github.com/psf/requests
 ```
 
-Run again, with this link or any other to the same repo, it says `already cloned`. The resolving
+Run again, with this link or any other to the same repo, it says `already cloned`.
+`--print-folder` prints only the folder, absolute, once cloned or already there (`-n`: where it
+would go), anything else going to stderr, nothing on stdout when it fails: for a shell function to
+`cd` into it, see the README. The resolving
 lives in `src/mgit/clone.py`, the commands in `cli.py`; `audit` and `repair` have their own
 [page](./audit.md).
 
@@ -66,27 +69,27 @@ origin URL takes (ssh, https, an alias host, another case).
 
 Text with no host (its first segment has no `.`: `psf/requests`, `requests`) is a short name: the
 folder it is, or would be, cloned to, under a rule's root (`CloneConfig.short_name()`). With
-`~/ext/{owner}/{name}` for `github.com/{owner}/{name}` and `~/github/{name}` for
+`~/src/{owner}/{name}` for `github.com/{owner}/{name}` and `~/github/{name}` for
 `github.com/zsimic/{name}` and `github.com/codrsquad/{name}`:
 
-1. **Checkouts first**, no network: a checkout in such a folder (`~/ext/psf/requests`,
+1. **Checkouts first**, no network: a checkout in such a folder (`~/src/psf/requests`,
    `~/github/requests`); a name shorter than a rule's folder gets the levels above it found by
-   looking (`~/ext/*/requests` for `requests`).
+   looking (`~/src/*/requests` for `requests`).
    One found (or several of the same repo): its `origin` is the repo.
 2. **Else the candidates** the rules give, read back from the folder as for
    [renamed repos](./audit.md#renamed-repos): `requests` is `zsimic/requests` or `codrsquad/requests`,
    as `~/github/requests`. The one answering `git ls-remote <url> HEAD` (in parallel, git never
    prompts) is the repo, among those the rules place in that very folder if any: a fallback pattern
    may send a candidate elsewhere (`acme/coder` to `~/projects/data/coder`, its group being `data`),
-   and `zsimic/mgit` still finds `~/github/mgit` through `~/ext/{owner}/{name}`.
+   and `zsimic/mgit` still finds `~/github/mgit` through `~/src/{owner}/{name}`.
 
 Several, or none answering, is an error listing them, to pick one explicitly:
 
 ```console
 $ mgit info requests
 2 checkouts found for 'requests', pick one:
-  ~/ext/psf/requests
-  ~/ext/someone/requests
+  ~/src/psf/requests
+  ~/src/someone/requests
 $ mgit info tool
 2 repos found for 'tool', pick one:
   https://github.com/codrsquad/tool
@@ -98,7 +101,7 @@ No repo found for 'nope', none of these answer:
 ```
 
 A short name is a folder, not an `owner/repo` with the host left out: `psf/requests` works because
-`~/ext/{owner}/{name}` puts it there. Read as `owner/repo`, it would match the `{owner}/{name}` of
+`~/src/{owner}/{name}` puts it there. Read as `owner/repo`, it would match the `{owner}/{name}` of
 any host, and couldn't tell a fork from its upstream.
 
 ## Errors, not guesses

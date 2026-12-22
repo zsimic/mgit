@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.clone import AuditEntry, CloneTarget, FolderAudit, OriginRepair
+    from mgit.clone import AuditEntry, CloneConfig, CloneTarget, FolderAudit, OriginRepair
     from mgit.git import GitRun, GitStats
     from mgit.model import Branch, MgitError, Note, Report, Snapshot, TuneCall, Tuning, Worktree
 
@@ -777,10 +777,16 @@ def spinner(console: Console, what: str, live: bool) -> Generator[None]:
         yield
 
 
-def clone_details(target: CloneTarget, checkout: AuditEntry | None = None, state: Text | None = None, after: Sequence[Text] = ()) -> Group:
+def clone_details(
+    target: CloneTarget,
+    checkout: AuditEntry | None = None,
+    state: Text | None = None,
+    after: Sequence[Text] = (),
+    config: CloneConfig | None = None,
+) -> Group:
     """`mgit info`: the folder first (ready to `cd` into, its state only when not cloned, or `state`), the clone URL (a
     link to follow), then the details: what `mgit clone audit` makes of `checkout`, the declared placeholder's value,
-    the rule, the repo; `after` last
+    the rule, the repo, the files of `config` when it includes others; `after` last
     """
     there = checkout is not None and checkout.path == target.folder  # The checkout `info` was pointed at is in its place
     folder = Text().append(short_path(target.folder), style=Style.heading)
@@ -815,7 +821,20 @@ def clone_details(target: CloneTarget, checkout: AuditEntry | None = None, state
 
     rows.append(("rule", Text(repr(target.rule))))
     rows.append(("repo", Text(repr(target.repo))))
+    if config and config.included:
+        rows.append(("config", config_files_text(config)))
+
     return Group(folder, url_text(target.url), *detail_lines(rows), *after)
+
+
+def config_files_text(config: CloneConfig) -> Text:
+    """The config file, then the ones it includes (named as written when next to it), those not there said so"""
+    text = Text(short_path(config.path))
+    for path, there in config.included:
+        name = path.name if path.parent == config.path.parent else short_path(path)
+        text.append(", ").append(name if there else f"{name} (not there)", style="" if there else Style.note)
+
+    return text
 
 
 def unplaced_details(entry: AuditEntry) -> Group:

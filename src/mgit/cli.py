@@ -20,6 +20,7 @@ from mgit.model import Checkout, find_target, GroomPlan, Report, TuneCall, TuneP
 if TYPE_CHECKING:
     from rich.console import Console
 
+    from mgit.clone import CloneTarget
     from mgit.model import Workspace
 
 
@@ -373,7 +374,7 @@ class InfoCommand(CliCommand):
 
             if path is None:  # A link, or a short name finding no checkout
                 target = config.resolve(self.link)
-                console.print(render.clone_details(target))
+                console.print(render.clone_details(target, config=config))
                 return not target.problem
 
         entry = config.audits(path)[0].scan().entries[0]  # A checkout: as `mgit clone audit` sees it
@@ -381,7 +382,7 @@ class InfoCommand(CliCommand):
             console.print(render.unplaced_details(entry))
             return False
 
-        console.print(render.clone_details(config.target(entry.placement), entry))
+        console.print(render.clone_details(config.target(entry.placement), entry, config=config))
         return entry.verdict.severity == "ok"
 
 
@@ -408,23 +409,30 @@ class CloneCommand(CommandGroup):
     class GetCommand(LinkCommand):
         """Clone a link's repo, unless already there (the default)."""
 
-        def __init__(self, link: str, dry_run: bool):
+        def __init__(self, link: str, dry_run: bool, print_folder=False):
             super().__init__(link)
             self.dry_run = dry_run
+            self.print_folder = print_folder
 
         @classmethod
         def add_arguments(cls, parser: argparse.ArgumentParser):
             super().add_arguments(parser)
             parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
+            what = "Only print the folder (absolute), once cloned or already there, for a shell function to `cd` into."
+            parser.add_argument("--print-folder", action="store_true", help=what)
 
         @classmethod
         def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.GetCommand:
-            return cls(namespace.link, namespace.dry_run)
+            return cls(namespace.link, namespace.dry_run, namespace.print_folder)
 
         def run(self, console: Console) -> bool:
             target = CloneConfig.load(link=self.link).resolve(self.link)
             if target.placement.arbitrary_note:
                 LOG.warning("%s: %s", target.repo, target.placement.declared_source)
+
+            if self.print_folder:
+                self.run_print_folder(target)
+                return True
 
             if target.problem or target.cloned:
                 console.print(render.clone_outcome(target))
@@ -439,6 +447,20 @@ class CloneCommand(CommandGroup):
 
             console.print(render.clone_outcome(target, run))
             return run.ok
+
+        def run_print_folder(self, target: CloneTarget):
+            """`--print-folder`: the folder alone on stdout (where it would go with `-n`), anything else on stderr, a
+            failure an error: `$(mgit clone --print-folder ...)` gives a folder to `cd` into, or nothing
+            """
+            if target.problem:
+                raise MgitError(f"{short_path(target.folder)}  {target.problem}")
+
+            if not (target.cloned or self.dry_run):
+                run = target.clone()
+                if not run.ok:
+                    raise MgitError(f"{short_path(target.folder)}  not cloned: {run.error}\n{run.detail or ''}".strip())
+
+            print(target.folder.absolute())  # Plain: no wrapping, no `~`, no color
 
     class AuditCommand(CliCommand):
         """Audit a folder of checkouts against the clone rules (all their folders by default)."""

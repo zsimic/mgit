@@ -82,9 +82,9 @@ works out the repo, and clones it into the folder your rules give it:
 
 ```console
 $ uvx mgit clone https://github.com/psf/requests/blob/main/src/requests/api.py#L14
-~/ext/psf/requests  cloned
+~/src/psf/requests  cloned
 https://github.com/psf/requests.git
-  rule  github.com/{owner}/{name} -> ~/ext/{owner}/{name}
+  rule  github.com/{owner}/{name} -> ~/src/{owner}/{name}
   repo  github.com/psf/requests
 ```
 
@@ -92,11 +92,11 @@ The rules live in `~/.config/mgit/mgit.toml`, the most specific one matching win
 
 ```toml
 [clone]
-"~/ext/{owner}/{name}" = "github.com/{owner}/{name}"
+"~/src/{owner}/{name}" = "github.com/{owner}/{name}"
 "~/github/{name}" = "github.com/me/{name}"
 ```
 
-Your own repos go to `~/github`, everyone else's under `~/ext/<owner>`. No config yet? `mgit clone`
+Your own repos go to `~/github`, everyone else's under `~/src/<owner>`. No config yet? `mgit clone`
 prints one to start from. The first line is the folder, ready for a `cd`; cloning again says
 `already cloned`, and `-n` shows the `git clone` it would run. `mgit info` (`i`) tells the same
 without cloning, for a link, a checkout, or a short name (a checkout's folder under a rule's root,
@@ -104,22 +104,30 @@ without cloning, for a link, a checkout, or a short name (a checkout's folder un
 
 ```console
 $ uvx mgit i requests
-~/ext/psf/requests
+~/src/psf/requests
 https://github.com/psf/requests.git
-  rule  github.com/{owner}/{name} -> ~/ext/{owner}/{name}
+  rule  github.com/{owner}/{name} -> ~/src/{owner}/{name}
   repo  github.com/psf/requests
+```
+
+A program can't change its shell's folder, a shell function can: with `--print-folder`, `mgit clone`
+prints only the folder (nothing when it fails, the error going to stderr), so this one clones and
+goes there, or just goes there when a short name finds a checkout:
+
+```zsh
+mc() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
 ```
 
 Folders filled by hand or by another tool? `mgit clone audit` lists what isn't where the rules
 say (misplaced checkouts, outdated origins), `mgit clone repair` fixes the origin URLs. The rules
-can do more, like hosts known under several names, or part of a folder looked up by a command:
-see the [config](https://github.com/zsimic/mgit/blob/main/docs/config.md).
+can do more, like hosts known under several names, part of a folder looked up by a command, or a
+work machine's own rules in a file of their own: see the [config](https://github.com/zsimic/mgit/blob/main/docs/config.md).
 
 
 ## Commands
 
 Most take a folder: one repo, or a folder full of them (the current directory by default). A
-folder laid out by clone rules (`~/ext/{owner}/{name}`) counts as one: its checkouts are found
+folder laid out by clone rules (`~/src/{owner}/{name}`) counts as one: its checkouts are found
 along the layout, named by their path in it (`psf/requests`). `clone` and `info` take a link or a
 short name instead.
 

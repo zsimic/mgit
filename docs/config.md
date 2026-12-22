@@ -13,9 +13,29 @@ back to `layout_checkouts()` in `model.py`.
   A missing file is an error for `clone` and `info`, there is no fallback: the error suggests a first
   rule for the given link's host (`starter_config()`), to paste.
 - TOML, read with `tomllib` (stdlib), so no new dependency. Three tables: `[hosts]`,
-  `[clone]` and `[placeholders]`.
+  `[clone]` and `[placeholders]`, and a list of other files to [include](#include).
 - Read only by the commands that need it, and only once per run. Anything wrong in it (an
   unknown table or key, a rule that can't work) is an error before any link is looked at.
+
+## Include
+
+The config can come in several files: one for every machine, another for work machines only, each
+from its own dotfiles. The main file names the others, read when they're there:
+
+```toml
+include = ["work.toml", "home.toml"]  # Relative to this file's folder, `~` works too
+
+[clone]
+"~/src/{owner}/{name}" = "github.com/{owner}/{name}"
+```
+
+- A file that isn't there is skipped: `mgit info` lists the files, those not there said so.
+- The tables of all the files add up, in no particular order, as if in one file: the same host, or
+  placeholder, in two files is an error unless set the same in both, the same pattern unless for the
+  same folder. A placeholder declared in one file serves the rules of all.
+- Only the main file can include others, an included one can't.
+- Problems are reported with the file they're in. `CloneConfig.load()` reads each through
+  `ConfigFile` in `src/mgit/clone.py`.
 
 ## Hosts
 
@@ -70,7 +90,7 @@ file doesn't matter:
 ```toml
 [clone]
 "~/github/{name}" = ["github.com/zsimic/{name}", "github.com/codrsquad/{name}"]
-"~/ext/{owner}/{name}" = "github.com/{owner}/{name}"
+"~/src/{owner}/{name}" = "github.com/{owner}/{name}"
 "~/projects/acme/{name}" = "git.example.com/acme/{name}"
 ```
 

@@ -620,11 +620,104 @@ class CloneRule:
         return candidates[0], candidates
 
 
+class ConfigFile:
+    """One file of the config: the main one, or one its `include` names, see docs/config.md#include"""
+
+    def __init__(self, path: Path, data: dict, include: list[Path]):
+        self.path = path
+        self.data = data
+        self.include = include  # The files it names (only the main one can), relative to its folder
+
+    @classmethod
+    def read(cls, path: Path, included=False) -> ConfigFile | None:
+        """The file at `path`, `None` when it's not there, anything wrong in it an error"""
+        try:
+            data = tomllib.loads(path.read_text())
+
+        except FileNotFoundError:
+            return None
+
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            raise MgitError(f"{short_path(path)}: {e}") from None
+
+        file = cls(path, data, [])
+        include = data.pop("include", [])
+        if included and include:
+            raise file.problem("include: only in the main config file")
+
+        include = [include] if isinstance(include, str) else include
+        if not isinstance(include, list) or not all(isinstance(name, str) for name in include):
+            raise file.problem("include: a file, or a list of files")
+
+        unknown = set(data) - {"hosts", "clone", "placeholders"}
+        if unknown:
+            raise file.problem(f"unknown table {', '.join(sorted(unknown))}")
+
+        file.include = [path.parent / Path(name).expanduser() for name in include]
+        return file
+
+    def problem(self, message: str) -> MgitError:
+        return MgitError(f"{short_path(self.path)}: {message}")
+
+    @staticmethod
+    def declared(files: list[ConfigFile], table: str) -> dict[str, tuple[ConfigFile, object]]:
+        """The `[<table>.<name>]` settings of `files`, by name, with the file declaring them: the same name in two files
+        is an error, unless both say the same
+        """
+        seen: dict[str, tuple[ConfigFile, object]] = {}
+        for file in files:
+            for name, settings in file.data.get(table, {}).items():
+                key = name.lower() if table == "hosts" else name  # Host names ignore case
+                if key in seen and seen[key][1] != settings:
+                    raise file.problem(f'[{table}."{name}"] also in {short_path(seen[key][0].path)}, set differently')
+
+                seen.setdefault(key, (file, settings))
+
+        return seen
+
+    def placeholder(self, name: str, settings: object) -> Placeholder:
+        """The placeholder a `[placeholders.<name>]` table of this file describes"""
+        if not name.isidentifier() or not isinstance(settings, dict) or set(settings) - {"folders", "command", "cached"}:
+            raise self.problem(f"[placeholders.{name}] takes `folders`, `command` and `cached`, nothing else")
+
+        folders = settings.get("folders", False)
+        command = settings.get("command")
+        cached = settings.get("cached", False)
+        if not isinstance(folders, bool) or not isinstance(cached, bool):
+            raise self.problem(f"[placeholders.{name}] folders, cached: true or false")
+
+        if command is not None and (not isinstance(command, str) or "{path}" not in command):
+            raise self.problem(f"[placeholders.{name}] command: a string using {{path}}")
+
+        if not folders and not command:
+            raise self.problem(f"[placeholders.{name}] needs `folders = true`, a `command`, or both")
+
+        if cached and not command:
+            LOG.warning("%s: [placeholders.%s] cached = true does nothing without a `command`", short_path(self.path), name)
+
+        return Placeholder(name, folders, command, cached)
+
+    def rules(self, placeholders: dict[str, Placeholder]) -> Iterator[CloneRule]:
+        """The rules of this file's `[clone]` table, `placeholders` those declared in all the files"""
+        for folder, patterns in self.data.get("clone", {}).items():
+            patterns = [patterns] if isinstance(patterns, str) else patterns
+            if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) for p in patterns):
+                raise self.problem(f"[clone] '{folder}': a pattern, or a list of patterns")
+
+            for pattern in patterns:
+                rule = CloneRule(folder, pattern, placeholders)
+                if rule.problem:
+                    raise self.problem(f"[clone] '{folder}' = '{pattern}': {rule.problem}")
+
+                yield rule
+
+
 class CloneConfig:
     """The `[hosts]`, `[clone]` and `[placeholders]` tables of the config file, see docs/config.md"""
 
-    def __init__(self, path: Path, hosts: list[Host], rules: list[CloneRule]):
+    def __init__(self, path: Path, hosts: list[Host], rules: list[CloneRule], included: list[tuple[Path, bool]] | None = None):
         self.path = path
+        self.included = included or []  # The files `include` names, and whether each was there (a missing one is skipped)
         self.hosts = {host.name: host for host in hosts}
         self.rules = rules
         claimed = {tuple(alias) for host in hosts for alias in host.aliases}
@@ -635,75 +728,53 @@ class CloneConfig:
 
     @classmethod
     def load(cls, path: Path | None = None, link: str | None = None) -> CloneConfig:
-        """The config file at `path` (`config_path()` by default), a missing one an error suggesting a first rule for the
-        host of `link` (what the command was given), if any
+        """The config file at `path` (`config_path()` by default), with the files its `include` names that are there, a
+        missing one an error suggesting a first rule for the host of `link` (what the command was given), if any
+
+        The files' tables add up, in no particular order: the same host, placeholder or pattern in two of them is an error,
+        unless both say the same.
         """
         path = path or config_path()
-        try:
-            data = tomllib.loads(path.read_text())
-
-        except FileNotFoundError:
+        main = ConfigFile.read(path)
+        if main is None:
             example = "\n".join(f"  {line}" for line in starter_config(link).splitlines())
             message = f"No config file {short_path(path)}: it says where repos go, for example:\n{example}\nMore in {CONFIG_DOCS}"
-            raise MgitError(message) from None
+            raise MgitError(message)
 
-        except (OSError, tomllib.TOMLDecodeError) as e:
-            raise MgitError(f"{short_path(path)}: {e}") from None
-
-        def problem(message: str) -> MgitError:
-            return MgitError(f"{short_path(path)}: {message}")
-
-        unknown = set(data) - {"hosts", "clone", "placeholders"}
-        if unknown:
-            raise problem(f"unknown table {', '.join(sorted(unknown))}")
+        files = [main]
+        included = []
+        for other in main.include:
+            file = ConfigFile.read(other, included=True)
+            included.append((other, file is not None))  # Not there (not on this machine): skipped
+            if file:
+                files.append(file)
 
         hosts = []
-        for name, settings in data.get("hosts", {}).items():
+        for name, (file, settings) in ConfigFile.declared(files, "hosts").items():
             host = Host.from_config(name, settings)
             if isinstance(host, str):
-                raise problem(f'[hosts."{name}"] {host}')
+                raise file.problem(f'[hosts."{name}"] {host}')
 
             hosts.append(host)
 
         placeholders = {}
-        for name, settings in data.get("placeholders", {}).items():
-            if not name.isidentifier() or not isinstance(settings, dict) or set(settings) - {"folders", "command", "cached"}:
-                raise problem(f"[placeholders.{name}] takes `folders`, `command` and `cached`, nothing else")
+        for name, (file, settings) in ConfigFile.declared(files, "placeholders").items():
+            placeholders[name] = file.placeholder(name, settings)
 
-            folders = settings.get("folders", False)
-            command = settings.get("command")
-            cached = settings.get("cached", False)
-            if not isinstance(folders, bool) or not isinstance(cached, bool):
-                raise problem(f"[placeholders.{name}] folders, cached: true or false")
+        rules: dict[str, tuple[ConfigFile, CloneRule]] = {}
+        for file in files:
+            for rule in file.rules(placeholders):
+                if rule.pattern in rules:
+                    seen, known = rules[rule.pattern]
+                    if seen is not file and known.folder == rule.folder:
+                        continue  # The same rule in another file
 
-            if command is not None and (not isinstance(command, str) or "{path}" not in command):
-                raise problem(f"[placeholders.{name}] command: a string using {{path}}")
+                    also = "" if seen is file else f", also in {short_path(seen.path)}"
+                    raise file.problem(f"[clone] '{rule.pattern}' appears twice{also}")
 
-            if not folders and not command:
-                raise problem(f"[placeholders.{name}] needs `folders = true`, a `command`, or both")
+                rules[rule.pattern] = (file, rule)
 
-            if cached and not command:
-                LOG.warning("%s: [placeholders.%s] cached = true does nothing without a `command`", short_path(path), name)
-
-            placeholders[name] = Placeholder(name, folders, command, cached)
-
-        rules: dict[str, CloneRule] = {}
-        for folder, patterns in data.get("clone", {}).items():
-            patterns = [patterns] if isinstance(patterns, str) else patterns
-            if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) for p in patterns):
-                raise problem(f"[clone] '{folder}': a pattern, or a list of patterns")
-
-            for pattern in patterns:
-                rule = CloneRule(folder, pattern, placeholders)
-                if pattern in rules:
-                    raise problem(f"[clone] '{pattern}' appears twice")
-
-                if rule.problem:
-                    raise problem(f"[clone] '{folder}' = '{pattern}': {rule.problem}")
-
-                rules[pattern] = rule
-
-        return cls(path, hosts, list(rules.values()))
+        return cls(path, hosts, [rule for _, rule in rules.values()], included)
 
     def unaliased(self, segments: list[str]) -> list[str]:
         """`segments` with the longest alias at their start replaced by the host it stands for"""
@@ -818,10 +889,10 @@ class CloneConfig:
             return False
 
     def short_name(self, name: str) -> list[str]:
-        """The repo a short name stands for: the folder it names under a rule's root (`psf/requests`: `~/ext/psf/requests`)
+        """The repo a short name stands for: the folder it names under a rule's root (`psf/requests`: `~/src/psf/requests`)
 
         Checkouts first, no network: the one checkout in such a folder, levels above it left out found by looking
-        (`requests`: `~/ext/*/requests`), says which. Else the rules read back from the folder give the candidates: the
+        (`requests`: `~/src/*/requests`), says which. Else the rules read back from the folder give the candidates: the
         one answering `git ls-remote` is the repo, among those the rules place in that very folder (not elsewhere, through
         a fallback rule), if any. Several, or none: an error listing them.
         """
