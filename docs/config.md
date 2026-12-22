@@ -1,21 +1,25 @@
 # Config
 
 [`mgit clone`](./clone.md) and `mgit info` read a config file, loaded by `CloneConfig.load()` in
-`src/mgit/clone.py`. Every other command works with no config file: given a folder with no checkout
-directly inside, they read it, when there is one, to find checkouts along the rules' folders under
-it (`mgit pending ~/projects` goes through `~/projects/{group}/{name}`): `Workspace.scan()` falls
-back to `layout_checkouts()` in `model.py`.
+`src/mgit/clone.py`. Every other command works with no config file: given a folder, they read it,
+when there is one, to find checkouts along the rules' folders under it as well as those directly
+inside (`mgit pending ~/projects` goes through `~/projects/{group}/{name}`, `~/ws` through
+`~/ws/{name}` and `~/ws/ha/{name}`): `Workspace.scan()` calls `layout_checkouts()` in `model.py`. A
+broken config is then only a warning when the folder has checkouts directly inside.
 
 ## The file
 
 - `$XDG_CONFIG_HOME/mgit/mgit.toml`, so `~/.config/mgit/mgit.toml` by default (macOS included, as
   most CLI tools do). `$MGIT_CONFIG` points elsewhere: tests use it to stay off the user's file.
   A missing file is an error for `clone` and `info`, there is no fallback: the error suggests a first
-  rule for the given link's host (`starter_config()`), to paste.
+  rule for the given link's host (`starter_config()`), to paste: a `NoConfigError`, which
+  `render.problem()` shows in color, linking to the guide's config page (`CONFIG_DOCS`).
 - TOML, read with `tomllib` (stdlib), so no new dependency. Three tables: `[hosts]`,
   `[clone]` and `[placeholders]`, and a list of other files to [include](#include).
 - Read only by the commands that need it, and only once per run. Anything wrong in it (an
   unknown table or key, a rule that can't work) is an error before any link is looked at.
+- `mgit config` shows each file as written (`ConfigFile.texts()`), highlighted by `rich`'s `Syntax`
+  (pygments, which `rich` depends on), then loads them: a problem is reported after the files.
 
 ## Include
 

@@ -140,7 +140,7 @@ def test_git_failures(cli, git):  # noqa: ARG001
 
 
 def git_calls(caplog) -> list[str]:
-    """git commands run so far (from the debug log `-v` shows), without the `git -C <path>` prefix"""
+    """git commands run so far (from the debug log `-vv` shows), without the `git -C <path>` prefix"""
     return [r.getMessage().split(" ", 3)[3] for r in caplog.records if r.getMessage().startswith("git -C ")]
 
 

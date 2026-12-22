@@ -5,7 +5,9 @@ workspace folder, and cleaning up merged branches.
 
 ## Docs — read before diving into the code
 
-- **[`docs/`](./docs/index.md)** — how the repo works inside. Users read [`README.md`](./README.md).
+- **[`docs/`](./docs/index.md)** — how the repo works inside. Users read [`README.md`](./README.md)
+  and the [`guide/`](./guide/index.md): update the guide too when changing what users see (a
+  command, an option, the output, the config file), `tox -e guide` checks it builds.
 
 ## Working notes
 

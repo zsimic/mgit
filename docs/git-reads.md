@@ -1,7 +1,7 @@
 # Git reads and invalidation
 
 Every read happens on first access to the class it feeds, and its result lives as long as the
-`Snapshot` holding it. `mgit -v` lists the git commands run: on a clean checkout, plain `mgit` runs
+`Snapshot` holding it. `mgit -vv` lists the git commands run: on a clean checkout, plain `mgit` runs
 `for-each-ref`, `for-each-ref --merged` (for the `†` markers), `status`; `mgit b` adds the
 `BranchActivity` read (`test_verbose` pins both).
 

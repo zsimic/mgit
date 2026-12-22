@@ -12,6 +12,8 @@ and branches whose PRs got squash-merged weeks ago (`git branch -d` doesn't see 
 so they never leave). `mgit` shows it all at a glance. It's not a git replacement, just the
 answer without typing five git commands in every repo.
 
+The [guide](https://zsimic.github.io/mgit/) has it all, from a first run to cloning from any link.
+
 
 ## Try it
 
@@ -115,7 +117,7 @@ prints only the folder (nothing when it fails, the error going to stderr), so th
 goes there, or just goes there when a short name finds a checkout:
 
 ```zsh
-mc() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
+ccd() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
 ```
 
 Folders filled by hand or by another tool? `mgit clone audit` lists what isn't where the rules
@@ -139,10 +141,12 @@ short name instead.
 | `groom`    | `g` | fetch, delete merged branches (local and remote), pull       |
 | `branches` | `b` | local branches, and how each stands against the default one  |
 | `pending`  |     | what each checkout has pending: changes, stashes, unpushed   |
+| `overview` |     | where work is pending, per folder: a recap of many checkouts |
 | `main`     | `m` | check out the default branch, whatever it's called           |
 | `legend`   | `l` | every symbol and color, explained                            |
 | `clone`    | `c` | clone a repo from any link to it, into its folder            |
 | `info`     | `i` | where a repo is, or would be, cloned                         |
+| `config`   |     | the config file, and the files it includes                   |
 | `tune`     |     | make git faster where it would gain (`⎈`)                    |
 
 The one-letter forms are for terminal dwellers: `mgit g` is `mgit groom`.
@@ -151,8 +155,8 @@ A `⎈` marks a big repo git could handle faster: `mgit tune` packs its refs, wr
 and turns on the untracked cache, all things git picks up on its own. Nothing else changes: every
 branch, local or remote, stays as it was.
 
-Add `-v` for a summary of the git commands run and how long they took, `-vv` to list each one
-(`-v` already does on a single checkout).
+Add `-v` for a summary of the git commands run and how long they took, `-vv` to also list each
+one as it runs.
 
 
 ## Keeping it

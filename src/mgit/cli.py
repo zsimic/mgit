@@ -13,15 +13,14 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from mgit import render
-from mgit.clone import CheckoutsFolder, CloneConfig
+from mgit.clone import CheckoutsFolder, CloneConfig, config_path, ConfigFile
 from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
-from mgit.model import Checkout, find_target, GroomPlan, Report, TuneCall, TunePlan
+from mgit.model import Checkout, find_target, GroomPlan, Overview, Report, Tally, TuneCall, TunePlan, Workspace
 
 if TYPE_CHECKING:
     from rich.console import Console
 
-    from mgit.clone import CloneTarget
-    from mgit.model import Workspace
+    from mgit.clone import CloneRule, CloneTarget
 
 
 def command_name_from_class(cls: type) -> str:
@@ -91,9 +90,6 @@ class FolderTargetCommand(CliCommand, ABC):
 
         if self.single_only:
             raise MgitError(f"{self.command_name()} only supports one git checkout")
-
-        if self.verbosity == 1:
-            LOG.setLevel(logging.INFO)  # A line per git command run would drown a workspace: `-vv` for those, the summary tells
 
         return self.run_multi(console, target)
 
@@ -550,6 +546,101 @@ class CloneCommand(CommandGroup):
 
 
 @cli_command
+class OverviewCommand(CliCommand):
+    """Show where work is pending, per folder: a recap of many checkouts."""
+
+    workers = 8  # Checkouts read at once
+
+    def __init__(self, folder: Path | None):
+        self.folder = folder
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser):
+        what = "A folder of checkouts (default: every folder the clone rules place checkouts in, else the current one)"
+        parser.add_argument("folder", nargs="?", type=user_path, help=what)
+
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> OverviewCommand:
+        return cls(namespace.folder)
+
+    def folders(self) -> list[tuple[Path, list[CloneRule]]]:
+        """The folders to recap, each with the rules placing checkouts in it"""
+        config = None
+        if config_path().is_file():
+            try:
+                config = CloneConfig.load()
+
+            except MgitError:
+                if self.folder is None:
+                    raise  # The folders come from the config
+
+                # `Workspace.scan()` warns about it
+
+        if self.folder is None and config and config.rules:
+            return [(root, config.covering(root)) for root in config.roots()]
+
+        folder = (self.folder or Path.cwd()).absolute()
+        if Checkout.is_checkout(folder):
+            raise MgitError(f"{short_path(folder)} is a checkout: `mgit overview` recaps a folder of them")
+
+        return [(folder, config.covering(folder) if config else [])]
+
+    def run(self, console: Console) -> bool:
+        ok = True
+        for index, (folder, rules) in enumerate(self.folders()):
+            if index:
+                console.print()
+
+            if not folder.is_dir():
+                console.print(Text(short_path(folder), style=render.Style.heading).append("  not there yet", style=render.Style.note))
+                continue
+
+            workspace = Workspace.scan(folder)
+            found = Overview(workspace)
+            progress = render.OverviewProgress(console, folder, len(workspace.checkouts))
+            with progress.shown(live_view(console)):
+                for checkout_index, result in workspace.completed(Tally.read, self.workers):
+                    found.add(workspace.checkouts[checkout_index], result)
+                    progress.done += 1
+
+            console.print(render.overview(found, rules))
+            ok = ok and not found.problems
+
+        return ok
+
+
+@cli_command
+class ConfigCommand(CliCommand):
+    """Show the config file, and the files it includes."""
+
+    def __init__(self, path_only=False):
+        self.path_only = path_only
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser):
+        what = "Only print the path of the config file (absolute), there or not: `$EDITOR $(mgit config --path)`."
+        parser.add_argument("--path", action="store_true", dest="path_only", help=what)
+
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> ConfigCommand:
+        return cls(namespace.path_only)
+
+    def run(self, console: Console) -> bool:
+        path = config_path()
+        if self.path_only:
+            print(path.absolute())  # Plain: no wrapping, no `~`, no color
+            return True
+
+        if not path.is_file():
+            CloneConfig.load(path)  # An error saying where the file goes, with a first rule to start from
+
+        origin = "$MGIT_CONFIG" if os.environ.get("MGIT_CONFIG") else None
+        console.print(render.config_files(ConfigFile.texts(path), origin))
+        CloneConfig.load(path)  # Anything wrong in the files: an error, once they're shown
+        return True
+
+
+@cli_command
 class TuneCommand(FolderTargetCommand):
     """Make git faster where it would gain (`⎈`), changing nothing of what it does."""
 
@@ -610,7 +701,7 @@ def add_global_arguments(parser: argparse.ArgumentParser, with_defaults: bool):
     """Options accepted before the command, and after it: there without defaults, not to override those given before it"""
     verbose, color = (0, "auto") if with_defaults else (argparse.SUPPRESS, argparse.SUPPRESS)
     parser.add_argument(
-        "-v", "--verbose", action="count", default=verbose, help="Summarize the git commands run, list each for one checkout (-vv: always)."
+        "-v", "--verbose", action="count", default=verbose, help="Summarize the git commands run (-vv: list each one as it runs)."
     )
     parser.add_argument("--color", choices=("auto", "always", "never"), default=color, help="Control ANSI color output.")
     parser.add_argument(
@@ -701,8 +792,8 @@ def normalized_cli_args(args: list[str]) -> list[str]:
 
 
 def setup_logging(verbose: bool):
-    """`-v` shows each git command run (docs/running-git.md), on stderr: plain lines, never wrapped, easy to grep
-    A workspace shows them only with `-vv` (`FolderTargetCommand.run()`)
+    """`-vv` shows each git command run (docs/running-git.md), on stderr: plain lines, never wrapped, easy to grep
+    (`-v` only summarizes them at the end)
     """
     for handler in list(LOG.handlers):
         LOG.removeHandler(handler)
@@ -735,7 +826,7 @@ def main():
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
     command = namespace.command_type.from_namespace(namespace)
     color = None if namespace.color == "auto" else namespace.color == "always"
-    setup_logging(namespace.verbose > 0)
+    setup_logging(namespace.verbose > 1)
     command.verbosity = namespace.verbose
     stats = Git.stats = GitStats() if namespace.verbose else None
     try:
@@ -743,7 +834,7 @@ def main():
             sys.exit(1)
 
     except MgitError as e:
-        render.console(color, stderr=True).print(Text(e.message, style=render.Style.problem))
+        render.console(color, stderr=True).print(render.problem(e))
         sys.exit(e.exit_code)
 
     except KeyboardInterrupt:  # Ctrl-C: git was interrupted too (see `Git.run()`), no traceback
@@ -754,6 +845,7 @@ def main():
         Git.stats = None
         if stats and stats.calls:  # Last on stderr, after any error
             stderr = render.console(color, stderr=True)
+            stderr.print(render.verbose_separator())
             for hint in command.hints:
                 stderr.print(hint)
 

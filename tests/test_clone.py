@@ -186,6 +186,15 @@ def test_config_include(cli, monkeypatch):
     assert info["config"] == "<root>/mgit.toml, work.toml, home.toml (not there)"
     assert shown(cli, "github.com/psf/requests")["folder"] == "<root>/src/psf/requests  not cloned"
 
+    # `mgit config`: each file under its path, as written
+    cli.run("config")
+    assert cli.succeeded
+    lines = str(cli.logged.stdout).replace(str(root), "<root>").splitlines()
+    assert lines[:3] == ["<root>/mgit.toml  from $MGIT_CONFIG", '  include = ["work.toml", "home.toml"]', "  [placeholders.x]"]
+    assert "<root>/work.toml" in lines
+    assert '  aliases = ["github.example.com"]' in lines
+    assert lines[-1] == "<root>/home.toml  not there"
+
     for main_text, work_text, problem in (
         ("include = 1", "", "mgit.toml: include: a file, or a list of files"),
         ('include = "work.toml"', 'include = ["x.toml"]', "work.toml: include: only in the main config file"),
@@ -198,6 +207,11 @@ def test_config_include(cli, monkeypatch):
         cli.run("info", "github.com/psf/requests")
         assert cli.failed
         assert problem in cli.logged.stderr
+
+    cli.run("config")  # The files are shown, then what's wrong in them
+    assert cli.failed
+    assert "  [clone]" in cli.logged.stdout
+    assert "appears twice, also in " in cli.logged.stderr
 
 
 @pytest.mark.usefixtures("config")
@@ -283,8 +297,14 @@ def test_info_errors(cli, config, monkeypatch):
     monkeypatch.setenv("MGIT_CONFIG", "no-such-file.toml")  # A first rule suggested, for the host of the link given
     cli.run("clone", "-n", "https://gitlab.com/group/repo/-/blob/main/x.py")
     assert cli.failed
-    starter = 'No config file no-such-file.toml: it says where repos go, for example:\n  [clone]\n  "~/src/{owner}/{name}" = "gitlab.com/'
+    starter = 'No config file no-such-file.toml: it says where repos go, for example:\n\n  [clone]\n  "~/src/{owner}/{name}" = "gitlab.com/'
     assert starter in cli.logged.stderr
+    cli.run("config")
+    assert cli.failed
+    assert "No config file no-such-file.toml" in cli.logged.stderr
+    cli.run("config", "--path")  # Where it goes, there or not
+    assert cli.succeeded
+    assert cli.logged.stdout.contents().strip() == str(Path("no-such-file.toml").absolute())
 
 
 @pytest.mark.usefixtures("config")
@@ -380,7 +400,7 @@ def test_clone_audit(cli, git, monkeypatch):
 
 
 def test_layout_workspace(cli, git, config, monkeypatch):
-    # A folder with no checkout directly inside: its checkouts along the levels of the rules' folders under it
+    # A folder's checkouts along the levels of the rules' folders under it, with those directly inside
     for path in ("projects/web/kit", "projects/web-ui/kit", "projects/stray/deep/tool"):
         git.init(path, include_readme=False)
 
@@ -390,13 +410,43 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["web/kit", "web-ui/kit"]  # Off-layout aside
     cli.run("pending projects")
     assert str(cli.logged.stdout).splitlines() == ["web/kit:", "  ? notes.txt"]
-    cli.run("status projects/web")  # Checkouts directly inside: the config isn't looked at
+    cli.run("overview projects")  # Tallied per first level: `web/kit` has an untracked file
+    assert cli.succeeded
+    lines = str(cli.logged.stdout).replace(str(Path.cwd()), "<root>").splitlines()
+    assert lines[0] == "<root>/projects  2 checkouts"
+    rows = [line.split() for line in lines[lines.index("") + 1 :]]
+    assert rows == [
+        ["checkouts", "changes", "unpushed", "groomable", "stashes", "stale", "fetch"],
+        ["web", "1", "1", "·", "·", "·", "·"],
+        ["web-ui", "1", "·", "·", "·", "·", "·"],
+        ["total", "2", "1", "·", "·", "·", "·"],
+    ]
+    cli.run("overview")  # Every folder the rules place checkouts in
+    assert "<root>/projects  2 checkouts" in str(cli.logged.stdout).replace(str(Path.cwd()), "<root>")
+    assert "github  not there yet" in cli.logged.stdout
+    cli.run("overview projects/web/kit")
+    assert cli.failed
+    assert "is a checkout: `mgit overview` recaps a folder of them" in cli.logged.stderr
+
+    cli.run("status projects/web")  # Directly inside, and along the layout: shown once
     assert str(cli.logged.stdout).split() == ["kit", "?1", "main"]
 
     monkeypatch.setenv("MGIT_CONFIG", str(config.parent / "no-such.toml"))  # No config file: only direct checkouts
     cli.run("status projects")
     assert cli.failed
     assert "projects: no git checkouts" in cli.logged
+
+    git.init("projects/solo", include_readme=False)  # Mixed depths: directly inside, and along the layout
+    cli.run("status projects")
+    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["solo"]
+    monkeypatch.setenv("MGIT_CONFIG", str(config))
+    cli.run("status projects")
+    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["solo", "web/kit", "web-ui/kit"]
+    config.write_text("[clone")  # A broken config doesn't hide the checkouts directly inside
+    cli.run("status projects")
+    assert cli.succeeded
+    assert "Expected ']'" in cli.logged.stderr
+    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["solo"]
 
 
 def test_audit_progress(config):
