@@ -14,13 +14,18 @@ uv sync  # creates ./.venv, with mgit installed in editable mode
 
 ## Running the tests
 
-`.venv/bin/pytest` for quick iterations, `tox` for the whole thing (CI calls its environments).
-Its `envlist` tests on the Python tox runs on (`py`): with `uvx --with tox-uv tox`, the one uv
-picks, newest first; `uvx --python 3.13 ...` or `tox -e py313` for another one. `tox -l` lists
-every environment, and `tox.ini` is the authority on what each one does.
+`.venv/bin/pytest` for quick iterations (`-n 6` runs tests in parallel, as `tox` does), `tox` for
+the whole thing (CI calls its environments). Its `envlist` tests on the Python tox runs on (`py`):
+with `uvx --with tox-uv tox`, the one uv picks, newest first; `uvx --python 3.13 ...` or
+`tox -e py313` for another one. `tox -l` lists every environment, and `tox.ini` is the authority on
+what each one does.
 
 For coverage, run `tox -e py,coverage` (or several versions: `tox -e py313,py315,coverage`), then
 open `.tox/test-reports/htmlcov/index.html`.
+
+`tox -e slowtrace` reports the tests that wait the longest, and the line each one waits on most, with
+[pytest-slowtrace](https://github.com/thatch/pytest-slowtrace). Most of the suite's time goes to
+running git: what's worth fixing is a wait for a timeout, or repos set up with more git calls than needed.
 
 ## Before you open a PR
 

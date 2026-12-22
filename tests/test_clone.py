@@ -63,14 +63,14 @@ def shown_raw(cli, link: str) -> str:
     """`mgit info <link>` output, the command having failed (a misplaced checkout, say)"""
     cli.run("info", link)
     assert cli.failed
-    return str(cli.logged.stdout)
+    return cli.logged.stdout
 
 
 def shown(cli, link: str) -> dict[str, str]:
     """`mgit info <link>` output, as label -> value: the folder and the URL come first, unlabeled"""
     cli.run("info", link)
     assert cli.succeeded, cli.logged
-    folder, url, *details = str(cli.logged.stdout).replace(str(Path.cwd()), "<root>").splitlines()
+    folder, url, *details = cli.logged.stdout.replace(str(Path.cwd()), "<root>").splitlines()
     info = {"folder": folder.strip(), "url": url.strip()}
     for line in details:
         label, value = line.split(maxsplit=1)
@@ -189,7 +189,7 @@ def test_config_include(cli, monkeypatch):
     # `mgit config`: each file under its path, as written
     cli.run("config")
     assert cli.succeeded
-    lines = str(cli.logged.stdout).replace(str(root), "<root>").splitlines()
+    lines = cli.logged.stdout.replace(str(root), "<root>").splitlines()
     assert lines[:3] == ["<root>/mgit.toml  from $MGIT_CONFIG", '  include = ["work.toml", "home.toml"]', "  [placeholders.x]"]
     assert "<root>/work.toml" in lines
     assert '  aliases = ["github.example.com"]' in lines
@@ -304,7 +304,7 @@ def test_info_errors(cli, config, monkeypatch):
     assert "No config file no-such-file.toml" in cli.logged.stderr
     cli.run("config", "--path")  # Where it goes, there or not
     assert cli.succeeded
-    assert cli.logged.stdout.contents().strip() == str(Path("no-such-file.toml").absolute())
+    assert cli.logged.stdout.strip() == str(Path("no-such-file.toml").absolute())
 
 
 @pytest.mark.usefixtures("config")
@@ -326,7 +326,7 @@ def test_clone_audit(cli, git, monkeypatch):
     Path("projects/web/stray").mkdir()
     cli.run("clone", "audit", "projects")
     assert cli.failed
-    lines = [line.rstrip() for line in str(cli.logged.stdout).replace(str(Path.cwd()), "<root>").splitlines()]
+    lines = [line.rstrip() for line in cli.logged.stdout.replace(str(Path.cwd()), "<root>").splitlines()]
     assert lines == [
         "<root>/projects  8 checkouts, 1 ok",
         "  rule git.example.com/acme/{group}-{name} -> <root>/projects/{group}/{name}",
@@ -343,7 +343,7 @@ def test_clone_audit(cli, git, monkeypatch):
     ]
 
     cli.run("clone", "audit", "--list", "projects")  # What the command said is cached
-    stdout = str(cli.logged.stdout).replace(str(Path.cwd()), "<root>")
+    stdout = cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert "acme/zz-tool    misplaced -> <root>/projects/zz/tool (group zz from command), nothing local" in stdout
     assert "web/ui-kit      misplaced -> <root>/projects/web-ui/kit (group web-ui from folder), local work: 1 uncommitted" in stdout
 
@@ -357,7 +357,7 @@ def test_clone_audit(cli, git, monkeypatch):
     monkeypatch.chdir("projects/web/kit/.git")  # `i` is short for `info`, on the current checkout by default
     cli.run("i")
     assert cli.succeeded
-    assert str(cli.logged.stdout).replace(str(root), "<root>").startswith("<root>/projects/web/kit\nhttps://")
+    assert cli.logged.stdout.replace(str(root), "<root>").startswith("<root>/projects/web/kit\nhttps://")
     monkeypatch.chdir(root)
     cli.run("info", "projects/web/kit2")
     assert cli.failed
@@ -376,7 +376,7 @@ def test_clone_audit(cli, git, monkeypatch):
     Path("group.sh").write_text("#!/bin/sh\necho oops >&2; exit 3\n")  # Failing every time (offline, say): not run anymore
     cli.run("clone", "audit", "projects")
     assert "[placeholders.group] command failed the first 3 times, last: oops: not running it anymore" in cli.logged.stderr
-    assert cli.logged.stderr.contents().count("not running it anymore") == 1
+    assert cli.logged.stderr.count("not running it anymore") == 1
     assert "  misplaced               2  acme/zz-tool, web/ui-kit\n" in cli.logged.stdout  # Cache and folders still used
 
     oldie = git.init("projects/web/oldie")  # Misplaced (it goes to `web/old`), with work found nowhere else
@@ -407,12 +407,12 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     Path("projects/web/kit/notes.txt").write_text("")
     cli.run("status projects")
     assert cli.succeeded
-    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["web/kit", "web-ui/kit"]  # Off-layout aside
+    assert [line.split()[0] for line in cli.logged.stdout.splitlines()] == ["web/kit", "web-ui/kit"]  # Off-layout aside
     cli.run("pending projects")
-    assert str(cli.logged.stdout).splitlines() == ["web/kit:", "  ? notes.txt"]
+    assert cli.logged.stdout.splitlines() == ["web/kit:", "  ? notes.txt"]
     cli.run("overview projects")  # Tallied per first level: `web/kit` has an untracked file
     assert cli.succeeded
-    lines = str(cli.logged.stdout).replace(str(Path.cwd()), "<root>").splitlines()
+    lines = cli.logged.stdout.replace(str(Path.cwd()), "<root>").splitlines()
     assert lines[0] == "<root>/projects  2 checkouts"
     rows = [line.split() for line in lines[lines.index("") + 1 :]]
     assert rows == [
@@ -422,14 +422,14 @@ def test_layout_workspace(cli, git, config, monkeypatch):
         ["total", "2", "1", "·", "·", "·", "·"],
     ]
     cli.run("overview")  # Every folder the rules place checkouts in
-    assert "<root>/projects  2 checkouts" in str(cli.logged.stdout).replace(str(Path.cwd()), "<root>")
+    assert "<root>/projects  2 checkouts" in cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert "github  not there yet" in cli.logged.stdout
     cli.run("overview projects/web/kit")
     assert cli.failed
     assert "is a checkout: `mgit overview` recaps a folder of them" in cli.logged.stderr
 
     cli.run("status projects/web")  # Directly inside, and along the layout: shown once
-    assert str(cli.logged.stdout).split() == ["kit", "?1", "main"]
+    assert cli.logged.stdout.split() == ["kit", "?1", "main"]
 
     monkeypatch.setenv("MGIT_CONFIG", str(config.parent / "no-such.toml"))  # No config file: only direct checkouts
     cli.run("status projects")
@@ -438,15 +438,15 @@ def test_layout_workspace(cli, git, config, monkeypatch):
 
     git.init("projects/solo", include_readme=False)  # Mixed depths: directly inside, and along the layout
     cli.run("status projects")
-    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["solo"]
+    assert [line.split()[0] for line in cli.logged.stdout.splitlines()] == ["solo"]
     monkeypatch.setenv("MGIT_CONFIG", str(config))
     cli.run("status projects")
-    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["solo", "web/kit", "web-ui/kit"]
+    assert [line.split()[0] for line in cli.logged.stdout.splitlines()] == ["solo", "web/kit", "web-ui/kit"]
     config.write_text("[clone")  # A broken config doesn't hide the checkouts directly inside
     cli.run("status projects")
     assert cli.succeeded
     assert "Expected ']'" in cli.logged.stderr
-    assert [line.split()[0] for line in str(cli.logged.stdout).splitlines()] == ["solo"]
+    assert [line.split()[0] for line in cli.logged.stdout.splitlines()] == ["solo"]
 
 
 def test_audit_progress(config):
@@ -537,7 +537,7 @@ command = "'{root}/kind.sh' {{path}}"
     git.init("src/other/kit", include_readme=False).remote("add", "origin", "local.example.com:other/kit.git")
     cli.run("info", "kit")
     assert cli.failed
-    stderr = cli.logged.stderr.contents().replace(str(root), "<root>")
+    stderr = cli.logged.stderr.replace(str(root), "<root>")
     assert "2 checkouts found for 'kit', pick one:\n  <root>/apps/web/kit\n  <root>/src/other/kit\n" in stderr
 
     cli.run("info", "nope")
@@ -547,17 +547,15 @@ command = "'{root}/kind.sh' {{path}}"
     # No checkout by that name, but a folder of checkouts (a level above them, `{group}` here): listed, no network
     cli.run("info", "web")
     assert cli.succeeded
-    assert (
-        cli.logged.stdout.contents().replace(str(root), "<root>") == "<root>/apps/web  1 checkout\n  kit  local.example.com/acme/web-kit\n"
-    )
+    assert cli.logged.stdout.replace(str(root), "<root>") == "<root>/apps/web  1 checkout\n  kit  local.example.com/acme/web-kit\n"
     cli.run("clone", "--print-folder", "web")  # Nothing to clone: the folder, to `cd` into
-    assert cli.logged.stdout.contents() == f"{root}/apps/web\n"
+    assert cli.logged.stdout == f"{root}/apps/web\n"
 
     git.init("src/other/bare", include_readme=False)
     Path("apps/other").mkdir()
     cli.run("info", "other")  # Two such folders: pick one, by its path
     assert cli.failed
-    assert "2 folders found for 'other', pick one:\n  <root>/apps/other\n  <root>/src/other\n" in cli.logged.stderr.contents().replace(
+    assert "2 folders found for 'other', pick one:\n  <root>/apps/other\n  <root>/src/other\n" in cli.logged.stderr.replace(
         str(root), "<root>"
     )
     cli.run("info", "src/other")
@@ -570,7 +568,7 @@ def test_clone_get(cli, git, monkeypatch):
     local_ssh(monkeypatch, git, "acme/tool")
     cli.run("clone", "-n", "local.example.com/acme/tool")  # `get`'s option, before the link: shows what a clone would run
     assert cli.succeeded
-    stdout = cli.logged.stdout.contents().replace(str(Path.cwd()), "<root>")
+    stdout = cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert stdout.startswith("<root>/local/tool  would be cloned\nlocal.example.com:acme/tool.git\n")  # Laid out as `info`
     assert "\n  $ git clone --quiet -- local.example.com:acme/tool.git <root>/local/tool\n" in stdout
     assert "$ git remote set-url --push origin local.example.com:push/acme/tool.git  unless git already pushes there" in stdout
@@ -583,7 +581,7 @@ def test_clone_get(cli, git, monkeypatch):
         patched.setattr(Git, "run", ctrl_c)
         cli.run("clone", "local.example.com/acme/tool")
         assert cli.exit_code == 130
-        assert cli.logged.stderr.contents() == "Interrupted\n"
+        assert cli.logged.stderr == "Interrupted\n"
         assert not Path("local").exists()
 
     cli.run("clone", "local.example.com:acme/nope.git")
@@ -609,7 +607,7 @@ def test_clone_get(cli, git, monkeypatch):
     for args in (["local.example.com/acme/tool"], ["tool"], ["-n", "local.example.com/acme/other"]):
         cli.run("clone", "--print-folder", *args)
         assert cli.succeeded
-        assert cli.logged.stdout.contents() == f"{root}/local/{args[-1].split('/')[-1]}\n"
+        assert cli.logged.stdout == f"{root}/local/{args[-1].split('/')[-1]}\n"
 
     Path("local/nope").mkdir()
     for link, problem in (
@@ -618,7 +616,7 @@ def test_clone_get(cli, git, monkeypatch):
     ):
         cli.run("clone", "--print-folder", link)
         assert cli.failed
-        assert not cli.logged.stdout.contents()
+        assert not cli.logged.stdout
         assert problem in cli.logged.stderr
 
 

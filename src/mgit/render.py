@@ -7,6 +7,7 @@ Paths and git messages always go in `Text` objects: never formatted into markup,
 from __future__ import annotations
 
 import contextlib
+import logging
 import sys
 import time
 from collections import Counter
@@ -64,6 +65,7 @@ class Style:
     tuned = "bold green"  # `mgit tune`: what a speed-up became, `on`
     untuned = "dark_orange"  # `mgit tune`: a speed-up that can't be used here, `off`
     problem = "red"
+    log_levels: ClassVar[dict[int, str]] = {logging.DEBUG: "dim", logging.WARNING: "dark_orange", logging.ERROR: "red"}
     severities: ClassVar[dict[str, str]] = {"problem": "red", "manual": "dark_orange", "fixable": "yellow", "ok": "green"}
     git_command = "cyan"  # `-v` summary: a git subcommand
     slow = "dark_orange"  # `-v` summary: a second or more spent in git
@@ -139,6 +141,32 @@ def console(color: bool | None = None, width: int | None = None, stderr: bool = 
     # Live displays only on a real terminal: not on a pipe colored with `--color always` (or `FORCE_COLOR`)
     result.is_interactive = result.is_interactive and (sys.stderr if stderr else sys.stdout).isatty()
     return result
+
+
+class LogHandler(logging.Handler):
+    """Shows log lines on stderr as `LEVEL message`, the level in its color, never wrapped
+
+    Debug lines are dim throughout: there are many with `-vv`, they stay behind the actual output.
+    """
+
+    def __init__(self, color: bool | None = None):
+        super().__init__()
+        self.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+        self.console = console(color, stderr=True)
+
+    def emit(self, record: logging.LogRecord):
+        try:
+            text = Text(self.format(record))
+            colored = None if record.levelno == logging.DEBUG else len(record.levelname)  # None: up to the end
+            text.stylize(Style.log_levels.get(record.levelno, ""), 0, colored)
+            with self.console.capture() as capture:
+                self.console.print(text)
+
+            # Not printed by `self.console`: it would bypass the `sys.stderr` a live view sets, and garble that view
+            sys.stderr.write(capture.get())
+
+        except Exception:
+            self.handleError(record)
 
 
 def duration(seconds: float) -> str:

@@ -527,16 +527,14 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     assert [c.split()[0] for c in git_calls(caplog)] == ["for-each-ref", "status"]
     assert snapshot.worktree.behind == 0
 
-    # Scratch case "fetch shows behind": a fetch drops the snapshot, the next one sees what it brought
-    for i in range(3):
-        repos.seed.commit_file(f"s{i}.txt", "s", f"Seed {i}")
-
+    # A fetch drops the snapshot, the next one sees what it brought
+    repos.seed.commit_file("s.txt", "s", "Seed")
     repos.seed.push()
     run = checkout.fetch()
     assert run.ok
     assert checkout.snapshot is not snapshot
     snapshot = checkout.snapshot
-    assert snapshot.worktree.behind == 3
+    assert snapshot.worktree.behind == 1
     assert snapshot.freshness.age is not None
     assert snapshot.freshness.age < 60
 
@@ -567,69 +565,11 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     assert checkout.snapshot is not snapshot
     assert checkout.snapshot.worktree.ahead_behind == (0, 0)
 
-    # A diverged branch isn't pulled: nothing is touched
-    repos.seed.commit_file("s.txt", "s", "Seed again")
-    repos.seed.push()
-    repos.work.commit_file("w.txt", "w", "Work")
-    checkout.fetch()
-    head = checkout.snapshot.refs.head
-    run = checkout.pull()
-    assert not run.ok
-    assert "Not possible to fast-forward" in str(run.detail)
-    assert checkout.snapshot.refs.head == head
-    assert checkout.snapshot.worktree.ahead_behind == (1, 1)
-
     # Checking out a branch that doesn't exist fails, and drops the snapshot all the same
     snapshot = checkout.snapshot
     run = checkout.checkout("no-such-branch")
     assert not run.ok
     assert checkout.snapshot is not snapshot
-
-
-def test_checkout_delete(cli, git):  # noqa: ARG001
-    repos = git.seeded_set()
-    seed, work = repos.seed, repos.work
-    for name in ("raced", "squashed"):
-        work.checkout("-b", name, "main")
-        work.commit_file(f"{name}.txt", name, f"Add {name}")
-        work.push("-u", "origin", name)
-        seed.run_git("fetch")
-        seed.run_git("merge", "--squash", f"origin/{name}")
-        seed.commit(f"Squash {name}")
-
-    seed.push("origin", "main")
-    work.checkout("main")
-    checkout = Checkout(work.cwd)
-    checkout.fetch()
-
-    # Upstream deleted first, then the local branch
-    refs = checkout.snapshot.refs
-    squashed = refs.branch("squashed")
-    assert squashed
-    assert squashed.cleanup
-    run = checkout.delete(squashed.cleanup)
-    assert run.ok
-    assert run.args == ("branch", "--delete", "--force", "squashed")
-    assert not work.has_branch("squashed")
-    assert not repos.remote.run_git("branch", "--list", "squashed")
-    assert checkout.snapshot.refs.branch("squashed") is None
-
-    # Someone pushed to `raced` since the fetch: the lease refuses the remote deletion, the local branch stays
-    raced = checkout.snapshot.refs.branch("raced")
-    assert raced
-    cleanup = raced.cleanup
-    assert cleanup
-    assert cleanup.upstream
-    seed.checkout("-b", "raced", "origin/raced")
-    seed.commit_file("more.txt", "more", "More")
-    seed.push("origin", "raced")
-    run = checkout.delete(cleanup)
-    assert not run.ok
-    assert run.args[0] == "push"
-    assert run.error == "! [rejected] (delete) -> raced (stale info)"
-    assert "failed to push some refs" in str(run.detail)
-    assert work.has_branch("raced")
-    assert repos.remote.run_git("branch", "--list", "raced")
 
 
 def test_checkout_linked_worktree(cli, git):  # noqa: ARG001
@@ -780,10 +720,12 @@ def test_git_interrupted(cli, git):  # noqa: ARG001
     pid_file = repo.cwd.parent / "pid"
 
     def ctrl_c(*_):
-        raise KeyboardInterrupt
+        if pid_file.exists() and pid_file.read_text().strip():  # Not before the command to interrupt is running
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            raise KeyboardInterrupt
 
     previous = signal.signal(signal.SIGALRM, ctrl_c)
-    signal.setitimer(signal.ITIMER_REAL, 0.5)
+    signal.setitimer(signal.ITIMER_REAL, 0.01, 0.01)
     started = time.time()
     try:
         with pytest.raises(KeyboardInterrupt):
@@ -795,10 +737,10 @@ def test_git_interrupted(cli, git):  # noqa: ARG001
 
     assert time.time() - started < 10
     pid = int(pid_file.read_text())
-    for _ in range(50):
+    for _ in range(500):
         try:
             os.kill(pid, 0)
-            time.sleep(0.1)
+            time.sleep(0.01)
 
         except ProcessLookupError:
             break

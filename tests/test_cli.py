@@ -10,17 +10,17 @@ from mgit.model import LocalWork, TunePlan, Tuning
 
 
 def stdout_lines(cli) -> list[str]:
-    return [line.rstrip() for line in str(cli.logged.stdout).splitlines()]
+    return [line.rstrip() for line in cli.logged.stdout.splitlines()]
 
 
 def git_calls(cli) -> list[str]:
     """git commands shown by `-vv`, without the `DEBUG git -C <path>` prefix"""
-    return [line.split(" ", 4)[4] for line in str(cli.logged.stderr).splitlines() if line.startswith("DEBUG git -C ")]
+    return [line.split(" ", 4)[4] for line in cli.logged.stderr.splitlines() if line.startswith("DEBUG git -C ")]
 
 
 def git_summary(cli) -> dict[str, int]:
     """Calls per git subcommand, from the summary `-v` shows at the end"""
-    rows = (line.split() for line in str(cli.logged.stderr).splitlines() if line.startswith("  "))
+    rows = (line.split() for line in cli.logged.stderr.splitlines() if line.startswith("  "))
     return {row[0]: int(row[1].removesuffix("x")) for row in rows if len(row) > 1 and row[1].endswith("x")}
 
 
@@ -292,6 +292,13 @@ def test_color_option(cli, git, monkeypatch):
     cli.run("--no-color repo")
     assert "\x1b[" not in cli.logged.stdout
 
+    # Log lines too, on stderr
+    cli.run("-vv --color always repo")
+    assert "\x1b[" in next(line for line in cli.logged.stderr.splitlines() if "DEBUG git -C " in line)
+    cli.run("-vv --color never repo")
+    assert git_calls(cli)
+    assert "\x1b[" not in cli.logged.stderr
+
 
 def test_fetch(cli, git, auth_url):
     # Scratch case "fetch shows behind": `mgit f` shows what `mgit` shows, freshly fetched
@@ -512,7 +519,7 @@ def test_tune(cli, git, monkeypatch):
     cli.run("-v .")  # A workspace: a hint for each checkout showing `⎈`
     assert cli.succeeded
     assert stdout_lines(cli) == ["     repo  ⎈ main +3†", "repo-seed  ⎈ main"]
-    hints = [line for line in str(cli.logged.stderr).splitlines() if line.startswith("⎈")]
+    hints = [line for line in cli.logged.stderr.splitlines() if line.startswith("⎈")]
     assert hints == [
         "⎈ mgit tune would help repo: 5 loose refs, no commit-graph for 5 refs, no untracked cache for 1 files",
         "⎈ mgit tune would help repo-seed: no untracked cache for 1 files",
@@ -571,6 +578,7 @@ def test_tune(cli, git, monkeypatch):
     for branch in ("d", "e", "f", "g"):
         repo.branch(branch)
 
+    repo.run_git("config", "core.packedRefsTimeout", "0")  # Else git waits 1 s for the lock
     lock = git_dir / "packed-refs.lock"
     lock.touch()
     cli.run("tune repo")

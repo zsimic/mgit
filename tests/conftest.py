@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import http.server
+import io
 import logging
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -11,31 +14,33 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-import runez
-from runez.conftest import cli, ClickRunner  # noqa: F401, fixtures
 
 from mgit.cli import main
 from mgit.git import git_executable
 
-ClickRunner.default_main = main
 GIT_PATH = git_executable()  # Skips the macOS shim: the suite runs ~25% faster
 # Branch tables show commit ages from 1 minute on: templates are rebuilt before their commits get that old
 TEMPLATE_MAX_AGE = 30
+# The only git config tests see, besides each repo's own: the user's could change what they check
+GIT_CONFIG = """
+[user]
+    name = Test User
+    email = tester@example.com
+[maintenance]
+    auto = false  # Else each commit, fetch and merge runs one more git, to find there is nothing to do
+"""
 
 
 class TempGitRepo:
     _templates: ClassVar[dict[tuple, tuple[Path, float]]] = {}  # Key -> (folder, when it was built)
     template_root: ClassVar[Path]  # Set by the `_git_templates` fixture
 
-    def __init__(self, relative_path: str, configure=True):
+    def __init__(self, relative_path: str):
         cwd = Path.cwd().resolve()
         # Ensure this fixture is used together with `cli` fixture, which ensures we're in a temp folder
         # We can reconsider this later... but git operations here assume we're working in a temp folder
         assert cwd.is_relative_to(Path(tempfile.gettempdir()).resolve())
         self.cwd = cwd / relative_path
-        if configure:
-            self.run_git("config", "user.email", "tester@example.com")
-            self.run_git("config", "user.name", "Test User")
 
     @classmethod
     def clone(cls, remote_url: str, relative_path: str) -> TempGitRepo:
@@ -45,18 +50,18 @@ class TempGitRepo:
         return repo
 
     @classmethod
-    def init(cls, relative_path: str, configure=True, initial_branch="main", include_readme=True) -> TempGitRepo:
+    def init(cls, relative_path: str, initial_branch="main", include_readme=True) -> TempGitRepo:
         def build(folder: Path):
             args = [f"--initial-branch={initial_branch}"] if initial_branch else []
             cls.run_git_command("init", *args, str(folder / "repo"))
-            repo = cls(str(folder / "repo"), configure=configure)
+            repo = cls(str(folder / "repo"))
             if include_readme:
                 repo.add_file("README.md", "# README")
                 repo.commit("Initial commit")
 
-        template = cls.template(("init", configure, initial_branch, include_readme), build)
+        template = cls.template(("init", initial_branch, include_readme), build)
         shutil.copytree(template / "repo", relative_path, symlinks=True)
-        return cls(relative_path, configure=False)
+        return cls(relative_path)
 
     @classmethod
     def template(cls, key: tuple, build) -> Path:
@@ -131,7 +136,9 @@ class TempGitRepo:
         return bool(self.branch("--list", name))
 
     def write_file(self, relative_path: str, contents: str):
-        runez.write(self.cwd / relative_path, contents + "\n", logger=None)
+        path = self.cwd / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents + "\n")
 
 
 class SeededRepoSet:
@@ -142,9 +149,9 @@ class SeededRepoSet:
         for suffix in ("-bare.git", "-seed", ""):
             shutil.copytree(template / f"x{suffix}", f"{relative_path}{suffix}", symlinks=True)
 
-        self.remote = TempGitRepo(f"{relative_path}-bare.git", configure=False)
-        self.seed = TempGitRepo(f"{relative_path}-seed", configure=False)
-        self.work = TempGitRepo(relative_path, configure=False)
+        self.remote = TempGitRepo(f"{relative_path}-bare.git")
+        self.seed = TempGitRepo(f"{relative_path}-seed")
+        self.work = TempGitRepo(relative_path)
         for repo in (self.seed, self.work):  # Point `origin` to this copy of the remote
             config = repo.cwd / ".git" / "config"
             config.write_text(config.read_text().replace(str(template / "x-bare.git"), self.remote_url))
@@ -164,6 +171,16 @@ class SeededRepoSet:
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _git_config(tmp_path_factory):
+    path = tmp_path_factory.mktemp("config") / "gitconfig"
+    path.write_text(GIT_CONFIG)
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("GIT_CONFIG_GLOBAL", str(path))
+        m.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _git_templates(tmp_path_factory):
     TempGitRepo.template_root = tmp_path_factory.mktemp("templates").resolve()
 
@@ -178,6 +195,60 @@ def _reset_logging():
 
     log.propagate = True
     log.setLevel(logging.NOTSET)
+
+
+class Logged:
+    """What one `cli.run()` printed"""
+
+    def __init__(self, stdout: str, stderr: str):
+        self.stdout = stdout
+        self.stderr = stderr
+
+    def __repr__(self):
+        return f"stdout: {self.stdout}\nstderr: {self.stderr}"
+
+    def __contains__(self, text: str) -> bool:
+        return text in self.stdout or text in self.stderr
+
+
+class CliRunner:
+    """Runs `mgit` in this process, as its command line would: an exception `main()` lets through fails the test"""
+
+    exit_code: int
+    logged: Logged  # Output of the last run
+
+    def run(self, *args: str):
+        """Run with `args`, or with the words of a single string"""
+        if len(args) == 1:
+            args = tuple(args[0].split())
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        self.exit_code = 0
+        with pytest.MonkeyPatch.context() as m, contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            m.setattr(sys, "argv", ["mgit", *args])
+            try:
+                main()
+
+            except SystemExit as e:
+                self.exit_code = 1 if isinstance(e.code, str) else e.code or 0
+
+        self.logged = Logged(stdout.getvalue(), stderr.getvalue())
+        print(f"mgit {' '.join(args)}: exit {self.exit_code}\n{self.logged}")
+
+    @property
+    def succeeded(self) -> bool:
+        return self.exit_code == 0
+
+    @property
+    def failed(self) -> bool:
+        return self.exit_code != 0
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch) -> CliRunner:
+    """Runs `mgit` from the test's own temp folder"""
+    monkeypatch.chdir(tmp_path)
+    return CliRunner()
 
 
 @pytest.fixture
@@ -201,6 +272,7 @@ class AuthRequired(http.server.BaseHTTPRequestHandler):
 def auth_url():
     """URL of a git repo over http that asks for credentials"""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthRequired)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # `shutdown()` waits for the next poll: every 0.5 s by default
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}/repo.git"
     server.shutdown()

@@ -44,7 +44,7 @@ Changelog = "https://github.com/zsimic/mgit/blob/main/CHANGELOG.md"
 [dependency-groups]
 test = [
     "pytest-cov",
-    "runez<6",  # Its `cli` fixture drives the CLI in tests
+    "pytest-xdist",
 ]
 dev = [
     { include-group = "test" },

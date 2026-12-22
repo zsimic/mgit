@@ -791,19 +791,15 @@ def normalized_cli_args(args: list[str]) -> list[str]:
     return global_args + command_args
 
 
-def setup_logging(verbose: bool):
-    """`-vv` shows each git command run (docs/running-git.md), on stderr: plain lines, never wrapped, easy to grep
+def setup_logging(verbose: bool, color: bool | None = None):
+    """Warnings go to stderr, and with `-vv` each git command run (docs/running-git.md): one line each, easy to grep
     (`-v` only summarizes them at the end)
     """
     for handler in list(LOG.handlers):
         LOG.removeHandler(handler)
 
-    if verbose:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
-        LOG.addHandler(handler)
-
-    LOG.propagate = not verbose  # Shown once, by the handler above
+    LOG.addHandler(render.LogHandler(color))
+    LOG.propagate = False  # Shown once, by the handler above
     LOG.setLevel(logging.DEBUG if verbose else logging.WARNING)
 
 
@@ -826,7 +822,7 @@ def main():
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
     command = namespace.command_type.from_namespace(namespace)
     color = None if namespace.color == "auto" else namespace.color == "always"
-    setup_logging(namespace.verbose > 1)
+    setup_logging(namespace.verbose > 1, color)
     command.verbosity = namespace.verbose
     stats = Git.stats = GitStats() if namespace.verbose else None
     try:

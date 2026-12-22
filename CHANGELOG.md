@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.1
+
+### Changed
+
+- Warnings start with `WARNING`, in orange on a terminal, and the git commands `-vv` lists are dim
+
 ## 2.4.0
 
 ### Added

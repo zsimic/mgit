@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
+import sys
 import time
 
 from rich.console import Console
@@ -180,6 +182,37 @@ def test_workspace_progress(cli, git):  # noqa: ARG001
 
     assert "waiting" in buffer.getvalue()
     assert not render.console(color=True).is_interactive  # Not a real terminal, even with color forced
+
+
+def test_log_handler(monkeypatch):
+    def record(level: int) -> logging.LogRecord:
+        return logging.LogRecord("mgit", level, "", 0, "%s [bold] happened, %s", ("this", "x" * 200), None)
+
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stderr)
+    handler = render.LogHandler(color=False)
+    handler.handle(record(logging.WARNING))
+    assert stderr.getvalue() == f"WARNING this [bold] happened, {'x' * 200}\n"  # One line, no markup, never wrapped
+
+    # Only the level is colored, but for debug lines: dim to their end
+    handler = render.LogHandler(color=True)
+    for level, end in ((logging.WARNING, "x\n"), (logging.ERROR, "x\n"), (logging.DEBUG, "x\x1b[0m\n")):
+        stderr.seek(0)
+        stderr.truncate()
+        handler.handle(record(level))
+        assert stderr.getvalue().startswith("\x1b[")
+        assert stderr.getvalue().endswith(end)
+
+    # Through `sys.stderr` as it is by then: `rich` replaces it during a live view, to show such lines above it
+    drawn = io.StringIO()
+    console = Console(file=drawn, force_terminal=True, force_interactive=True, width=60, color_system=None)
+    stderr.seek(0)
+    stderr.truncate()
+    with render.WorkspaceProgress(console, ["repo"]).shown(live=True):
+        render.LogHandler(color=False).handle(record(logging.ERROR))
+
+    assert "ERROR this [bold] happened" in drawn.getvalue()
+    assert not stderr.getvalue()
 
 
 def test_markup_is_not_interpreted():

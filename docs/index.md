@@ -4,9 +4,9 @@ The *inside view* of the mgit repo, for people (and coding agents) working **on*
 the [README](../README.md), which also says what each command does, and the user
 [guide](../guide/index.md) (`guide/`, published to <https://zsimic.github.io/mgit/>, see `zensical.toml`).
 
-mgit is an argparse CLI with `rich` as its only runtime dependency (`runez` is test-only, for its
-`cli` fixture). All of it lives in `src/mgit/`, in layers, each importing only from the ones before
-it (a group of classes gets its own module when it forms a layer, not to cap a file's length):
+mgit is an argparse CLI with `rich` as its only runtime dependency. All of it lives in `src/mgit/`,
+in layers, each importing only from the ones before it (a group of classes gets its own module when
+it forms a layer, not to cap a file's length):
 
 - `git.py` — `Git` runs git, never letting it prompt, see [running git](./running-git.md).
 - `model.py` — what mgit knows about a checkout, see the [object model](./model.md) and the
@@ -42,7 +42,7 @@ it (a group of classes gets its own module when it forms a layer, not to cap a f
 Not in scope: a git library (GitPython, pygit2, ...), caching between runs, remotes other than
 `origin`.
 
-Tests drive the CLI end to end against throwaway git repos created by the fixtures in
+Tests drive the CLI end to end (the `cli` fixture) against throwaway git repos (the `git` one), see
 `tests/conftest.py`, counting git calls from the `-vv` output. Model tests (`tests/test_model.py`)
 cover answers the CLI output is too coarse for. `tox.ini` is the hub: every check is a tox
 environment, and the GitHub workflows only call them.

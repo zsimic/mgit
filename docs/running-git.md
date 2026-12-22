@@ -61,8 +61,9 @@ subcommand alone (`GitCall.subcommand()` skips `-c key=value`), so `log` covers 
 Exiting non-zero shows as such, not as a failure: `merge-tree` reports conflicts that way.
 
 `-vv` also logs each run, before it starts (a hanging one shows), as
-`DEBUG git -C <path> <args>` on stderr, with stdlib `logging` and a plain handler
-(`cli.setup_logging()`). Not `RichHandler`: it wraps long lines at the terminal width, which breaks
-grepping them, and counting them in tests (`git_calls()` in `tests/test_cli.py`). Those lines keep
-live views off (`live_view()`), they'd garble them. `-v` only summarizes, the same for every command:
+`DEBUG git -C <path> <args>` on stderr, with stdlib `logging` and `render.LogHandler`: debug lines
+dim, to stay behind the actual output, for others only the level is colored (`WARNING` orange,
+`ERROR` red). Not `RichHandler`: it wraps long lines at the terminal width, which breaks grepping
+them, and counting them in tests (`git_calls()` in `tests/test_cli.py`). Warnings show through it
+without `-vv` too. Debug lines keep live views off (`live_view()`), they'd garble them. `-v` only summarizes, the same for every command:
 a long one (`overview` of hundreds of checkouts) keeps its live view, and ends with the summary.

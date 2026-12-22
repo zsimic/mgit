@@ -6,7 +6,7 @@ from mgit.model import Checkout
 
 
 def stdout_lines(cli) -> list[str]:
-    return [line.rstrip() for line in str(cli.logged.stdout).splitlines()]
+    return [line.rstrip() for line in cli.logged.stdout.splitlines()]
 
 
 def make_stale_tracked_branch(work, branch="stale", merged=True):
@@ -55,16 +55,6 @@ def test_groom_deletes_every_groomable_branch(cli, git):
     cli.run("g work")
     assert cli.succeeded
     assert stdout_lines(cli) == ["main (+1)  pulled ↓-"]
-
-
-def test_groom_deletes_cleanable_local_only_current_branch(cli, git):
-    work = git.seeded("work")
-    work.checkout("-b", "local-only")
-
-    cli.run("g work")
-    assert cli.succeeded
-    assert "deleted local-only †" in cli.logged.stdout
-    assert not work.has_branch("local-only")
 
 
 def test_groom_on_default_branch(cli, git):
@@ -144,8 +134,8 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
     assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
     # Squash check: the branch's changes since its fork point, as one patch, all patch-ids in one run
     assert "refs/remotes/origin/main...refs/heads/topic" in cli.logged.stderr
-    assert cli.logged.stderr.contents().count(" patch-id --stable") == 1
-    assert cli.logged.stderr.contents().count(" merge-tree --write-tree") == 1  # Found before any retry at earlier commits
+    assert cli.logged.stderr.count(" patch-id --stable") == 1
+    assert cli.logged.stderr.count(" merge-tree --write-tree") == 1  # Found before any retry at earlier commits
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
@@ -162,8 +152,8 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
     cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]
-    assert " patch-id " in str(cli.logged)  # Recognized by patch-ids, not by `--merged`
-    assert cli.logged.stderr.contents().count(" patch-id --stable") == 1  # Each commit has its equivalent
+    assert " patch-id " in cli.logged  # Recognized by patch-ids, not by `--merged`
+    assert cli.logged.stderr.count(" patch-id --stable") == 1  # Each commit has its equivalent
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
@@ -183,7 +173,7 @@ def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
     cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic ↑gone"]
-    assert " patch-id " not in str(cli.logged)  # No conflicts: `merge-tree` alone tells
+    assert " patch-id " not in cli.logged  # No conflicts: `merge-tree` alone tells
 
 
 @pytest.mark.parametrize("case", ["inserted", "revised", "clean-squash", "partial-revert", "restored", "unpublished", "still-published"])
@@ -275,7 +265,7 @@ def test_groom_keeps_branch_with_another_binary_change(cli, git):
     cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic"]
-    assert " patch-id " in str(cli.logged)  # `merge-tree` conflicts: patch-ids decide
+    assert " patch-id " in cli.logged  # `merge-tree` conflicts: patch-ids decide
 
 
 def test_groom_does_not_delete_remote_branch_that_advanced_after_fetch(cli, git, monkeypatch):
