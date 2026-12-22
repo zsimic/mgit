@@ -60,9 +60,9 @@ doesn't stop the others.
 One line each gets long. `mgit overview` recaps instead, a row per folder in it (a `{group}`), the
 ones with the most pending first: where's work you may have forgotten about?
 
-<pre class="mgit-term"><code><span class="p">$</span> mgit overview ~/dev
-<b>~/dev</b>  <span class="dim">604 checkouts in 186 folders</span>
-  <span class="dim">rule</span>  git.example.com/acme/{group}-{name} -> ~/dev/{group}/{name}
+<pre class="mgit-term"><code><span class="p">$</span> mgit overview ~/projects
+<b>~/projects</b>  <span class="dim">604 checkouts in 186 folders</span>
+  <span class="dim">rule</span>  git.example.com/acme/{group}-{name} -> ~/projects/{group}/{name}
 
               <span class="dim">checkouts  changes  unpushed  groomable  stashes  stale fetch</span>
   team               71        <span class="mod">2</span>         <span class="local">6</span>         <span class="groom">12</span>       <span class="local">10</span>            <span class="dim">·</span>
@@ -81,5 +81,5 @@ ones with the most pending first: where's work you may have forgotten about?
 - **stale fetch**: checkouts last fetched more than 4 weeks ago
 
 It reads only what's local, like plain `mgit`: nothing fetched, nothing changed. With no folder,
-it recaps every folder your [clone rules](config.md) place checkouts in. Then `mgit ~/dev/team`
-shows that folder's checkouts one line each, `mgit pending ~/dev/team` what they hold.
+it recaps every folder your [clone rules](config.md) place checkouts in. Then `mgit ~/projects/team`
+shows that folder's checkouts one line each, `mgit pending ~/projects/team` what they hold.
