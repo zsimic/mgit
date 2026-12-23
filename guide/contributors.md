@@ -16,6 +16,7 @@ Sam Lee        98     8%          21w
 
 The last column is how long ago their last commit was. **2 wrote half of them** is the number to
 look at: if it's 1, and their last commit is 2 years old, you know what you're getting into.
+[`mgit report health`](health.md) has the project's other signs of life.
 
 It reads what git already has, as of your last fetch: `mgit fetch` first if it's old (it says so).
 

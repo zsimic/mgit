@@ -16,6 +16,7 @@ from typing import ClassVar
 import pytest
 
 from mgit.cli import main
+from mgit.forge import Token
 from mgit.git import git_executable
 
 GIT_PATH = git_executable()  # Skips the macOS shim: the suite runs ~25% faster
@@ -183,6 +184,20 @@ def _git_config(tmp_path_factory):
 @pytest.fixture(scope="session", autouse=True)
 def _git_templates(tmp_path_factory):
     TempGitRepo.template_root = tmp_path_factory.mktemp("templates").resolve()
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch, tmp_path_factory):
+    """No test asks the real one, nor sees the user's token, nor what it answered them (`mgit`'s caches)"""
+
+    def refuse(request, _timeout):
+        raise AssertionError(f"{request.full_url}: tests reach no network")
+
+    monkeypatch.setattr("mgit.forge.send", refuse)
+    for variable in Token.variables:
+        monkeypatch.delenv(variable, raising=False)
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))
 
 
 @pytest.fixture(autouse=True)

@@ -25,23 +25,24 @@ from rich.text import Text
 
 from mgit.clone import CONFIG_DOCS, NoConfigError
 from mgit.git import short_path
+from mgit.health import State
 from mgit.model import Change, Deleted, Freshness, plural, Pulled, Rewrite, Stage, Tally, TuneAction
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator, Iterable, Sequence
+    from collections.abc import Callable, Collection, Generator, Iterable, Sequence
     from pathlib import Path
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
     from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneRule, CloneTarget, FolderAudit, OriginRepair
     from mgit.git import GitRun, GitStats
+    from mgit.health import ProjectHealth
     from mgit.model import Branch, MgitError, Note, Overview, Report, Snapshot, TuneCall, Tuning, Worktree
     from mgit.people import AgentUse, CommitStats, Contributor, Contributors, Lines, Trend
 
 DAY = 24 * 60 * 60
 WEEK = 7 * DAY
 YEAR = 365 * DAY
-FRESH = 12 * 60 * 60  # Ages past this show orange: a fetch (or a commit) that's getting old
 RE_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # Every control character but tab and newline
 
 
@@ -210,7 +211,7 @@ def age_text(seconds: float) -> Text:
     if seconds < 60:
         return Text()
 
-    style = Style.old_age if seconds > Freshness.stale_after else Style.older_age if seconds > FRESH else Style.age
+    style = Style.old_age if seconds > Freshness.stale_after else Style.older_age if seconds > Freshness.fresh_for else Style.age
     return Text(duration(seconds), style=style)
 
 
@@ -903,12 +904,16 @@ def contributors_header(found: Contributors, snapshot: Snapshot, since: float | 
         header.append(f"no commits by people{window}")
 
     if snapshot.is_shallow:
-        header.append("  shallow clone, its history stops early", style=Style.severities["manual"])
+        header.append_text(shallow_text())
 
-    if snapshot.as_of is not None and now - snapshot.as_of > FRESH:
+    if snapshot.as_of is not None and now - snapshot.as_of > Freshness.fresh_for:
         header.append("  fetched ", style=Style.note).append_text(age_text(now - snapshot.as_of)).append(" ago", style=Style.note)
 
     return header
+
+
+def shallow_text() -> Text:
+    return Text("  shallow clone, its history stops early", style=Style.severities["manual"])
 
 
 def share(part: int, total: int) -> str:
@@ -1047,6 +1052,153 @@ class ContributorsReport:
         return Group(*parts)
 
 
+class HealthReport:
+    """`mgit report health`: the repo, its state, how old the answer is, then a row per signal, laid out as `mgit info`"""
+
+    state_styles: ClassVar[dict[State, str]] = {
+        State.ACTIVE: Style.severities["ok"],
+        State.INACTIVE: Style.severities["manual"],
+        State.ARCHIVED: Style.severities["problem"],
+    }
+    trends: ClassVar[dict[str, str]] = {"activity": "commits", "carried": "people", "bots": "bots", "releases": "releases"}  # By row
+
+    def __init__(self, health: ProjectHealth):
+        self.health = health
+        self.now = time.time()
+        self.length = health.since.length  # `1y`, None since a date, or since the start
+        if self.length:
+            self.window = f"in {self.length}"
+
+        else:  # `start` is said as the month of the first commit
+            start = health.start or health.history.first_commit
+            self.window = f"since {time.strftime('%Y-%m-%d' if health.start else '%Y-%m', time.localtime(start))}"
+
+    def ago(self, when: float) -> str:
+        """Not in the colors of an age: a release from last month isn't late"""
+        seconds = self.now - when
+        return f"{duration(seconds)} ago" if seconds >= 60 else "just now"
+
+    @staticmethod
+    def count(count: int) -> str:
+        return f"{count:,}" if count else "none"
+
+    def heading(self) -> Text:
+        health, snapshot = self.health, self.health.snapshot
+        heading = Text().append(repr(health.repo) if health.repo else short_path(snapshot.checkout.path), style=Style.heading)
+        if state := health.state:
+            text = f"no commit {self.window}" if state is State.INACTIVE else state.value
+            heading.append("  ").append(text, style=self.state_styles[state])
+
+        if snapshot.is_shallow:
+            heading.append_text(shallow_text())
+
+        if snapshot.as_of is None:
+            return heading.append("  no telling when it was fetched", style=Style.severities["manual"])
+
+        age = self.now - snapshot.as_of
+        if health.repo and snapshot.freshness.is_empty:
+            return heading.append(f"  the last fetch failed, {self.ago(snapshot.as_of)}", style=Style.severities["manual"])
+
+        if age < 60:
+            return heading.append("  fetched just now", style=Style.note)
+
+        return heading.append("  fetched ", style=Style.note).append_text(age_text(age)).append(" ago", style=Style.note)
+
+    def activity(self) -> str:
+        health, found = self.health, self.health.window
+        text = f"{plural(found.commits, 'commit')} {self.window} by {plural(len(found.people), 'person', 'people')}"
+        if not found.commits:
+            text = f"no commits by people {self.window}"
+
+        if health.before:
+            before = "the year before" if self.length == "1y" else f"the {self.length} before" if self.length else "in as long before"
+            text += f" ({self.count(health.before.commits)} {before})"
+
+        return f"{text}, last {self.ago(health.last_commit)}" if health.last_commit is not None else text
+
+    def carried(self) -> str:
+        found = self.health.window
+        if not found.people:
+            return "no one"
+
+        busiest = share(found.people[0].commits, found.commits)
+        if len(found.people) == 1:
+            return "1 person wrote it all"
+
+        return f"1 person wrote {busiest}" if found.wrote_half == 1 else f"{found.wrote_half:,} people wrote half, the busiest {busiest}"
+
+    def bots(self) -> str:
+        found = self.health.window
+        if not found.bot_commits:
+            return "none"
+
+        more = "more commit" if found.commits else "commit"
+        return f"{plural(found.bot_commits, more)}, {share(found.bot_commits, found.commits + found.bot_commits)} of all"
+
+    def releases(self) -> str | None:
+        recent = self.health.recent_releases
+        if recent is None:
+            return None
+
+        if not self.health.releases:
+            return "no tags"
+
+        latest = self.health.releases[0]
+        return f"{self.count(recent)} {self.window}, last {self.ago(latest.date)} ({latest.name})"
+
+    def issues(self) -> str | None:
+        repo, issues = self.health.forge_repo, self.health.issues
+        if repo and not repo.has_issues:
+            return "turned off"
+
+        if not issues:
+            return None
+
+        text = f"{issues.open:,} open; {self.count(issues.opened)} opened in {issues.days}d"
+        return f"{text}, {issues.closed:,} of them closed" if issues.opened else text
+
+    def stars(self) -> str | None:
+        return f"{self.health.forge_repo.stars:,}" if self.health.forge_repo else None
+
+    def license(self) -> str:
+        """Those not recognized are named by their file, to go and read"""
+        found = self.health.licenses
+        return ", ".join(dict.fromkeys(one.id or f"unknown ({one.file})" for one in found)) or "no license file"
+
+    def started(self) -> str | None:
+        started = self.health.started
+        return time.strftime("%Y-%m", time.localtime(started)) if started is not None else None
+
+    def bars(self, row: str) -> Text:
+        """`--trend`: a column of its own before the text, blank for the rows without one"""
+        if not self.health.periods:
+            return Text()
+
+        trend = self.health.trends.get(self.trends.get(row, ""))
+        return Text(f"{sparkline(trend) if trend else '':<{len(self.health.periods.starts)}}  ")
+
+    def rows(self) -> list[tuple[str, Text]]:
+        """Always the same ones, whatever is known. Those the forge refused say why."""
+        signals = (self.activity, self.carried, self.bots, self.releases, self.issues, self.stars, self.license, self.started)
+        unknown = Text("unknown", style=Style.note)
+        error = self.health.forge_error
+        refused = Text(error.why, style=Style.severities["manual"]) if error else unknown
+        rows = []
+        for signal in signals:
+            text = signal()
+            missing = refused if signal in (self.issues, self.stars) else unknown
+            rows.append((signal.__name__, self.bars(signal.__name__).append_text(missing if text is None else Text(text))))
+
+        return rows
+
+    def parts(self) -> Group:
+        parts: list[Text] = [self.heading(), *detail_lines(self.rows())]
+        if note := self.health.not_there:
+            parts.append(Text(note, style=Style.note))
+
+        return Group(*parts)
+
+
 def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False) -> Group:
     """`mgit clone get`, laid out as `mgit info`: the folder's state says what came of it (`run`: the clone, when it ran),
     the git commands a clone would run (`dry_run`), or git's whole message when the clone failed, come last
@@ -1080,14 +1232,22 @@ def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False)
 
 
 @contextlib.contextmanager
-def spinner(console: Console, what: str, live: bool) -> Generator[None]:
-    """A spinner saying `what` is being done, while git runs with its output captured (a clone, a fetch...)"""
+def spinner(console: Console, what: str, live: bool) -> Generator[Callable[[str], None]]:
+    """A spinner saying `what` is being done, while git runs with its output captured (a clone, a fetch...). Gives a function
+    to say something else, shown at the next frame.
+    """
+
+    def line(what: str) -> Text:
+        text = Text(what, style=Style.note)
+        text.truncate(console.width - 3, overflow="ellipsis")  # Next to the spinner, on one line
+        return text
+
     if not live:
-        yield
+        yield lambda _: None
         return
 
-    with console.status(Text(what, style=Style.note)):
-        yield
+    with console.status(line(what)) as status:
+        yield lambda what: status.update(line(what))
 
 
 def clone_details(

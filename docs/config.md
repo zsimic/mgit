@@ -123,7 +123,7 @@ cached = true
   possible values, one per line, or nothing when it can't tell (the last line of its stderr then
   says why, if it wants). A line that isn't a plain folder name (letters, digits, `.`, `_`, `-`,
   no space) is dropped, with a warning. mgit sorts them, and picks one (see below).
-  mgit itself calls no forge API, a command can (repo topics, a team's naming conventions...). It
+  mgit itself asks no forge where a repo goes, a command can (repo topics, a team's naming conventions...). It
   runs at most once per repo and run. Failing for a repo (a non-zero exit, no answer within 10
   seconds) gives no value for that repo, the run goes on: the audit counts these failures. A
   command that can't be run, or fails the first 3 times and never worked (offline, say), isn't run

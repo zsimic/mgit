@@ -17,6 +17,7 @@ from rich.text import Text
 from mgit import render
 from mgit.clone import CheckoutsFolder, CloneConfig, config_path, ConfigFile
 from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
+from mgit.health import ProjectHealth
 from mgit.model import Checkout, find_target, GroomPlan, Overview, Report, Tally, TuneCall, TunePlan, Workspace
 from mgit.people import Bots, Contributors, iso_date, Periods, Since
 
@@ -630,7 +631,7 @@ def count_option(value: str) -> int:
 
 @cli_command
 class ReportCommand(CommandGroup):
-    """Report on a checkout: who wrote it."""
+    """Report on a checkout: who wrote it, how healthy the project is."""
 
     short_name = "r"
 
@@ -700,7 +701,62 @@ class ReportCommand(CommandGroup):
             console.print(render.ContributorsReport(found, snapshot, start, self.top, self.bots).parts())
             return True
 
-    subcommands = (ContributorsCommand,)
+    class HealthCommand(FolderTargetCommand):
+        """Show whether a project is alive, and how many people carry it (fetches first when the last fetch is old)."""
+
+        short_name = "h"
+        single_only = True
+
+        def __init__(self, namespace: argparse.Namespace):
+            super().__init__(namespace.folder)
+            self.since: Since = namespace.since
+            self.offline: bool = namespace.offline
+            self.trend: bool = namespace.trend
+            self.as_json: bool = namespace.as_json
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            super().add_arguments(parser)
+            what = "The time to look at: a duration (90d, 26w), a date (2026-01-31), or `start` (default: 1y)."
+            parser.add_argument("--since", type=since_option, default=Since.parse("1y"), metavar="WHEN", help=what)
+            what = "Use no network: as of the last fetch, and what the forge answered in the last 12h, if anything."
+            parser.add_argument("--offline", action="store_true", help=what)
+            what = "Show how commits, people, bots and releases went: 12 bars, for as many equal parts of the time looked at."
+            parser.add_argument("--trend", action="store_true", help=what)
+            parser.add_argument("--json", action="store_true", dest="as_json", help="Print it all as JSON.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> ReportCommand.HealthCommand:
+            return cls(namespace)
+
+        def run_single(self, console: Console, checkout: Checkout) -> bool:
+            config = CloneConfig.load_if_any()
+            if not self.offline and not checkout.snapshot.is_fresh:
+                with render.spinner(console, f"fetching {short_path(checkout.path)}", live_view(console)):
+                    run = checkout.fetch()
+
+                if not run.ok:
+                    raise MgitError(f"{short_path(checkout.path)}: fetch failed, use --offline to do without\n{run.detail}")
+
+            health = ProjectHealth(checkout, config, self.since, self.offline)
+            if self.trend:
+                health.count_trends()
+
+            with render.spinner(console, "asking the forge", live_view(console)) as progress:
+                health.ask_forge(progress)
+
+            if fork := config.forked_from(checkout.path):
+                LOG.warning("reporting on a fork, %s, not on %s", *fork)
+
+            if self.as_json:
+                print(json.dumps(health.as_json(), indent=2))  # Plain, ASCII: control characters escaped
+
+            else:
+                console.print(render.HealthReport(health).parts())
+
+            return not health.forge_error
+
+    subcommands = (ContributorsCommand, HealthCommand)
 
 
 @cli_command

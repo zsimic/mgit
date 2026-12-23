@@ -5,7 +5,8 @@ checkout: nothing they compute shows in `status`, and the most one may ever do t
 All on one checkout (`single_only`), all with a [`--json`](./contributors.md#--json).
 
 - [`contributors`](./contributors.md) — who wrote it, and [who is who](./who-is-who.md).
-- Next: [`health`](./proposed/health.md), on top of the above, then [`ignored`](./proposed/ignored.md).
+- [`health`](./health.md) — whether the project is alive, how many people carry it. The one that fetches, and asks GitHub.
+- Next: [`ignored`](./proposed/ignored.md).
 
 A new one is a `FolderTargetCommand` in `ReportCommand.subcommands` (`cli.py`), overriding `run_single()` (not
 `act()`, which comes before a status), its `short_name` a letter free in the group. Don't call a class `Report`: `model.py` has one, what a command says about a checkout.

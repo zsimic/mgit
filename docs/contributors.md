@@ -5,7 +5,7 @@ commits first, people only, bots counted apart. Read-only, no network. What user
 [guide](../guide/contributors.md), the rules telling people and bots apart in [who is who](./who-is-who.md).
 
 The code is in `src/mgit/people.py`, a layer between `clone.py` (the config) and `render.py`:
-`Contributors` reads the log, `Bots` sets bots apart, `Identities` links the remaining `Author`s (a name
+`History` reads the log, `Contributors` counts a window of it, `Bots` sets bots apart, `Identities` links the remaining `Author`s (a name
 and an address) into `Contributor`s, each a person. `LineCounter` is `--lines`, `Agents` is `--agents`, `Periods` is `--trend`.
 
 ## Reading the log
@@ -96,8 +96,7 @@ When each one's commits were made, as 12 bars: who is arriving, who left. Agents
   is one commit, for a single one not to look like a surge.
 - **`·` for none**, not a space: `rich` strips those at the end of a cell, which shifted the bars to the right.
 
-`Periods` only knows when each one starts, so it can take calendar months too, for
-[`health`](./proposed/health.md#over-time). With `--json`, `trend_starts` has these starts, and `trend` the
+`Periods` only knows when each one starts, so it can take calendar months too. With `--json`, `trend_starts` has these starts, and `trend` the
 counts, for charts.
 
 ## `--json`

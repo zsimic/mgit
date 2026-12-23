@@ -9,6 +9,10 @@
   `--lines` to count the lines they added and removed too, `--agents` for how many of their commits a
   coding agent signed (`Co-authored-by`, `Assisted-by`), `--trend` for when they made them, `--json` for other tools (`--emails` to have the
   addresses people used in it)
+- `mgit report health` (`mgit r h`): whether a project is alive and how many people carry it: activity, releases,
+  license, and from GitHub whether it's archived, its issues and stars. Fetches first when the last fetch is more than 12h
+  old, and keeps GitHub's answers as long. `--offline` to use no network,
+  `--trend` for how it went over the year
 
 ### Fixed
 

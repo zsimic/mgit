@@ -6,6 +6,7 @@ links what's left into people.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 import unicodedata
@@ -37,7 +38,7 @@ def iso_date(epoch: float | None) -> str | None:
 class Since:
     """`--since`: a duration (`90d`, `26w`, `1y`, the units ages are shown in), a date (`2026-01-31`), or `start`: all of it
 
-    Not for git to parse: it guesses, and never fails (`90d` is 1990 to it), see `Contributors.read()`.
+    Not for git to parse: it guesses, and never fails (`90d` is 1990 to it), see `History.read()`.
     """
 
     units: ClassVar[dict[str, int]] = {"d": DAY, "w": 7 * DAY, "y": 365 * DAY}
@@ -60,6 +61,13 @@ class Since:
                 return cls(date=date)
 
         raise ValueError(text)
+
+    @property
+    def length(self) -> str | None:
+        """The duration in the largest unit it's a whole number of: `90d`, `1y`, None for a date"""
+        if self.duration:
+            unit, size = next((unit, size) for unit, size in reversed(self.units.items()) if self.duration % size == 0)
+            return f"{self.duration // size}{unit}"
 
     def start(self, end: float) -> float:
         """Where the window starts, epoch seconds: a duration counts back from `end`"""
@@ -654,12 +662,50 @@ class Identities:
         return sorted(people.values(), key=lambda person: (-person.commits, person.name))
 
 
+class History:
+    """The commits of a checkout's default branch, merges left out: one `git log` reads them all, to look at one window or more"""
+
+    def __init__(self, records: list[str], bots: Bots, with_agents=False):
+        """`records`: see `Contributors`"""
+        self.records = records
+        self.bots = bots
+        self.with_agents = with_agents
+
+    def __repr__(self):
+        return f"History({len(self.records)} commits)"
+
+    @classmethod
+    def read(cls, checkout: Checkout, bots: Bots, agents=False) -> History:
+        """As of the last fetch"""
+        base = checkout.snapshot.refs.required_base
+        # git reads `.mailmap` from the branch checked out: the default branch's too
+        mailmap = f"mailmap.blob={base.refname}:.mailmap"
+        # No `--since`: git stops at the first older commit, one with a wrong date would hide all those before it
+        fields = "%H%x09%ct%x09%aE%x09%aN"
+        if agents:
+            keys = ",".join(f"key={key}" for key in Agents.trailers)
+            fields += f"%x01%(trailers:{keys},unfold,separator=%x01)"
+
+        args = ("log", "-z", "--no-merges", "--no-show-signature", f"--format={fields}", base.refname, "--")
+        return cls(checkout.git.run("-c", mailmap, *args).checked().records, bots, with_agents=agents)
+
+    @cached_property
+    def first_commit(self) -> float | None:
+        """Epoch seconds, None without any commit"""
+        return min((float(record.split("\t", 2)[1]) for record in self.records), default=None)
+
+    def contributors(self, start: float = 0, end: float = math.inf) -> Contributors:
+        """Of the commits from `start` to `end`, epoch seconds"""
+        return Contributors(self.records, self.bots, start, end, with_agents=self.with_agents)
+
+
 class Contributors:
     """Who wrote the commits of a checkout's default branch, merges left out: people, and bots apart"""
 
-    def __init__(self, records: Iterable[str], bots: Bots, start: float = 0, with_agents=False):
-        """`records`: `git log` entries, hash, committer date, author address and name, tab separated; those before `start`
-        (epoch seconds) are left out. `with_agents`: the trailers naming agents come after the name, each after a `\\x01`.
+    def __init__(self, records: Iterable[str], bots: Bots, start: float = 0, end: float = math.inf, with_agents=False):
+        """`records`: `git log` entries, hash, committer date, author address and name, tab separated; those before `start`, or
+        from `end` on (epoch seconds), are left out. `with_agents`: the trailers naming agents come after the name, each after
+        a `\\x01`.
         """
         agents: defaultdict[Author, AgentUse] = defaultdict(AgentUse)
         self.credits: dict[str, Credit] = {}  # Of each commit, by hash
@@ -675,7 +721,7 @@ class Contributors:
                 name, *trailers = name.split("\x01")
 
             committed_at = float(committed)
-            if committed_at < start:
+            if not start <= committed_at < end:
                 continue
 
             author = Author(name, address)
@@ -739,8 +785,15 @@ class Contributors:
             who.trend = sum((by_author[author].trend or Trend() for author in who.authors), Trend())
 
         self.periods = periods
-        self.trend = sum((who.trend or Trend() for who in self.people), Trend())
-        self.bot_trend = sum((who.trend or Trend() for who in self.bots), Trend())
+        none = periods.trend(())  # A count for each period, even when there's no one
+        self.trend = sum((who.trend or Trend() for who in self.people), none)
+        self.bot_trend = sum((who.trend or Trend() for who in self.bots), none)
+
+    @property
+    def people_trend(self) -> Trend:
+        """How many people made commits in each period, once `count_trends()` ran"""
+        trends = [who.trend.counts for who in self.people if who.trend]
+        return Trend(tuple(sum(map(bool, counts)) for counts in zip(*trends, strict=True))) if trends else self.trend or Trend()
 
     def credited(self, counted: Mapping[Credit, CommitStats]) -> dict[Author, CommitStats]:
         """What was `counted`, by author, also added to what agents signed"""
@@ -771,21 +824,9 @@ class Contributors:
     @classmethod
     def read(cls, checkout: Checkout, bots: Bots, start: float | None = None, lines=False, agents=False) -> Contributors:
         """From the default branch, as of the last fetch: the commits since `start` (epoch seconds), all by default"""
-        base = checkout.snapshot.refs.base
-        if not base:
-            raise MgitError(f"{short_path(checkout.path)}: no commits on a default branch")
-
-        # git reads `.mailmap` from the branch checked out: the default branch's too
-        mailmap = f"mailmap.blob={base.refname}:.mailmap"
-        # No `--since`: git stops at the first older commit, one with a wrong date would hide all those before it
-        fields = "%H%x09%ct%x09%aE%x09%aN"
-        if agents:
-            keys = ",".join(f"key={key}" for key in Agents.trailers)
-            fields += f"%x01%(trailers:{keys},unfold,separator=%x01)"
-
-        args = ("log", "-z", "--no-merges", "--no-show-signature", f"--format={fields}", base.refname, "--")
+        base = checkout.snapshot.refs.required_base
         counter = LineCounter(checkout, base.refname) if lines else None  # First: it can refuse
-        found = cls(checkout.git.run("-c", mailmap, *args).checked().records, bots, start or 0, with_agents=agents)
+        found = History.read(checkout, bots, agents).contributors(start or 0)
         if counter:
             found.count_lines(counter)
 

@@ -18,6 +18,7 @@ each one's options.
 | `mgit clone <link>`   | `c` | [clone a repo](clone.md) from any link, into its folder      |
 | `mgit info [link]`    | `i` | where a repo is, or would be, cloned                         |
 | `mgit report contributors` | `r c` | [who wrote it](contributors.md): one row per person, bots apart |
+| `mgit report health`  | `r h` | [is a project alive](health.md), and how many people carry it |
 | `mgit config`         |     | [your config](config.md): its files, what's in them, what's wrong |
 | `mgit clone audit`    |     | [how far folders are](audit.md) from what the rules say      |
 | `mgit clone repair`   |     | set `origin` to the canonical URLs                           |
@@ -36,7 +37,7 @@ each one's options.
 ## Safe by design
 
 - Plain `mgit`, `branches`, `pending`, `overview`, `legend`, `info`, `config`, `report` and `clone audit` only
-  read: they change nothing in your checkouts.
+  read: they change nothing in your checkouts. The one exception, `report health` fetches when your last fetch is old.
 - git never prompts: a command that would need a password fails instead of waiting.
 - Nothing changes what git does: `tune` only adds speed-ups git uses on its own, `repair` only
   rewrites `origin` URLs to the same repo.

@@ -23,7 +23,9 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
 | `git log --left-right <branch>...<upstream>`, dates, parents, author | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
 | first line of `logs/HEAD` | `Snapshot.as_of` | `mgit report`, for a clone with no `FETCH_HEAD` |
-| `git log -z --no-merges <base>`, author and date | `Contributors` | `mgit report contributors` |
+| `git log -z --no-merges <base>`, author and date | `History` | `mgit report` |
+| `git for-each-ref refs/tags` | `Release` | `mgit report health` |
+| `git ls-tree <base>`, `git cat-file` on its license files | `License` | `mgit report health` |
 | `git log --numstat` on those commits, by chunks, then `git check-attr` on their paths | `LineCounter` | `mgit report contributors --lines` |
 | `git rev-list --count <before>..<after>` | `Pulled` note | after a pull that moved `HEAD`, for `pulled ↓3` (or `switched to main ↓3`) |
 
@@ -83,7 +85,7 @@ Binary changes are safe: `git patch-id` hashes the blob ids on the `index` line
 Checked with git 2.54: `git fetch --all --prune` touches `FETCH_HEAD` when nothing is new, creates
 an empty one when there are no remotes, and **touches it even when it fails** (exit 128): the
 mtime says when a fetch was last *attempted* (with `origin` alone failing, it leaves the file
-empty). A fresh clone has none until its first fetch: no age shown (`HEAD`'s mtime is no fallback,
+empty: `Freshness.is_empty`, never the case after a fetch that worked and found nothing new). A fresh clone has none until its first fetch: no age shown (`HEAD`'s mtime is no fallback,
 it changes with every checkout). A linked worktree has its own `FETCH_HEAD`, but shares remote
 refs, so the newest of its own and the main one counts.
 

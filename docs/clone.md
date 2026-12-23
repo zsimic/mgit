@@ -131,7 +131,7 @@ Anything unclear stops with an error, rather than a guess that would clone into 
 - git's output is captured (its progress needs a terminal it doesn't get): a spinner shows meanwhile,
   on a terminal, and git's whole message when it fails.
 - git never prompts, as everywhere in mgit: a clone needing credentials git can't find fails.
-- mgit calls no forge API: no tokens, no network beyond git itself (`git clone`, and `git ls-remote`
+- `clone` and `info` call no forge API ([`health`](./health.md#forge-api) alone does): no tokens, no network beyond git itself (`git clone`, and `git ls-remote`
   for [short names](#short-names), [renamed repos](./audit.md#renamed-repos) and
   [repair](./audit.md#repair)). Tests reach no network: they clone over a fake ssh into local bare
   repos (`local_ssh()` in `tests/test_clone.py`), or set `GIT_ALLOW_PROTOCOL=file` for a clone

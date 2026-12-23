@@ -179,9 +179,21 @@ class Host:
         return self.push and self.url(self.push, repo)
 
 
-def cache_path(name: str) -> Path:
-    """`mgit/placeholders/<name>.json` in `$XDG_CACHE_HOME` (`~/.cache` by default)"""
-    return Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser() / "mgit" / "placeholders" / f"{name}.json"
+def cache_path(*parts: str) -> Path:
+    """`mgit/<parts>` in `$XDG_CACHE_HOME` (`~/.cache` by default)"""
+    return Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser().joinpath("mgit", *parts)
+
+
+def write_cache(path: Path, data: object):
+    """Whole or not at all, another run may be reading it. Only a warning when it can't be written: mgit works without"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
+        temp.write_text(json.dumps(data, indent=2) + "\n")
+        temp.replace(path)
+
+    except OSError as e:
+        LOG.warning("Can't write %s: %s", short_path(path), e)
 
 
 class PlaceholderCache:
@@ -195,7 +207,7 @@ class PlaceholderCache:
     def __init__(self, name: str, command: str):
         self.name = name
         self.command = command
-        self.path = cache_path(name)
+        self.path = cache_path("placeholders", f"{name}.json")
         self._values: dict[str, list[str]] | None = None
         self._lock = threading.Lock()  # `mgit clone audit` asks from worker threads
 
@@ -233,14 +245,7 @@ class PlaceholderCache:
         with self._lock:
             values = {**self._read(), repr(repo): value}
             self._values = {**(self._values or {}), **values}
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                temp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{threading.get_ident()}")
-                temp.write_text(json.dumps({"command": self.command, "values": dict(sorted(values.items()))}, indent=2) + "\n")
-                temp.replace(self.path)
-
-            except OSError as e:
-                LOG.warning("Can't write %s: %s", short_path(self.path), e)
+            write_cache(self.path, {"command": self.command, "values": dict(sorted(values.items()))})
 
 
 class Placeholder:

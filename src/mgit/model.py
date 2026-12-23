@@ -613,6 +613,14 @@ class Refs:
         default = self.branch(self.default_branch)
         return self.remote_ref(self.default_branch) or (default.ref if default else None)
 
+    @property
+    def required_base(self) -> Ref:
+        """`base`, for what makes no sense without one"""
+        if base := self.base:
+            return base
+
+        raise MgitError(f"{short_path(self.git.path)}: no commits on a default branch")
+
     @cached_property
     def cleanup(self) -> Cleanup | None:
         """Cleanup verdicts against `base`, None without a base (no git call until a verdict is asked for)"""
@@ -752,14 +760,17 @@ class Worktree:
 class Freshness:
     """When the checkout was last fetched: the mtime of its newest `FETCH_HEAD`, None if it never was"""
 
+    fresh_for: ClassVar[float] = 12 * 60 * 60  # Ages past this show orange: a fetch (or a commit) that's getting old
     stale_after: ClassVar[float] = 4 * 7 * 24 * 60 * 60  # 4 weeks: a fetch this old is shown red, `mgit overview` counts it
     fetched_at: float | None
+    is_empty: bool = False  # It brought nothing: `origin` failed, or there's no remote (nothing new still lists what's there)
 
     @classmethod
     def read(cls, git_dirs: list[Path]) -> Freshness:
         """A linked worktree has its own `FETCH_HEAD`, but shares remote refs: a fetch from any of them counts"""
-        mtimes = [path.stat().st_mtime for path in (d / "FETCH_HEAD" for d in git_dirs) if path.exists()]
-        return cls(max(mtimes, default=None))
+        stats = [path.stat() for path in (d / "FETCH_HEAD" for d in git_dirs) if path.exists()]
+        newest = max(stats, key=lambda stat: stat.st_mtime, default=None)
+        return cls(newest.st_mtime, is_empty=not newest.st_size) if newest else cls(None)
 
     @property
     def age(self) -> float | None:
@@ -974,6 +985,11 @@ class Snapshot:
             fields = who.split()
             if what.startswith("clone: ") and len(fields) > 2 and fields[-2].isdigit():
                 return float(fields[-2])
+
+    @property
+    def is_fresh(self) -> bool:
+        """Whether the remote refs can be taken for what's on the remote now: brought up to date less than 12h ago"""
+        return self.as_of is not None and not self.freshness.is_empty and time.time() - self.as_of <= Freshness.fresh_for
 
     @property
     def is_shallow(self) -> bool:

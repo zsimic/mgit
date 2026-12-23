@@ -20,7 +20,10 @@ nav = [
     { "Folders of checkouts" = "workspaces.md" },
     { "Sweep up branches" = "groom.md" },
   ] },
-  { "Who wrote it" = "contributors.md" },
+  { "About a project" = [
+    { "Is it alive?" = "health.md" },
+    { "Who wrote it" = "contributors.md" },
+  ] },
   { "Clone" = [
     { "Clone from any link" = "clone.md" },
     { "Write your config" = "config.md" },
