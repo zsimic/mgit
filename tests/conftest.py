@@ -187,6 +187,13 @@ def _git_templates(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_user_config(monkeypatch, tmp_path_factory):
+    """No test sees the user's config file, nor their global git ignores (git looks for them there too)"""
+    monkeypatch.delenv("MGIT_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("no-config")))
+
+
+@pytest.fixture(autouse=True)
 def _no_forge(monkeypatch, tmp_path_factory):
     """No test asks the real one, nor sees the user's token, nor what it answered them (`mgit`'s caches)"""
 
