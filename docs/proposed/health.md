@@ -1,72 +1,124 @@
 # `mgit report health [checkout]`
 
-What depending on a project could cost: is it alive, how many people carry it, under which license.
-Signals side by side, **no score**: an average hides the one that matters, a project can look
-great on every row but one and be a single person away from abandoned.
+What depending on an open source project could cost: is it alive, how many people carry it. Signals
+side by side, **no score**: an average hides the one that matters, a project can look great on every
+row but one and be a single person away from abandoned.
 
 A **cloned** repo only, one per run (`single_only`, as `main`): clone it first (`mgit clone ty`),
 then `mgit report health ~/src/astral-sh/ty`. The path is taken as given, no config needed; the
-current checkout by default. Most rows come from the checkout itself: few network calls.
+current checkout by default. Most rows come from the checkout itself.
 
 ## Rows
 
-Sketch, in the layout of `clone_details()` (numbers illustrative):
+Sketch, in the layout of `clone_details()` (close to ruff's numbers on 2026-12-22):
 
 ```console
 $ mgit report health ~/src/astral-sh/ruff
-github.com/astral-sh/ruff  active  fetched 2d ago
+github.com/astral-sh/ruff  active  fetched 2h ago
+  activity  5,093 commits in 1y by 350 people (3,850 the year before), last 4h ago
+   carried  2 people wrote half, the busiest 39%
+      bots  834 more commits
+  releases  46 in 1y, last 5d ago (0.17.8)
+    issues  1,738 open; 216 opened in 90d, 111 of them closed
+     stars  52,142
    license  MIT
-  activity  1,882 commits in 90d by 120 people, last 4h ago
-   carried  3 people wrote half, the busiest 29%
-  releases  11 in 90d, last 5d ago (0.17.8)
-    issues  closed in 4d (median of the last 100), 1,234 open
-     stars  41,203
-   created  2022-08
+   started  2022-08
 ```
 
-`active` gives way to `archived`, `fork of <repo>` or `no commit in 1y`. Exact numbers, not
-ballparks: they're read once, not pasted into a report that should stay true for months.
+`active` gives way to `archived` or `no commit in 1y` (by a person). Exact
+numbers, not ballparks: they're read once, not pasted into a report that should stay true for months.
 
-| Rows                              | Source                                                          |
-|-----------------------------------|-----------------------------------------------------------------|
-| activity, carried                 | `git log --since` on the default branch, with the rules of [contributors](./contributors.md) |
-| releases                          | tags in the window (`git for-each-ref --sort=-creatordate refs/tags`) |
-| license                           | the `LICENSE*` file at the root, matched against a few known headers (MIT, Apache-2.0, BSD, GPL family, MPL-2.0); else the forge's |
-| archived, fork, stars, created    | forge API: `GET /repos/{owner}/{name}`                          |
-| issues                            | forge API: the last 100 closed, minus pull requests (in the same list, they close faster) |
+| Rows                    | Source                                                                |
+|-------------------------|-----------------------------------------------------------------------|
+| activity, carried, bots | `git log` on the default branch, with the rules of [contributors](./contributors.md): people only, bots apart |
+| releases                | tags in the window (`git for-each-ref --sort=-creatordate refs/tags`) |
+| started                 | the oldest commit: unlike the forge's creation date, it survives a move |
+| license                 | a license file at the root, see [below](#license)                     |
+| archived, stars, fork (a [warning](./report.md#forks)) | forge API: `GET /repos/{owner}/{name}`                                |
+| issues                  | forge API: three searches, for their counts only                      |
 
-## Local first
+- **1 year by default**, `--since` to change it (parsed by mgit, see
+  [report](./report.md#--since)). 90 days suits a project as busy as ruff, but had flask at 7 commits
+  by one person, and requests at none by a person.
+- **The window before**, of the same length, tells growing from fading: one `git log` of
+  the whole history gives both, and `started`. Left out when the project is younger than that.
+- **Issues** keep a window of 90 days, long enough to see whether anyone answers. Not
+  `open_issues_count` from `GET /repos`: it counts pull requests (2,360 for ruff, 1,738 without). Not
+  the time to close of the last 100 closed either: that list mixes pull requests in (95 of 100 for
+  ruff) and can't be sorted by closing date. No row when the repo has issues turned off.
 
-- The checkout is as fresh as its last fetch: the heading says how old (`Freshness`), red past
-  four weeks as in `status`. `health` doesn't fetch, `mgit fetch` does.
-- History from git, never from the API: GitHub pages commits by 100, and astral-sh/ruff made
-  1,882 in 90 days (2026-12-22), so a share computed on one page says who committed this week.
-- A shallow clone's history stops early: said in the heading, its counts are a sample.
-- `--since 1y` widens the window (90 days by default).
+## Fresh or nothing
+
+An old fetch looks like a dead project: 5 months without a fetch reads "no commit in 90d".
+
+- Last fetched more than 12h ago (where ages turn orange, `FRESH` in `render.py`, to move to
+  `Freshness`): `health` fetches first, with a spinner. A fetch that fails is an error, suggesting
+  `--offline`.
+- `--offline`: no fetch, no forge. Windows then end at the last fetch, not now, the heading shows its
+  age, and `no commit in 1y` is never said.
+- Never fetched: a fresh clone has no `FETCH_HEAD`, the clone's time is on the first line of
+  `.git/logs/HEAD` (`clone: from ...`). Neither one there: fetch.
+- A failed fetch touches `FETCH_HEAD` too, leaving it empty (a successful one, with nothing new,
+  doesn't): empty means not fresh, whatever its age.
+
+**Only here, not in plain `mgit`.** `health` takes one checkout, is run rarely, uses the network
+anyway, and gives wrong answers on old data. `mgit` is run all the time, answers from what's local in
+a fraction of a second, already shows the fetch's age, and `mgit f` is one letter away. Fetching for
+one checkout but not for a workspace (900 of them would take a while) would make the same command
+fast or slow, online or not, depending on the folder it's given.
+
+A shallow clone's history stops early: said in the heading, its counts are a sample.
+
+## License
+
+Best effort, from the checkout only, no network call: a file at the root named `LICENSE*`,
+`LICENCE*`, `COPYING*` or `UNLICENSE*`, matched against a few well-known headers. The exact license,
+not its family: AGPL-3.0 isn't GPL-3.0, and the ones that aren't open source (BUSL-1.1, SSPL-1.0,
+Elastic-2.0) matter most. Several files (`LICENSE-MIT`, `LICENSE-APACHE`) are all named. Anything else
+is `unknown`. Detection can be refined later, it's not what the report is about.
 
 ## Forge API
 
-Two calls, for what only the forge knows. `--offline` skips them (and their rows).
+For what only the forge knows, on by default: `archived` matters most, and git can't tell.
 
-- The repo is `origin`'s URL, through `link_segments()`; the config, when there is one, only adds
-  host aliases and the `forge` of a host.
-- github.com at `https://api.github.com`; a GitHub Enterprise host at `https://{host}/api/v3`,
-  declared with a new `forge = "github"` key in its `[hosts]` entry. GitLab later. Any other host:
-  the local rows only, saying why.
-- Unauthenticated, github.com allows 60 calls an hour per IP: `GET /rate_limit` (free) is checked
-  first, too few left is an error giving the reset time, rather than rows of `?` that read like a
-  dead project. `GH_TOKEN` or `GITHUB_TOKEN` for github.com, `GH_ENTERPRISE_TOKEN` for others
-  (gh's conventions) raise it to 5,000, each sent only to its host. Nothing ever prompts.
+- github.com only, at `https://api.github.com`, for an `origin` that `link_segments()` (and the
+  host aliases, built-in or from the config when there is one) says is there. Any other host: the
+  local rows only, saying why. GitLab when someone asks, GitHub Enterprise maybe later: this is for
+  open source projects.
+- **Never in the way of the local rows**: rate limited, timed out, refused, the forge's rows are
+  replaced by one line saying why (`github.com: rate limited until 15:40, set GH_TOKEN to raise the
+  limit`), and the exit code is non-zero. Never rows of `?`, they'd read like a dead project.
+- Unauthenticated, github.com allows 60 calls an hour per IP, and 10 searches a minute: enough for a
+  few reports. No `GET /rate_limit` first, each response's `x-ratelimit-*` headers tell.
 - `urllib.request` and `json`: no new dependency. `User-Agent: mgit` (GitHub refuses requests
   without one), a timeout, no retry.
 
+## The token goes to its host only
+
+`GH_TOKEN`, else `GITHUB_TOKEN` (gh's order), is optional: it raises the limits. mgit's first secret,
+so these are guarantees, each pinned by a test:
+
+- Sent to `https://api.github.com` and nowhere else: exact host, https, checked where the header is
+  added, not where the URL is built.
+- **Redirects are not left to `urllib`**: it copies every header, `Authorization` included, to
+  whatever host the redirect names. They do happen, a renamed repo answers 301 to
+  `/repositories/<id>`. Ours follows one only to that same scheme and host, a few at most, anything
+  else is an error.
+- `origin` is input, not to be trusted: exactly two path segments, `owner` and `name`, made of
+  letters, digits, `.`, `_` and `-` (neither being `.` or `..`), quoted in the URL and in searches.
+- Never shown: not in `-v` or `-vv`, not in an error, not in a `repr()`.
+- Only read from these two variables: mgit runs no `gh auth token`, reads no credential store, and
+  never prompts. A token GitHub refuses (401) is said so, not retried without it.
+
 ## Not in scope
 
-Repos not cloned (a `--bare --filter=tree:0 --shallow-since` clone would do: 1s and 3MB for ruff's
-90 days, if ever wanted), hand-maintained facts (who backs a project, editor support), package
-registries (per language), a cache between runs, several repos per run.
+Repos not cloned, hand-maintained facts (who backs a project, editor support), package registries
+(per language), a cache between runs, several repos per run.
 
 ## Tests
 
-A cached template checkout with tags and a `LICENSE`, and a `Forge` taking a transport: tests give
-it canned JSON, never the network.
+A cached template checkout with tags and a `LICENSE`, commits dated on both sides of the window. A
+`Forge` taking a transport: tests give it canned JSON, never the network. The token's guarantees run
+against the real redirect handling, with local servers (as `auth_url` does): a redirect to another
+host must fail, and that host see no request. Freshness: old, empty and missing `FETCH_HEAD`,
+`--offline`, a fetch that fails.

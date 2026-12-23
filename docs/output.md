@@ -73,6 +73,11 @@ isn't dim: it stands out better.
 ## Gotchas
 
 - `rich` highlights numbers, paths, URLs on its own: `render.console()` sets `highlight=False`.
+- **Text from a repo is not trusted**: whoever can push picks commit subjects, branch and file names,
+  and `rich` lets their escape sequences through to the terminal. `render.console()` gives a
+  `SafeConsole`, which drops control characters from all it prints: nothing to do for new output, as
+  long as it goes through it. The exception is a link (`url_text()`), part of a style, not of the
+  text: put it through `printable()`. The model keeps what git gave, it's what git commands need.
 - Paths can contain `[`, read as markup: build `Text` objects, never format markup strings.
 - `--color auto` must leave `force_terminal` at `None`, or `rich` stops checking whether stdout is
   a terminal. `rich` honors `NO_COLOR`, and `FORCE_COLOR` in auto mode only (tests use it for a tty).

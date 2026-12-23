@@ -117,8 +117,18 @@ class GitRun:
 
     @property
     def lines(self) -> list[str]:
-        """Non-empty lines of stdout, kept as git printed them"""
-        return [line for line in self.stdout.splitlines() if line]
+        """Non-empty lines of stdout, kept as git printed them
+
+        Not `splitlines()`: it also cuts at form feeds, U+2028..., which a branch name or a path can hold.
+        """
+        return [line for line in self.stdout.split("\n") if line]
+
+    @property
+    def records(self) -> list[str]:
+        """Non-empty NUL-ended entries of stdout (`-z`, or `%00` ending a format), for what holds free text: a subject or an
+        author can have any line break in it, `\r` included (read as `\n`)
+        """
+        return [record for record in (entry.strip("\n") for entry in self.stdout.split("\0")) if record]
 
     @property
     def detail(self) -> str | None:

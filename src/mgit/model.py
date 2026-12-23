@@ -349,13 +349,13 @@ class Rewrite(enum.Enum):
         return "upstream force-pushed" if self is Rewrite.FORCE_PUSHED else f"{self.value} after push"
 
     @classmethod
-    def detect(cls, lines: list[str]) -> Rewrite | None:
-        """From `git log --left-right` lines (`Branch.rewrite`): `<` for the branch's commits, `>` for its upstream's,
-        then author email, author date, committer date and parents, tab separated; None when no commit has a twin
+    def detect(cls, records: list[str]) -> Rewrite | None:
+        """From `git log --left-right` entries (`Branch.rewrite`): `<` for the branch's commits, `>` for its upstream's,
+        then author date, committer date, parents and author email, tab separated; None when no commit has a twin
         """
         sides: dict[str, list[tuple[tuple[str, str], int, str]]] = {"<": [], ">": []}
-        for line in lines:
-            side, email, authored, committed, parents = line.split("\t")
+        for record in records:
+            side, authored, committed, parents, email = record.split("\t", 4)  # Email last: it may hold tabs
             sides[side].append(((email, authored), int(committed), parents))
 
         local, upstream = sides["<"], sides[">"]
@@ -431,7 +431,7 @@ class BranchActivity:
         if ahead_behind:
             unmerged, base_behind = (int(n) for n in ahead_behind.split())
 
-        return cls(float(committed_at or 0), subject, counts.get("ahead", 0), counts.get("behind", 0), unmerged, base_behind)
+        return cls(float(committed_at or 0), one_line(subject), counts.get("ahead", 0), counts.get("behind", 0), unmerged, base_behind)
 
 
 class Branch:
@@ -474,9 +474,9 @@ class Branch:
         if not upstream or not upstream.ref:
             return None
 
-        fmt = "--format=%m%x09%ae%x09%at%x09%ct%x09%P"
-        run = self.refs.git.run("log", "--left-right", fmt, f"{self.ref.refname}...{upstream.ref.refname}")
-        return Rewrite.detect(run.lines) if run.ok else None
+        fmt = "--format=%m%x09%at%x09%ct%x09%P%x09%ae"
+        run = self.refs.git.run("log", "-z", "--left-right", fmt, f"{self.ref.refname}...{upstream.ref.refname}")
+        return Rewrite.detect(run.records) if run.ok else None
 
     @property
     def protected(self) -> bool:
@@ -569,14 +569,14 @@ class Refs:
             run = self._activity_run("")
 
         result = {}
-        for line in run.checked().lines:
-            refname, committed_at, track, ahead_behind, subject = line.split("\t", 4)  # Subject last: it may hold tabs
+        for record in run.checked().records:
+            refname, committed_at, track, ahead_behind, subject = record.split("\t", 4)  # Subject last: it may hold tabs
             result[refname.removeprefix(LOCAL_PREFIX)] = BranchActivity.parse(committed_at, track, ahead_behind, subject)
 
         return result
 
     def _activity_run(self, distance: str) -> GitRun:
-        fmt = f"%(refname)%09%(committerdate:unix)%09%(upstream:track)%09{distance}%09%(subject)"
+        fmt = f"%(refname)%09%(committerdate:unix)%09%(upstream:track)%09{distance}%09%(subject)%00"
         return self.git.run("for-each-ref", f"--format={fmt}", LOCAL_PREFIX)
 
     def ref(self, refname: str) -> Ref | None:
@@ -793,6 +793,11 @@ class TuneAction(enum.Enum):
     CACHE_OFF = ("config", "core.untrackedCache", "false")  # When they can't: no cache, as before, said in the config
 
 
+def one_line(text: str) -> str:
+    """A commit's subject as one line: git ends it at a newline only, other line breaks can be in it"""
+    return " ".join(text.splitlines())
+
+
 def plural(count: int, singular: str, plural: str | None = None) -> str:
     return f"{count} {singular if count == 1 else plural or f'{singular}s'}"
 
@@ -900,7 +905,7 @@ class LocalWork:
     @cached_property
     def stashes(self) -> list[str]:
         """`stash@{0} WIP on main: ...`"""
-        return self.git.run("stash", "list", "--format=%gd %s").output.splitlines()
+        return [one_line(record) for record in self.git.run("stash", "list", "-z", "--format=%gd %s").records]
 
     @cached_property
     def unpushed_count(self) -> int:
@@ -913,12 +918,12 @@ class LocalWork:
         if not self.unpushed_count:
             return []
 
-        log = self.git.run("log", f"--max-count={self.listed}", "--format=%h %s", *self.unpushed_range)
-        return log.output.splitlines() if log.ok else []
+        log = self.git.run("log", "-z", f"--max-count={self.listed}", "--format=%h %s", *self.unpushed_range)
+        return [one_line(record) for record in log.records] if log.ok else []
 
     @cached_property
     def other_worktrees(self) -> list[str]:
-        worktrees = self.git.run("worktree", "list", "--porcelain").output.splitlines()
+        worktrees = self.git.run("worktree", "list", "--porcelain").lines
         return [line.partition(" ")[2] for line in worktrees if line.startswith("worktree ")][1:]
 
     def __repr__(self):

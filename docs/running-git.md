@@ -50,6 +50,14 @@ decodes it with `errors="replace"`, shown as `�`. `Cleanup` reads with `Git.lo
 where `�` standing for two different bytes would make them match. The squash, rebase and partial
 groom tests commit Latin-1 content.
 
+## Lines and records
+
+`GitRun.lines` splits at newlines only, never `splitlines()`: that also cuts at form feeds, U+2028
+and others, allowed in a branch name. Free text (a subject, an author) can hold anything but NUL, `\r`
+included, which text mode turns into a newline: ask git for NUL-ended entries (`-z`, or `%00` ending a
+`for-each-ref` format), read them with `GitRun.records`, free text as the last field. `one_line()`
+then makes a subject one line to show. `test_hostile_content` has them all.
+
 ## `-v` and `-vv`
 
 Ends with a summary on stderr (`render.git_summary()`), after a hint for each `⎈` shown

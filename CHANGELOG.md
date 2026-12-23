@@ -2,6 +2,13 @@
 
 ## 2.4.1
 
+### Fixed
+
+- Text from a repo (commit subjects, branch and file names, git's messages) can't send escape
+  sequences to the terminal anymore
+- A commit subject, branch name or author email with an unusual line break in it (a form feed, U+2028...)
+  made `mgit` or `mgit b` crash
+
 ### Changed
 
 - Warnings start with `WARNING`, in orange on a terminal, and the git commands `-vv` lists are dim

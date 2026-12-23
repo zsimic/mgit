@@ -226,6 +226,39 @@ def test_branches(cli, git):
     assert stdout_lines(cli)[4:6] == ["", "main          default branch"]
 
 
+def test_hostile_content(cli, git, monkeypatch):
+    """Whoever can push a commit or a branch chooses its subject, author and name: shown harmless, breaking nothing"""
+    breaks = "\x0b\x0c\x1c\x85\u2028\r"  # Line breaks for Python, not for git
+    subject = "Fix\x1b[2J " + "".join(f"{c}{i}" for i, c in enumerate(breaks))
+    shown = "Fix[2J  0 1 2 3 4 5"
+    repo = git.seeded("repo")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "a\tb\rc@example.com")
+    repo.checkout("-b", "odd\u2028\x9b2Jname", "--track", "origin/main")
+    repo.run_git("commit", "--allow-empty", "--cleanup=verbatim", "-m", subject)
+    repo.push("origin", "HEAD:main")
+    repo.run_git("commit", "--amend", "--allow-empty", "--cleanup=verbatim", "-m", subject, "--date=@1 +0000")
+    repo.write_file("file\x1b[31m.txt", "")
+
+    def run(command: str) -> str:
+        cli.run(f"{command} --color never repo")
+        assert cli.succeeded
+        assert not any(c in cli.logged.stdout for c in breaks[:-2] + "\x1b\x9b")
+        return cli.logged.stdout
+
+    status = run("status")
+    assert "2Jname" in status
+    assert " ? file[31m.txt" in status
+
+    branches = run("branches")
+    assert shown in branches
+    assert "↑1 ↓1" in branches
+
+    repo.run_git("stash", "push", "--include-untracked", "-m", subject)
+    pending = run("pending").splitlines()
+    assert len(pending) == 2  # One line each: the stash, the commit
+    assert all(line.endswith(shown) for line in pending)
+
+
 def test_branches_workspace_and_unborn(cli, git, monkeypatch):
     git.init("workspace/one", include_readme=False)
     two = git.init("workspace/two")

@@ -21,7 +21,7 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git log --name-only` (twice), `git diff --raw -p <base>...<ref>`, `git log -p` + one `git patch-id` | `Cleanup` | conflicts still unresolved after the above: the per-commit and squash checks (no `diff` for a single commit) |
 | `git merge-tree` at earlier base commits, then the same diffs | `Cleanup`, `Conflict` | then, for a gone upstream as above: up to `max_squash_candidates` of them |
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
-| `git log --left-right <branch>...<upstream>`, author, dates, parents | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
+| `git log --left-right <branch>...<upstream>`, dates, parents, author | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
 | `git rev-list --count <before>..<after>` | `Pulled` note | after a pull that moved `HEAD`, for `pulled ↓3` (or `switched to main ↓3`) |
 
 - `Head` comes from `%(HEAD)` in `for-each-ref`, not from `git status`, a worktree scan, slow in

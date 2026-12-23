@@ -7,6 +7,7 @@ import sys
 import time
 
 from rich.console import Console
+from rich.table import Table
 from rich.text import Text
 
 from mgit import render
@@ -213,6 +214,27 @@ def test_log_handler(monkeypatch):
 
     assert "ERROR this [bold] happened" in drawn.getvalue()
     assert not stderr.getvalue()
+
+
+def test_control_characters():
+    """What a terminal would obey is never shown, wherever the text came from: only `rich`'s own colors get through"""
+    hostile = "a\x1b[2Jb\x1b]0;title\x07c\x9b31md\x00\x7f\te\nf"
+    shown = "a[2Jb]0;titlec31md      e\nf\n"
+    assert rendered(Text(hostile)) == shown
+    assert rendered(hostile) == shown  # Not only in a `Text`
+    assert rendered(render.problem(MgitError(hostile))) == shown
+
+    table = Table.grid(padding=(0, 1))
+    table.add_row(Text("\x1b[31mred"), "x")
+    table.add_row(Text("[31mred"), "x")
+    assert len(set(lines_of(table))) == 1  # Still aligned
+
+    console = render.console(color=True)
+    with console.capture() as capture:
+        console.print(Text("\x1b[2Jred", style="red"), render.url_text("https://example.com/\x1b[2J"))
+
+    assert "\x1b[2J" not in capture.get()
+    assert "\x1b[31m[2Jred\x1b[0m" in capture.get()
 
 
 def test_markup_is_not_interpreted():

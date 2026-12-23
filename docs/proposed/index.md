@@ -5,8 +5,8 @@ moves up to `docs/` (and what users see to the [guide](../../guide/index.md)), r
 at the code.
 
 - [Report](./report.md) — `mgit report` (`r`): a group of read-only overviews, the ground its
-  subcommands share (who is who, bots, config), the names, the open question.
-- [Contributors](./contributors.md) — `mgit report contributors`: who wrote the commits, in a
-  checkout or across a workspace.
-- [Health](./health.md) — `mgit report health [checkout]`: whether a cloned project is alive, how
-  many people carry it, under which license.
+  subcommands share (who is who, bots, `--since`, config), the names, the plan.
+- [Contributors](./contributors.md) — `mgit report contributors`: who wrote the commits of a
+  checkout. Comes first.
+- [Health](./health.md) — `mgit report health [checkout]`: whether a cloned open source project is
+  alive, and how many people carry it.

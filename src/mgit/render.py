@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import sys
 import time
 from collections import Counter
@@ -17,6 +18,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.padding import Padding
 from rich.progress_bar import ProgressBar
+from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -26,7 +28,7 @@ from mgit.git import short_path
 from mgit.model import Change, Deleted, Freshness, Pulled, Rewrite, Stage, Tally, TuneAction
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator, Sequence
+    from collections.abc import Collection, Generator, Iterable, Sequence
     from pathlib import Path
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
@@ -39,6 +41,27 @@ DAY = 24 * 60 * 60
 WEEK = 7 * DAY
 YEAR = 365 * DAY
 FRESH = 12 * 60 * 60  # Ages past this show orange: a fetch (or a commit) that's getting old
+RE_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # Every control character but tab and newline
+
+
+def printable(text: str) -> str:
+    """`text` without what a terminal would obey rather than show: escape sequences lose the character starting them"""
+    return RE_CONTROL.sub("", text)
+
+
+class SafeConsole(Console):
+    """Shows any text as plain characters, wherever it came from: a commit subject, a branch or file name, an error from
+    git... can hold escape sequences, which `rich` lets through (it only drops a few, like the bell). Done here, on
+    whatever gets printed, so that no caller has to remember it. The colors are `rich`'s own, added after this.
+    """
+
+    def render(self, renderable: RenderableType, options: ConsoleOptions | None = None) -> Iterable[Segment]:
+        for segment in super().render(renderable, options):
+            if segment.control or not RE_CONTROL.search(segment.text):  # `control`: `rich` moving the cursor (live views)
+                yield segment
+
+            else:
+                yield Segment(printable(segment.text), segment.style)
 
 
 class Style:
@@ -130,7 +153,7 @@ class Style:
 
 def console(color: bool | None = None, width: int | None = None, stderr: bool = False) -> Console:
     """`color`: None to let `rich` decide (terminal, `NO_COLOR`, `FORCE_COLOR`), True or False to force"""
-    result = Console(
+    result = SafeConsole(
         highlight=False,  # `rich` would otherwise color numbers, paths and URLs on its own
         force_terminal=True if color else None,  # None: `rich` looks whether output is a terminal
         color_system=None if color is False else "auto",
@@ -1049,6 +1072,7 @@ def unplaced_details(entry: AuditEntry) -> Group:
 
 def url_text(url: str) -> Text:
     """A clone URL, clickable in terminals supporting hyperlinks"""
+    url = printable(url)  # Its link is a style: not text, `SafeConsole` doesn't see it
     link = f" link {url}" if url.startswith(("https://", "http://")) else ""
     return Text().append(url, style=f"{Style.url}{link}")
 
