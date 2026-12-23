@@ -1,50 +1,56 @@
 # Sweep up branches
 
-A branch whose pull request got squash-merged never leaves on its own: `git branch -d` compares
-commits, and a squash made new ones. mgit compares what the branch changes with what landed on the
-default branch, so it recognizes work that got merged, squash-merged, rebased or cherry-picked.
-Those branches get a `†`.
+**`mgit groom` can delete local branches and their upstreams on `origin` without prompting.**
+Start with one checkout. An upstream is the branch your local branch tracks.
 
 ## See what can go
 
-<pre class="mgit-term"><code><span class="p">$</span> mgit branches ~/projects/docs
-<span class="groom">fix-typo †</span>      squash-merged  <span class="age">3d</span>  Fix typo in quickstart
-<span class="default">main</span>        <span class="pushed">↓3</span>                 <span class="age">2w</span>  Start the guide
+Run `mgit fetch` to refresh remote information, then `mgit branches` (`mgit b`).
+
+<pre class="mgit-term"><code><span class="p">$</span> mgit branches
+<span class="groom"><span class="u">fix-typo</span> †</span>      <span class="groom">squash-merged</span>  <span class="stale">3d</span>  Fix typo in quickstart
+<span class="default">main</span>        <span class="pushed">↓3</span>                 <span class="stale">2w</span>  Start the guide
 </code></pre>
 
-`mgit branches` (`mgit b`) lists every local branch: how it stands against the default branch, how
-old its last commit is, and that commit's message.
+The current branch is underlined. `†` means mgit found evidence that the work landed on the
+default branch, usually `origin/main`. Here `main` is three commits behind its upstream.
 
-## Groom
+mgit protects the default branch itself. It checks `origin/HEAD` first, then looks for
+`main` or `master`. Without a remote copy it compares against the local default branch.
 
-<pre class="mgit-term"><code><span class="p">$</span> mgit groom ~/projects
-    api        <span class="default">main</span>         <span class="dim">pulled ↓-</span>
-    cli  <span class="mod">Δ2</span> <span class="dim">?1</span> <span class="pushed">retry-logic</span>  <span class="dim">nothing to groom</span>
-   docs        <span class="default">main</span>         <span class="dim">switched to main ↓3; deleted </span><span class="groom">fix-typo †</span><span class="pushed">↥</span>
- legacy        <span class="default">main</span>         <span class="dim">pulled ↓-</span>
-website        <span class="default">main</span>         <span class="dim">pulled ↓3; deleted </span><span class="groom">old-banner †</span>
-</code></pre>
+- `merged` means the branch tip is in the default branch's history.
+- `squash-merged` can also mean a rebase, a cherry-pick or a merge that would change nothing.
 
-`mgit groom` (`mgit g`) fetches, then deletes every `†` branch, locally and on `origin` (`↥` says
-the remote one went too). On the way it pulls the default branch (`↓-`: nothing new). On the
-groomed branch? It switches to the default branch first.
+**A branch goes only if mgit finds all of its work on the default branch.** If any part is missing,
+even a single line, the branch stays.
 
-## A careful broom
+mgit reads Git history, not pull requests. A branch whose squash was edited elsewhere can stay
+without a `†`. Work that landed can still count after the default branch changed or reverted it.
 
-- A branch with anything not on the default branch stays, even a single line.
-- So does a branch someone pushed to since the fetch: the remote deletion only goes through if the
-  branch is still where mgit saw it.
-- The default branch never goes.
-- Pulls are fast-forward only, and skipped when anything local could be affected.
-- git never prompts: a run that would ask for anything (a password, say) fails instead.
+## What groom does
+
+Run `mgit groom` (`mgit g`) when you're ready. It acts on **all eligible local branches** in
+the checkout. `mgit groom ~/projects` does this across [a folder of repos](workspaces.md).
+
+1. It fetches again and recalculates the candidates. A failed fetch stops that checkout.
+2. If the current branch can go, mgit switches to the default branch and tries to pull it.
+    A failed switch or pull stops deletion. Uncommitted changes keep the current branch, but
+    other candidates can still go.
+3. For each candidate with a live remote upstream, that upstream must also qualify and be on
+    `origin`. mgit deletes it first, even if its name differs. If it moved since the fetch,
+    deletion fails and the local branch stays.
+
+In the result, `deleted fix-typo †↥` means both deletions succeeded. `†` alone means local
+deletion only. A remote deletion can succeed even if Git then refuses the local one.
 
 ## Pull, fetch, main
 
-| Command          | Does                                                                     |
-|------------------|--------------------------------------------------------------------------|
-| `mgit fetch` (`f`) | fetches, then shows the status                                        |
-| `mgit pull` (`p`)  | a fast-forward pull, only when nothing local is in the way: no pending changes, no local commits, no merge or rebase in progress. Otherwise it says why, and touches nothing |
-| `mgit main` (`m`)  | checks out the default branch, whatever it's called                   |
+- `mgit fetch` (`f`) runs `git fetch --all --prune` and shows status.
+- `mgit pull` (`p`) fast-forwards the current branch only. It requires a live upstream, no local
+    commits ahead, a clean checkout (including untracked files) and no merge, rebase, cherry-pick
+    or revert in progress.
+- `mgit main` (`m`) switches one checkout to its default branch. It doesn't pull.
 
-All of them work on [a folder of checkouts](workspaces.md) too: `mgit p ~/projects` pulls every
-checkout that can be, and says why for the others.
+If you're already on the default branch, `groom` also tries a pull when those checks pass.
+In this case, a skipped or failed pull can still leave branches eligible for deletion.
+`pulled ↓-` means no new commits.

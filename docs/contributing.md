@@ -1,70 +1,46 @@
 # Contributing
 
-Contributions are welcome. [tox](https://github.com/tox-dev/tox) drives the full test run,
-packaging metadata lives in `pyproject.toml`, and versions come from git tags via `setuptools-scm`.
+Contributions are welcome. Versions come from Git tags via `setuptools-scm`.
+In a checkout, run the following to install mgit in editable mode and try it.
 
-## Get going locally
-
-```shell
-git clone https://github.com/zsimic/mgit.git  # or your own fork
-cd mgit
-uv sync  # creates ./.venv, with mgit installed in editable mode
+```sh
+uv sync
 .venv/bin/mgit --help
+.venv/bin/pytest -n 8 tests
 ```
 
-## Running the tests
+## Testing changes
 
-`.venv/bin/pytest` for quick iterations (`-n 8` runs tests in parallel, as `tox` does), `tox` for
-the whole thing (CI calls its environments). Its `envlist` tests on the Python tox runs on (`py`):
-with `uvx --with tox-uv tox`, the one uv picks, newest first; `uvx --python 3.13 ...` or
-`tox -e py313` for another one. `tox -l` lists every environment, and `tox.ini` is the authority on
-what each one does.
+Prefer the `cli` and `git` fixtures in `tests/conftest.py`. They isolate configuration and
+use throwaway checkouts. Leave pytest's temporary directory outside the mgit checkout so
+the fixtures can verify their location and discovery tests don't find an enclosing repo.
+If color assertions fail, check whether the shell exports `NO_COLOR`.
 
-Plain `tox` reports coverage too (`tox -e py313,py315,coverage` for several versions), in full in
-`.tox/test-reports/htmlcov/index.html`.
-
-`tox -e slowtrace` reports the tests that wait the longest, and the line each one waits on most, with
-[pytest-slowtrace](https://github.com/thatch/pytest-slowtrace). Most of the suite's time goes to running
-git: what's worth fixing is a wait for a timeout, or repos set up with more git calls than needed.
+[Main command tests](../tests/test_cli.py) count Git calls using `-vv`.
+`tests/test_model.py` covers distinctions that don't show in the CLI.
+`tox -e slowtrace` helps separate timeout waits from unnecessary Git setup.
 
 ## Before you open a PR
 
-Plain `tox` must pass. The workflows name the environments they run: `py` on each Python version,
-`all-linters` once, both again before a release. A new linter goes in `all-linters`, a new environment
-that must pass goes in the workflows too. `tox -e reformat` applies the mechanical fixes for `style` and
-`docs`.
+Run `tox` for tests, coverage and linters. `tox list` shows additional environments too.
+See `tox.ini` for commands and `.tox/test-reports/htmlcov/index.html` for local coverage.
 
-`tox -e all-linters` is for quick iterations: `style`, `docs` (links and markdown, with
-[rumdl](https://github.com/rvben/rumdl)) and the type checkers, no tests, a few seconds. Only
-`basedpyright` is left out, too noisy: a second opinion, to run on its own when working on types.
-
-`tox -e links` checks all links, with [lychee](https://github.com/lycheeverse/lychee): run it now and
-then, and before a release. CI runs it with `-- --offline`, without those on the web: what's left is
-mostly the README's links to the guide, checked against the guide as built from the same commit, so a
-heading renamed there can't break them unnoticed.
-
-A fixture's type is declared once, as what it returns: no `cli: CliRunner` in each test. `zuban` works
-out the parameters of the tests from there, the other checkers don't look into what a test does with
-them. It takes a fixture that yields for an iterator: leave these without a return type.
-
-Ruff and rumdl run their default rules, plus a few more (`extend-select`, `extend-enable`). The defaults
-grow across releases, so `style` or `docs` can start failing with no change here: fix what's useful,
-turn off a rule that's noise (`ignore` for ruff, `disable` for rumdl).
-
-Markdown is wrapped at 104 characters, tables and code aside: `tox -e reformat` wraps what's too long.
+- `tox -e all-linters` skips tests. Add mandatory linters there and reflect new required
+  environments in CI. `basedpyright` runs separately as a second opinion.
+- `tox -e reformat` applies Ruff and rumdl fixes. Markdown wraps at 104 characters outside
+  tables and code. Defaults change over time, so check new warnings before disabling rules.
+- `tox -e guide` builds the [guide](../guide/index.md) strictly. Append `-- serve` to preview.
+- `tox -e links -- --offline` checks local links, including README links to the built guide.
+  Drop `-- --offline` to check external sites too, especially before releases.
 
 ## Let type checkers nudge the design
 
-An error from a type checker is a question about the design first, an annotation to fix second. Before
-silencing one, see whether it points at something the code doesn't say:
+Before silencing a checker, look for what the code could express more clearly.
 
-- `dict[str, object]` checked by hand in several places is a missing class, one that checks what it
-  gives: `ConfigTable` and `Answer` came from there, and so did a crash on `hosts = "x"` in the config
-  file.
-- Attributes always set together belong to one object (`Logged` in `tests/conftest.py`).
-- A type spelled out all over deserves a name saying what it's for, easier to search too (`JsonObject`).
-- What comes from outside (a file, the network) is `object`, not `Any`: `Any` turns the checking off,
-  and would have kept that crash hidden.
-
-Not every error leads somewhere: `basedpyright` is strict, run it now and then for ideas, not to get to
-zero.
+- Repeated dictionary checks suggest a class that validates its inputs, like `ConfigTable`
+  and `Answer`. Type external input as `object` so the checker demands that validation.
+  `Any` could mask crashes such as `hosts = "x"` in the config.
+- Group attributes that are always set together, like `Logged` in `tests/conftest.py`.
+  Give recurring types a searchable name such as `JsonObject`.
+- Annotate a returning fixture once at its definition. Zuban infers test arguments from it.
+  Leave yielding fixtures unannotated because it treats those as iterators.

@@ -1,29 +1,19 @@
 # Write your config
 
-The config file says where repos go: `mgit clone` and `mgit info` need it, the other commands use
-it to find checkouts in [folders laid out by it](workspaces.md#where-mgit-looks).
-
-## The file
-
-`~/.config/mgit/mgit.toml` (`$XDG_CONFIG_HOME/mgit/mgit.toml` when that's set, on macOS too).
-`$MGIT_CONFIG` points elsewhere. It's [TOML](https://toml.io): plain text, comments start with `#`.
-
-`mgit config` shows it: where it is, what's in it (and in the files it
-[includes](rules.md#several-files)), and anything wrong in it. No config yet? It says where it goes,
-with a first rule to start from. `mgit config --path` prints only its path, there or not:
-`$EDITOR $(mgit config --path)`.
+`mgit clone` and `mgit info` need a config file. Plain `mgit` works without one and uses
+your rules to find [nested checkouts](workspaces.md) when you add them.
 
 ## Your first rule
+
+Run `mgit config --path` to find the file. Create its parent folder if needed and save this
+[TOML](https://toml.io) in it.
 
 ```toml
 [clone]
 "~/src/{owner}/{name}" = "github.com/{owner}/{name}"
 ```
 
-Each line of `[clone]` is a rule: **a folder** = **the repos going there**. This one sends every
-github.com repo to `~/src/<owner>/<repo>`: `github.com/psf/requests` to `~/src/psf/requests`.
-
-Check it with `mgit info <link>`, nothing gets cloned:
+The **folder goes on the left** and the repo pattern on the right. Test the rule without cloning.
 
 ```console
 $ mgit info https://github.com/psf/requests
@@ -33,7 +23,12 @@ https://github.com/psf/requests.git
   repo  github.com/psf/requests
 ```
 
-## Your own repos apart
+`mgit config` displays the file and reports errors. The default is `~/.config/mgit/mgit.toml`
+(or `$XDG_CONFIG_HOME/mgit/mgit.toml`). `$MGIT_CONFIG` overrides the whole path.
+
+## Keep your own repos together
+
+Replace `me` and `my-org` with your GitHub names.
 
 ```toml
 [clone]
@@ -41,39 +36,24 @@ https://github.com/psf/requests.git
 "~/github/{name}" = ["github.com/me/{name}", "github.com/my-org/{name}"]
 ```
 
-Your repos, and your org's, go to `~/github/<repo>`, everyone else's under `~/src/<owner>`.
-
-- **The most specific rule wins**: `github.com/me/{name}` has more fixed text than
-  `github.com/{owner}/{name}`, so it wins for your repos. The order in the file doesn't matter.
-- **A list** sends several kinds of repos to the same folder.
-- **Placeholders** (`{owner}`, `{name}`, any name you like) match one part of the path, between two
-  `/`. The folder uses every placeholder of its patterns, so two repos never land in the same folder.
-- **The pattern matches the start of the link**: whatever comes after the repo (`/pull/12`,
-  `/blob/main/...`) is ignored.
+- The pattern with the most fixed text wins. Your repos and your organization's go to
+    `~/github/<repo>`. Ties are errors.
+- Placeholders like `{name}` match within a single path segment. Use each one in the folder.
+- Different patterns can still point to the same folder. If both owners have a repo called
+    `api`, the second clone will stop. Keep `{owner}` in the folder to avoid that collision.
 
 ## More hosts
 
-One rule per host, the same folder if you like:
+Add lines under the same `[clone]` heading. Use absolute paths or start with `~`.
 
 ```toml
-[clone]
-"~/src/{owner}/{name}" = ["github.com/{owner}/{name}", "gitlab.com/{owner}/{name}"]
 "~/work/{name}" = "git.example.com/team/{name}"
+"~/gitlab/team/{sub}/{name}" = "gitlab.com/team/{sub}/{name}"
 ```
 
-## When it can't tell
+Patterns match the **start** of a link so mgit can skip `/pull/12` or `/blob/main/...`.
+The GitLab rule above expects exactly one subgroup under `team`. For other depths, use
+separate rules and check the `repo` line in `mgit info`.
 
-mgit never guesses where a repo goes: anything unclear stops with an error, before any clone.
-
-- A link no rule matches: `No rule in ~/.config/mgit/mgit.toml matches gitlab.com/foo/bar`.
-- Two rules matching as specifically: make one of them more specific.
-- A folder already there that isn't a checkout of that repo.
-
-Mistakes in the file itself (an unknown key, a rule that can't work) are reported when it's read,
-before any link is looked at.
-
-## Next
-
-- Work and home machines, hosts known by several names, folders looked up by a command:
-  [more rules](rules.md).
-- Later, with hundreds of old clones to sort out: [tidy up old clones](audit.md).
+See [more rules](rules.md) for includes, aliases, SSH push URLs and custom placeholders.
+Use [audit](audit.md) to check existing clones.

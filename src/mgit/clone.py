@@ -294,7 +294,7 @@ def rename_note(answers: bool | None, same: list[Repo]) -> str:
 
 
 class Verdict(enum.Enum):
-    """What `mgit clone audit` makes of an entry of an audited folder, the worst first, see docs/clone.md#audit"""
+    """What `mgit clone audit` makes of an entry of an audited folder, the worst first, see docs/audit.md"""
 
     # Label, plural label, severity, by who acts: `problem` (the rules can't tell where it goes), `manual` (they can, the
     # user acts: mgit moves and removes nothing), `fixable` (`mgit clone repair` does it), `ok`
@@ -538,7 +538,7 @@ class FolderAudit:
 
 
 class OriginRepair:
-    """Setting a checkout's `origin` to its canonical URLs (`mgit clone repair`), see docs/clone.md#repair
+    """Setting a checkout's `origin` to its canonical URLs (`mgit clone repair`), see docs/audit.md#repair
 
     Each new URL must answer `git ls-remote` first, and `git remote get-url` must give them back after.
     """

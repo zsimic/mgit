@@ -1,54 +1,54 @@
 # Commands
 
-Most commands take a folder: one checkout, or a [folder of them](workspaces.md) (the current one
-by default). `clone` and `info` take a link or a short name instead. `mgit <command> --help` has
-each one's options.
+## Day to day
 
-## Every day
+Start with `mgit` for the current checkout or `mgit ~/projects` for a [folder of repos](workspaces.md).
+These five commands work either way: `mgit f ~/projects` fetches each repo. With no path, they use
+the checkout you're in, or the current folder outside a checkout.
 
-| Command               |     | Does                                                         |
-|-----------------------|-----|--------------------------------------------------------------|
-| `mgit`                | `s` | [status](status.md), read-only                               |
-| `mgit fetch`          | `f` | fetch, then status                                           |
-| `mgit groom`          | `g` | fetch, delete merged branches (local and remote), pull: [sweep up](groom.md) |
-| `mgit pull`           | `p` | pull (fast-forward only), when nothing local is in the way: handy on a folder |
+| Command | Short | What it does |
+| --- | --- | --- |
+| `mgit` or `mgit status` | `s` | Show [local status](status.md) |
+| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status |
+| `mgit groom` | `g` | Fetch and [delete merged branches](groom.md) locally and on `origin` |
+| `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
+| `mgit pending` | | List edits, stashes and unpushed commits |
 
-`mgit <folder>` is `mgit status <folder>`.
+## One checkout only
 
-## Clone, and size up
+| Command | Short | What it does |
+| --- | --- | --- |
+| `mgit main` | `m` | Switch to the default branch |
+| `mgit report health` | `r h` | Show [project activity](health.md), license and releases. May fetch and query GitHub |
+| `mgit report contributors` | `r c` | Show [commit authors](contributors.md) and their shares |
 
-| Command               |     | Does                                                         |
-|-----------------------|-----|--------------------------------------------------------------|
-| `mgit clone <link>`   | `c` | [clone a repo](clone.md) from any link, into its folder      |
-| `mgit info [link]`    | `i` | where a repo is, or would be, cloned                         |
-| `mgit report health`  | `r h` | [repo health](health.md): the people behind it, its pace, its license |
-| `mgit report contributors` | `r c` | [who wrote it](contributors.md): one row per person, bots apart |
-| `mgit report ignored` | `r i` | [what git ignores, and why](ignored.md), with what looks like a mistake |
+## Find and organize repos
 
-## The rest
+| Command | Short | What it does |
+| --- | --- | --- |
+| `mgit clone <link>` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name |
+| `mgit info [link]` | `i` | Locate a repo by link, short name or path. Defaults to the current checkout |
+| `mgit overview [folder]` | | [Summarize work](workspaces.md#hundreds-of-checkouts) by folder |
+| `mgit legend` | `l` | Explain status symbols and colors |
 
-| Command               |     | Does                                                         |
-|-----------------------|-----|--------------------------------------------------------------|
-| `mgit branches`       | `b` | local branches, how each stands against the default one      |
-| `mgit pending`        |     | what each checkout has pending: changes, stashes, unpushed   |
-| `mgit overview`       |     | [where work is pending](workspaces.md#hundreds-of-checkouts), per folder |
-| `mgit main`           | `m` | check out the default branch, whatever it's called           |
-| `mgit legend`         | `l` | every symbol and color, explained                            |
-| `mgit config`         |     | [your config](config.md): its files, what's in them, what's wrong |
-| `mgit tune`           |     | make git faster where it would gain (`⎈`)                    |
+## Occasionally useful
 
-## Options for all
+`pull`, `tune` and `report ignored` take the same paths as the day-to-day commands.
 
-| Option              | Does                                                            |
-|---------------------|-----------------------------------------------------------------|
-| `-v`                | summarize the git commands run and their time, at the end       |
-| `-vv`               | list each git command too, as it runs                           |
-| `--color`, `--no-color` | `auto` (the default), `always`, `never`                     |
+| Command | Short | What it does |
+| --- | --- | --- |
+| `mgit pull [folder]` | `p` | [Fast-forward](groom.md#pull-fetch-main) the current branch when safe. Show commits pulled per checkout |
+| `mgit config` | | Show your [config](config.md) and any errors |
+| `mgit tune [folder]` | | Apply [Git speed-ups](status.md#speed-up-git) where status shows `⎈` |
+| `mgit report ignored` | `r i` | Explain [ignore rules](ignored.md) or show hints across repos |
+| `mgit clone audit [folder]` | | [Check existing clones](audit.md) against your rules |
+| `mgit clone repair <folder>` | | [Update origin URLs](audit.md#repair). Preview with `-n` |
 
-## Safe by design
+## Common options
 
-- Plain `mgit`, `branches`, `pending`, `overview`, `legend`, `info`, `config` and `report` only read:
-    they change nothing in your checkouts. The one exception, `report health` fetches when your last
-    fetch is old.
-- git never prompts: a command that would need a password fails instead of waiting.
-- Nothing changes what git does: `tune` only adds speed-ups git uses on its own.
+- `mgit --help` lists commands. `mgit <command> --help` shows options.
+- All three `report` commands accept `--json`.
+- `-v` summarizes Git commands and timings. `-vv` also logs each command as it starts.
+- `--color` takes `auto` (default), `always` or `never`. `--no-color` means `--color never`.
+
+mgit disables interactive Git prompts. If a command needs credentials, try Git directly first.

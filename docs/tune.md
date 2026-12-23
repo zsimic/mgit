@@ -1,44 +1,36 @@
 # Tune
 
-**mgit never changes what git does.** Every git operation works as it did before mgit ran:
-checking out any remote branch (`git switch <branch>`), `groom` seeing every remote branch, a fetch
-bringing everything in. Allowed: speed-ups git uses on its own when it finds them, and maintenance
-git would have done eventually anyway (`gc --auto`). Read this before adding a step to `mgit tune`.
+**mgit never changes what Git does.** This holds for anything that writes to a checkout, not just
+`tune`. Keep every branch available to `git switch`, fetch and `groom`. Allowed: caches Git uses on
+its own, and maintenance it would do eventually.
 
-The one other write to a checkout's config, `mgit clone repair`, keeps that: it points `origin` at
-the same repo through its canonical URL, after checking the URL answers, see
-[repair](./audit.md#repair).
+The other config writes, by [clone and repair](./audit.md#repair), only give `origin` another URL
+of the same repo. A [known bug](./todo.md) breaks this for GitLab subgroups.
 
-## What `tune` adds
+## Choosing steps
 
-`Tuning.read()` (`src/mgit/model.py`) says which steps a checkout lacks, `TunePlan` runs them. The
-thresholds are on `Tuning`: below them a step gains too little to be worth a `⎈`.
+`Tuning.read()` in `src/mgit/model.py` selects steps. `TunePlan` yields commands in order
+so the caller can display each before running it and use the probe result for the next step.
+The following measurements motivated the thresholds in `Tuning`.
 
-- **Packed refs** (`git pack-refs --all`): refs move from one file each into `packed-refs`, which is
-  what `git gc` does. Automatic gc never ran in the checkout that prompted this: `gc --auto` counts
-  loose objects (15 there), not refs (11,960). `for-each-ref` went from 1.02 s to 0.04 s.
-- **Commit-graph** (`git commit-graph write --reachable`): a cache of the history, written by gc too;
-  commits made after it are read the usual way. `for-each-ref --merged` (the `†` markers) went from 0.90
-  s to 0.28 s.
-- **Untracked cache** (`core.untrackedCache true`): `status` skips listing folders whose mtime
-  didn't change, 0.7 s to 0.14 s for 14k files in 16k folders. It relies on folder mtimes, which
-  `TunePlan.probe` checks first (~6 s). If the probe fails (some network drives), `tune`
-  sets the option to `false` instead: no cache, as before, and the `⎈` goes away.
+- **Packed refs** reduced `for-each-ref` from 1.02 s to 0.04 s. The checkout had 11,960
+  loose refs but only 15 loose objects, so automatic garbage collection hadn't helped.
+- **Commit-graph** reduced `for-each-ref --merged` from 0.90 s to 0.28 s. Git reads newer
+  commits normally. Skip shallow repositories, existing graphs and explicit opt-outs.
+- **Untracked cache** reduced `status` from 0.7 s to 0.14 s for 14k files in 16k folders.
+  It depends on directory mtimes. Test them first (about six seconds). A failed probe sets
+  `core.untrackedCache` to false, suppressing further hints. Respect explicit on/off settings
+  and `feature.manyFiles` when enabled.
 
-A setting already configured (`core.untrackedCache false`, `core.commitGraph false`,
-`feature.manyFiles`) is left alone.
+## Cost of detection
 
-## Detection costs nothing to a small checkout
+Status walks loose refs, reads the index header and checks graph files on disk. Only potential
+graph or cache candidates need a Git config subprocess. Its exit code 1 when nothing matches
+is normal. Use `mgit -v` to see the reason for each `⎈`.
 
-`Snapshot.tuning` counts the files under `refs/`, reads the index header (file count) and checks
-for a commit-graph or `shallow` file. Only a big checkout pays for one `git config --get-regexp`
-(exit code 1 when nothing is set, shown as "non-zero" in `-v`). With `-v`, a hint line on stderr
-per `⎈` says why it shows (`FolderTargetCommand.add_tune_hints()`).
+## Rejected
 
-## Rejected, and why
-
-- Narrowing the fetch refspec, or deleting remote-tracking refs: the biggest win (12.5k remote
-  branches in that checkout), but `git switch <branch>` and `groom` would stop seeing them.
-- `core.fsmonitor`: starts a background daemon per checkout.
-- `scalar register`, `git maintenance start`: schedule background jobs on the machine.
-- `gc --aggressive`, `--prune=now`: slow, and drop objects git would keep recoverable for a while.
+- Narrowing the fetch refspec or deleting remote-tracking refs saved the most in a checkout
+  with 12.5k remote branches, but hid branches from `git switch` and `groom`.
+- Built-in filesystem monitors and scheduled maintenance introduce background processes.
+- Aggressive garbage collection is slow. Immediate pruning shortens the recovery window.

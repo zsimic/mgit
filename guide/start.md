@@ -1,60 +1,50 @@
 # Get started
 
-## Install
+You'll need Git and Python 3.13 or newer. [uv](https://docs.astral.sh/uv/) can get Python for you.
+No mgit config is needed to inspect your repos.
 
-mgit is on [PyPI](https://pypi.org/project/mgit/), and needs Python 3.13 or newer. With
-[uv](https://docs.astral.sh/uv/), which fetches that Python too if needed:
+## Try it in a repo
 
-=== "Try it"
+With uv, run `uvx mgit` from anywhere inside a Git checkout.
 
-    ```console
-    $ uvx mgit
-    ```
-
-=== "Keep it"
-
-    ```console
-    $ uv tool install mgit
-    $ mgit
-    ```
-
-=== "pipx"
-
-    ```console
-    $ pipx install mgit
-    ```
-
-## First run
-
-Inside any repo, plain `mgit` shows where it stands:
-
-<pre class="mgit-term"><code><span class="p">$</span> mgit
+<pre class="mgit-term"><code><span class="p">$</span> uvx mgit
 <span class="pushed">retry-logic</span> <span class="local">↑1</span>  <span class="mod">Δ2</span> <span class="dim">?1</span>  <span class="age">2h</span>
  <span class="del">Δ</span> README.md
  <span class="del">Δ</span> retry.py
  <span class="dim">?</span> notes.txt
 </code></pre>
 
-On branch `retry-logic`, one commit still to push (`↑1`), two files modified (`Δ2`), one untracked
-(`?1`), last fetched 2 hours ago. Then the files, each with its own symbol. A clean, up-to-date repo
-is just its branch name.
+Here `retry-logic` is one commit ahead of the branch it tracks (`↑1`). You have two modified files
+(`Δ2`) and one untracked file (`?1`). The last fetch was two hours ago.
 
-Plain `mgit` only uses what git already knows: it doesn't fetch, nor change anything. `mgit fetch`
-(`mgit f`) fetches first, for a fresh look at what's behind.
+## Install the command
 
-## A folder of repos
+Choose one way to install [mgit](https://pypi.org/project/mgit/). For a one-off run, keep using
+`uvx mgit` wherever the guide says `mgit`.
 
-Give it a folder instead, and it shows every repo in it, one line each, see
-[folders of checkouts](workspaces.md):
+=== "uv"
 
-```console
-$ mgit ~/projects
-```
+    ```sh
+    uv tool install mgit
+    ```
 
-## What next
+=== "pipx"
 
-- What each symbol and color means: [read the status](status.md), or `mgit legend`.
-- Clean up merged branches: [sweep up](groom.md).
-- Clone repos from links, each into its own folder: [clone from any link](clone.md).
-- Size up a tool or a library before you adopt it: [repo health report](health.md).
-- All the [commands](commands.md), most with a one-letter form: `mgit g` is `mgit groom`.
+    ```sh
+    pipx install mgit
+    ```
+
+## Find your work
+
+| Run | What you'll see |
+| --- | --- |
+| `mgit` | Your current branch and changed files |
+| `mgit legend` | [Symbols and colors](status.md) in your terminal |
+| `mgit ~/projects` | One line per [checkout in that folder](workspaces.md) |
+| `mgit pending ~/projects` | Changes, stashes and unpushed commits across those repos |
+
+These commands use local information. Run `mgit fetch` in a checkout to update remote information
+and see the new status. Your working files stay as they are.
+
+Next, [review merged branches](groom.md), [clone a repo](clone.md) or browse
+[all commands](commands.md).

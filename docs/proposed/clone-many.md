@@ -1,8 +1,7 @@
 # `mgit clone -`
 
-`mgit clone -` reads links from stdin, one per line, and clones each repo where the rules put it. A
-convenience on top of [clone](../clone.md), for a handful of repos some other tool lists, not a mass
-cloner:
+**Proposal.** `mgit clone -` would read one link per line from stdin and [clone](../clone.md)
+each repo where the rules put it.
 
 ```console
 $ gh repo list zsimic --source --limit 10 --json url --jq '.[].url' | mgit clone -
@@ -17,8 +16,9 @@ $ gh repo list zsimic --source --limit 10 --json url --jq '.[].url' | mgit clone
 - The repos a code search finds, to try a change on all of them (a new Python version, say) before
   asking anyone to make it. That list can be long, and works the same.
 
-`... | xargs -n1 mgit clone` does the job today, one repo at a time. What `-` adds: the whole list is
-checked before anything is cloned, clones run side by side, one summary. Nice to have: it comes last.
+For simple repo URLs, `... | xargs -n1 mgit clone` works today, one repo at a time. What `-` adds: the
+whole list is checked before anything is cloned, clones run side by side, one summary. Nice to have: it
+comes last.
 
 ## One argument, still
 
