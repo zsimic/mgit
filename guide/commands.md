@@ -47,7 +47,8 @@ each one's options.
 
 ## Safe by design
 
-- Plain `mgit`, `branches`, `pending`, `overview`, `legend`, `info`, `config` and `report` only read: they
-  change nothing in your checkouts. The one exception, `report health` fetches when your last fetch is old.
+- Plain `mgit`, `branches`, `pending`, `overview`, `legend`, `info`, `config` and `report` only read:
+    they change nothing in your checkouts. The one exception, `report health` fetches when your last
+    fetch is old.
 - git never prompts: a command that would need a password fails instead of waiting.
 - Nothing changes what git does: `tune` only adds speed-ups git uses on its own.

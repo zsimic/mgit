@@ -89,4 +89,5 @@ $ uvx mgit
 ## What it isn't
 
 Not a git replacement: it reads what git already knows, and runs plain git commands when you ask it to
-change something. Plain `mgit` never fetches, never writes, and your checkouts stay ordinary git checkouts.
+change something. Plain `mgit` never fetches, never writes, and your checkouts stay ordinary git
+checkouts.

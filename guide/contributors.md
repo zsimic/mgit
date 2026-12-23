@@ -19,7 +19,8 @@ know what you're getting into. The [repo health report](health.md) has the rest:
 
 It reads what git already has: `mgit fetch` first if your last fetch is old (it says so).
 
-- `--since 1y` for who's there these days (or `90d`, `26w`, `2026-01-31`), the default is the whole history
+- `--since 1y` for who's there these days (or `90d`, `26w`, `2026-01-31`), the default is the whole
+    history
 - `--top 20` or `--all` for more people, `--bots` to list the bots too
 
 ## Who's arriving, who left
@@ -71,8 +72,8 @@ lower bound. Commits an agent made on its own are with the bots.
 signal: a big import or a reformatting counts as written.
 
 Lock files and vendored code are left out. If another generated file skews it all, mark it
-`linguist-generated` in the repo's `.gitattributes`, as for GitHub (it counts once on the default branch).
-It needs a full clone, not one made with `git clone --filter`.
+`linguist-generated` in the repo's `.gitattributes`, as for GitHub (it counts once on the default
+branch). It needs a full clone, not one made with `git clone --filter`.
 
 ## One row per person
 
@@ -85,8 +86,8 @@ Jane Doe <jane@example.com> <jd@old-job.example.com>
 Jane R. Doe <janer@example.com>
 ```
 
-The first line gives Jane's old address to her usual one, the second tells another Jane Doe apart. To see
-which names and addresses made one row:
+The first line gives Jane's old address to her usual one, the second tells another Jane Doe apart. To
+see which names and addresses made one row:
 
 ```console
 $ mgit r c --json --emails | jq '.people[] | select(.name == "Jane Doe").authors'
@@ -119,8 +120,8 @@ $ mgit r c --json | jq '.people[0]'
 }
 ```
 
-Don't store the `id`: it's unique within a report, but someone's can change from one day to the next. Email
-addresses are only counted, unless you ask for them with `--emails`.
+Don't store the `id`: it's unique within a report, but someone's can change from one day to the next.
+Email addresses are only counted, unless you ask for them with `--emails`.
 
 ## Forks
 

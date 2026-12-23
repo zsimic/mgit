@@ -1,20 +1,40 @@
 # mgit internal docs
 
-The *inside view* of the mgit repo, for people (and coding agents) working **on** it. Users want
-the [README](../README.md), which also says what each command does, and the user
-[guide](../guide/index.md) (`guide/`, published to <https://zsimic.github.io/mgit/>, see `zensical.toml`).
+The *inside view* of the mgit repo, for people (and coding agents) working **on** it. Users want the
+[README](../README.md), which also says what each command does, and the user [guide](../guide/index.md)
+(`guide/`, published to <https://zsimic.github.io/mgit/>, see `zensical.toml`).
 
 mgit is an argparse CLI with `rich` as its only runtime dependency. All of it lives in `src/mgit/`,
-in layers, each importing only from the ones before it (a group of classes gets its own module when
+in layers, each importing only from the ones below it (a group of classes gets its own module when
 it forms a layer, not to cap a file's length):
 
+```text
+              cli                 parses arguments, asks the layers below, prints
+               │
+            render                the only one that knows about colors and symbols
+     ┌─────────┼─────────┐
+  health    ignored    clone      one per feature
+  ┌──┴───┐     │         │
+people  forge  │         │
+  └──────┴── model ──────┘        a checkout, a workspace
+               │
+             config               the config file: hosts, clone rules, placeholders, bots
+               │
+              git                 imports no other mgit module
+```
+
+A line means "builds on what's below", any layer further down is fair game too. An import going up is a
+sign that something lives in the wrong layer: move it down, rather than hide the import in a function.
+From the bottom:
+
 - `git.py` — `Git` runs git, never letting it prompt, see [running git](./running-git.md).
+- `config.py` — `MgitConfig`, what the config file says, and `Repo`, one name per repo whatever its URL,
+  see [config](./config.md). Below the model, which finds a workspace's checkouts along the clone rules'
+  folders.
 - `model.py` — what mgit knows about a checkout, see the [object model](./model.md) and the
-  [git reads](./git-reads.md) feeding it. The one exception to the layering: its
-  `layout_checkouts()` imports `clone.py` inside the function, reading the config for a workspace
-  (the checkouts along the rules' folders under it).
-- `clone.py` — from a pasted link (or a short name) to the folder its repo goes in, per the config
-  file, see [clone](./clone.md), and how far a folder of checkouts is from that, see
+  [git reads](./git-reads.md) feeding it.
+- `clone.py` — `Cloner`: from a pasted link (or a short name) to the folder its repo goes in, per the
+  config, see [clone](./clone.md), and how far a folder of checkouts is from that, see
   [audit](./audit.md).
 - `people.py` — who wrote the commits of a checkout, see [contributors](./contributors.md) and
   [who is who](./who-is-who.md).
@@ -45,13 +65,12 @@ it forms a layer, not to cap a file's length):
 - **mgit never changes what git does**: `tune` adds only speed-ups git uses on its own, see
   [tune](./tune.md).
 - **`--json` where mgit adds something other tools can use**: what it worked out beyond git's own
-  answers (who is who and who is a bot, a repo's health, what's ignored by mistake, in `mgit report`). Not for what's mgit's own
-  view, or what git tells just as well (`status`, `fetch`, where checkouts go). See
-  [how it's done](./contributors.md#--json).
+  answers (who is who and who is a bot, a repo's health, what's ignored by mistake, in `mgit report`).
+  Not for what's mgit's own view, or what git tells just as well (`status`, `fetch`, where checkouts
+  go). See [how it's done](./contributors.md#--json).
 
-Not in scope: a git library (GitPython, pygit2, ...), caching what git says between runs (only what's asked to
-GitHub, or to a placeholder's command, is), remotes other than
-`origin`.
+Not in scope: a git library (GitPython, pygit2, ...), caching what git says between runs (only what's
+asked to GitHub, or to a placeholder's command, is), remotes other than `origin`.
 
 Tests drive the CLI end to end (the `cli` fixture) against throwaway git repos (the `git` one), see
 `tests/conftest.py`, counting git calls from the `-vv` output. Model tests (`tests/test_model.py`)
@@ -74,8 +93,10 @@ environment, and the GitHub workflows only call them.
   from what the rules would clone, and fixing `origin` URLs.
 - [Config](./config.md) — the config file, and the clone rules in it.
 - [Report](./report.md) — the `mgit report` group: what belongs in it, how to add one.
-- [Contributors](./contributors.md) — `mgit report contributors`: reading the log, shares, `--lines`, `--json`.
+- [Contributors](./contributors.md) — `mgit report contributors`: reading the log, shares, `--lines`,
+  `--json`.
 - [Health](./health.md) — `mgit report health`: its rows, fetching first, GitHub's API and its token.
 - [Ignored](./ignored.md) — `mgit report ignored`: reading the rules, which files are worth a hint.
-- [Who is who](./who-is-who.md) — which authors are one person, which are bots, and how to change these rules.
+- [Who is who](./who-is-who.md) — which authors are one person, which are bots, and how to change these
+  rules.
 - [Proposed](./proposed/index.md) — designs for what isn't written yet.

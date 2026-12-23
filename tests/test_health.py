@@ -9,13 +9,14 @@ import shutil
 import threading
 import time
 import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 import mgit.forge
-from mgit.clone import Repo
+from mgit.config import Repo
 from mgit.forge import Forge, ForgeCache, ForgeError, IssueCounts, Response, Token
 from mgit.health import License
 from mgit.people import Since
@@ -48,7 +49,7 @@ class FakeGitHub:
         self.requests.clear()
         shutil.rmtree(ForgeCache().folder, ignore_errors=True)
 
-    def __call__(self, request, _timeout) -> Response:
+    def __call__(self, request: urllib.request.Request, _timeout) -> Response:
         assert request.full_url.startswith("https://api.github.com/")
         url = urlsplit(request.full_url)
         self.requests.append(url.path)

@@ -3,7 +3,7 @@
 `mgit clone audit [folder]` changes nothing, like [`mgit info`](./clone.md): it shows how far a folder
 of checkouts is from holding only what `mgit clone` would put there, the way to find (and fix by
 hand) checkouts placed by hand or by another tool. With no folder, it audits every folder the rules
-place checkouts in (`FolderAudit` in `clone.py`, `CloneConfig.audits()`).
+place checkouts in (`FolderAudit` in `clone.py`, `Cloner.audits()`).
 
 It walks the levels of the rules' folders (`~/projects/{group}/{name}`: two), and gives each entry a
 verdict, the worst first, colored by who acts: red when the rules can't tell where it goes,

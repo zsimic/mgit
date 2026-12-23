@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -74,7 +75,7 @@ def work(git, tmp_path):
     return repo
 
 
-def by_rule(found: list[dict]) -> dict[str, list[str]]:
+def by_rule(found: list[dict[str, Any]]) -> dict[str, list[str]]:
     result: dict[str, list[str]] = {}
     for entry in found:
         rule = entry["rule"]

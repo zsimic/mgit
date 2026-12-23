@@ -1,8 +1,8 @@
 # Tidy up old clones
 
-You can skip this page until you have lots of clones made by hand or by another tool, some misplaced, some
-from repos that moved since. `mgit clone audit` shows how far they are from what `mgit clone` would have
-done. It changes nothing.
+You can skip this page until you have lots of clones made by hand or by another tool, some misplaced,
+some from repos that moved since. `mgit clone audit` shows how far they are from what `mgit clone` would
+have done. It changes nothing.
 
 ```console
 $ mgit clone audit ~/projects

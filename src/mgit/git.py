@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger("mgit")
 
+type JsonObject = dict[str, object]  # Built for `--json`, or parsed: `object`, not `Any`, so that a value is checked before use
+
 
 class MgitError(Exception):
     """Stops the current operation: `main()` prints the message to stderr and exits with `exit_code`"""

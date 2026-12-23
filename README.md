@@ -11,7 +11,6 @@ you're done with.
 It's not a git replacement: it reads what git already knows, and runs plain git commands when you ask
 it to change something. The [guide](https://zsimic.github.io/mgit/) has all the details.
 
-
 ## Try it
 
 With [uv](https://docs.astral.sh/uv/), there's nothing to install or set up. Inside any repo:
@@ -43,7 +42,6 @@ merged (`†`): it can go. A clean, up-to-date repo is just its branch name.
 
 To keep it: `uv tool install mgit`.
 
-
 ## Sweep up merged branches
 
 ```console
@@ -58,9 +56,8 @@ website        main         pulled ↓3; deleted old-banner †
 `groom` fetches, then deletes the branches whose work landed on the default branch, locally and on
 `origin` (`↥`). Squash-merged and rebased ones too, which `git branch -d` doesn't recognize.
 
-It's [a careful broom](https://zsimic.github.io/mgit/groom/#a-careful-broom): a branch with anything not on the
-default branch stays, and so does one someone pushed to since the fetch.
-
+It's [a careful broom](https://zsimic.github.io/mgit/groom/#a-careful-broom): a branch with anything not
+on the default branch stays, and so does one someone pushed to since the fetch.
 
 ## Clone from any link
 
@@ -77,7 +74,6 @@ https://github.com/psf/requests.git
 
 It takes a [two-line config](https://zsimic.github.io/mgit/config/) to start. More on
 [cloning](https://zsimic.github.io/mgit/clone/).
-
 
 ## Size up a project
 
@@ -96,9 +92,9 @@ github.com/acme/api  fetched 2h ago
   releases  9 in 1y, last 3w ago (v4.2.0)
 ```
 
-More on the [repo health report](https://zsimic.github.io/mgit/health/), on [who wrote it](https://zsimic.github.io/mgit/contributors/),
-and on [what git ignores, and why](https://zsimic.github.io/mgit/ignored/).
-
+More on the [repo health report](https://zsimic.github.io/mgit/health/), on
+[who wrote it](https://zsimic.github.io/mgit/contributors/), and on
+[what git ignores, and why](https://zsimic.github.io/mgit/ignored/).
 
 ## Commands
 
@@ -124,4 +120,5 @@ Most take a folder: one repo, or a folder full of them (the current one by defau
 | `config`   |     | the config file, and the files it includes                   |
 | `tune`     |     | make git faster where it would gain (`⎈`)                    |
 
-To work on mgit itself, see [contributing](https://github.com/zsimic/mgit/blob/main/docs/contributing.md).
+To work on mgit itself, see
+[contributing](https://github.com/zsimic/mgit/blob/main/docs/contributing.md).

@@ -43,7 +43,7 @@ isn't an owner and a name to mgit but [a folder](../clone.md#short-names): with 
 `git.example.com/acme/web-kit`, and only the network can tell. Tools that list repos can all give
 links. Accepting `owner/name` later would break nothing, the other way around would.
 
-So a line goes to `link_segments()` then `CloneConfig.place()`, not through `resolve()`, which also
+So a line goes to `link_segments()` then `MgitConfig.place()`, not through `resolve()`, which also
 takes short names and folders.
 
 ## All clear, or nothing cloned

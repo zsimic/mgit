@@ -17,8 +17,9 @@ thresholds are on `Tuning`: below them a step gains too little to be worth a `�
 - **Packed refs** (`git pack-refs --all`): refs move from one file each into `packed-refs`, which is
   what `git gc` does. Automatic gc never ran in the checkout that prompted this: `gc --auto` counts
   loose objects (15 there), not refs (11,960). `for-each-ref` went from 1.02 s to 0.04 s.
-- **Commit-graph** (`git commit-graph write --reachable`): a cache of the history, written by gc
-  too; commits made after it are read the usual way. `for-each-ref --merged` (the `†` markers) went from 0.90 s to 0.28 s.
+- **Commit-graph** (`git commit-graph write --reachable`): a cache of the history, written by gc too;
+  commits made after it are read the usual way. `for-each-ref --merged` (the `†` markers) went from 0.90
+  s to 0.28 s.
 - **Untracked cache** (`core.untrackedCache true`): `status` skips listing folders whose mtime
   didn't change, 0.7 s to 0.14 s for 14k files in 16k folders. It relies on folder mtimes, which
   `TunePlan.probe` checks first (~6 s). If the probe fails (some network drives), `tune`

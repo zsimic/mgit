@@ -10,14 +10,14 @@ terminal wins: check changes there, not only in tests.
   and a slightly dim fetch age; each segment shows only when there is something to say.
 - **One-cell text symbols colored by `rich`**, no emoji: emoji width varies across terminals,
   worst with a variation selector (`☁️`, `✏️`).
-- **Borrow known conventions**: git's short status letters (`+ - ?` for `A D ??`, `!` for
-  conflicts; `Δ` for `M`, the math sign of change, `→` for `R`), on the status line and each file.
-  Each file's symbol is colored as git colors its letters: green staged, red not staged, yellow
-  partially staged (`MM`, `AM`), `↑ ↓` from shell prompts like starship, `@abc1234` for a detached
-  `HEAD`. `†` marks a branch `groom` would delete, a space away from the name so a double-click
-  selects the name alone; in `groom`'s notes, `↥` after it says the branch got deleted from the
-  remote too. `⎈` (dim, after the age; first marker on a workspace row) says `mgit tune` would make
-  git faster there: nice to have, never urgent. A pull's note says how many commits it brought (`pulled ↓3`), `↓-` for none.
+- **Borrow known conventions**: git's short status letters (`+ - ?` for `A D ??`, `!` for conflicts; `Δ`
+  for `M`, the math sign of change, `→` for `R`), on the status line and each file. Each file's symbol
+  is colored as git colors its letters: green staged, red not staged, yellow partially staged (`MM`,
+  `AM`), `↑ ↓` from shell prompts like starship, `@abc1234` for a detached `HEAD`. `†` marks a branch
+  `groom` would delete, a space away from the name so a double-click selects the name alone; in
+  `groom`'s notes, `↥` after it says the branch got deleted from the remote too. `⎈` (dim, after the
+  age; first marker on a workspace row) says `mgit tune` would make git faster there: nice to have,
+  never urgent. A pull's note says how many commits it brought (`pulled ↓3`), `↓-` for none.
 - A word explains a divergence that is a rewrite (`Rewrite`): `↑1 ↓1 amended` (or `rewritten`) in
   purple, rewritten here, `force-pushed` in teal, rewritten upstream, the count of the commits
   replaced dim (`↓1` after `amended`): what doesn't really count. `tangled` in red, nothing dim,

@@ -84,12 +84,13 @@ Binary changes are safe: `git patch-id` hashes the blob ids on the `index` line
 
 ## Freshness is the `FETCH_HEAD` mtime
 
-Checked with git 2.54: `git fetch --all --prune` touches `FETCH_HEAD` when nothing is new, creates
-an empty one when there are no remotes, and **touches it even when it fails** (exit 128): the
-mtime says when a fetch was last *attempted* (with `origin` alone failing, it leaves the file
-empty: `Freshness.is_empty`, never the case after a fetch that worked and found nothing new). A fresh clone has none until its first fetch: no age shown (`HEAD`'s mtime is no fallback,
-it changes with every checkout). A linked worktree has its own `FETCH_HEAD`, but shares remote
-refs, so the newest of its own and the main one counts.
+Checked with git 2.54: `git fetch --all --prune` touches `FETCH_HEAD` when nothing is new, creates an
+empty one when there are no remotes, and **touches it even when it fails** (exit 128): the mtime says
+when a fetch was last *attempted* (with `origin` alone failing, it leaves the file empty:
+`Freshness.is_empty`, never the case after a fetch that worked and found nothing new). A fresh clone has
+none until its first fetch: no age shown (`HEAD`'s mtime is no fallback, it changes with every
+checkout). A linked worktree has its own `FETCH_HEAD`, but shares remote refs, so the newest of its own
+and the main one counts.
 
 ## Invalidation: one rule
 

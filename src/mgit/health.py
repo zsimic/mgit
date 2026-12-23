@@ -16,9 +16,9 @@ from mgit.people import Bots, History, iso_date, Periods
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from mgit.clone import CloneConfig, Repo
+    from mgit.config import MgitConfig, Repo
     from mgit.forge import ForgeRepo
-    from mgit.git import Git
+    from mgit.git import Git, JsonObject
     from mgit.model import Checkout
     from mgit.people import Contributors, Since, Trend
 
@@ -129,7 +129,7 @@ class State(enum.Enum):
 class ProjectHealth:
     """The state of a project, from its checkout as last fetched, and from its forge once `ask_forge()` ran"""
 
-    def __init__(self, checkout: Checkout, config: CloneConfig, since: Since, offline=False):
+    def __init__(self, checkout: Checkout, config: MgitConfig, since: Since, offline=False):
         """`offline`: the checkout may be old, and `ask_forge()` only looks at what it answered before"""
         snapshot = self.snapshot = checkout.snapshot
         base = snapshot.refs.required_base
@@ -220,7 +220,7 @@ class ProjectHealth:
         return sum(release.date >= self.start for release in self.releases)
 
     @staticmethod
-    def window_json(found: Contributors, start: float) -> dict[str, object]:
+    def window_json(found: Contributors, start: float) -> JsonObject:
         return {
             "since": iso_date(start or None),
             "commits": found.commits,
@@ -230,7 +230,7 @@ class ProjectHealth:
             "busiest_commits": found.people[0].commits if found.people else 0,
         }
 
-    def forge_json(self) -> dict[str, object]:
+    def forge_json(self) -> JsonObject:
         """The same keys whatever it answered, None for what isn't known, and `missing` says why"""
         repo, issues = self.forge_repo, self.issues
         return {
@@ -242,10 +242,10 @@ class ProjectHealth:
             "missing": self.forge_error.message if self.forge_error else self.not_there,
         }
 
-    def trend_json(self, periods: Periods) -> dict[str, object]:
-        return {"starts": [iso_date(start) for start in periods.starts]} | {what: trend.counts for what, trend in self.trends.items()}
+    def trend_json(self, periods: Periods) -> JsonObject:
+        return {"starts": [iso_date(start) for start in periods.starts], **{what: trend.counts for what, trend in self.trends.items()}}
 
-    def as_json(self) -> dict[str, object]:
+    def as_json(self) -> JsonObject:
         latest = self.releases[0] if self.releases else None
         return {
             "repo": str(self.repo) if self.repo else None,

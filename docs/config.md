@@ -1,11 +1,12 @@
 # Config
 
-[`mgit clone`](./clone.md) and `mgit info` read a config file, loaded by `CloneConfig.load()` in
-`src/mgit/clone.py`. Every other command works with no config file. `mgit report` reads its own table
-when there is one, and given a folder, the others use it to find checkouts along the rules' folders under it as well as those directly
-inside (`mgit pending ~/projects` goes through `~/projects/{group}/{name}`, `~/ws` through
-`~/ws/{name}` and `~/ws/ha/{name}`): `Workspace.scan()` calls `layout_checkouts()` in `model.py`. A
-broken config is then only a warning when the folder has checkouts directly inside.
+[`mgit clone`](./clone.md) and `mgit info` read a config file, loaded by `MgitConfig.load()` in
+`src/mgit/config.py`. Every other command works with no config file. `mgit report` reads its own table
+when there is one, and given a folder, the others use it to find checkouts along the rules' folders
+under it as well as those directly inside (`mgit pending ~/projects` goes through
+`~/projects/{group}/{name}`, `~/ws` through `~/ws/{name}` and `~/ws/ha/{name}`): `Workspace.scan()`
+calls `MgitConfig.layout_checkouts()`. A broken config is then only a warning when the folder has
+checkouts directly inside.
 
 ## The file
 
@@ -14,8 +15,9 @@ broken config is then only a warning when the folder has checkouts directly insi
   A missing file is an error for `clone` and `info`, there is no fallback: the error suggests a first
   rule for the given link's host (`starter_config()`), to paste: a `NoConfigError`, which
   `render.problem()` shows in color, linking to the guide's config page (`CONFIG_DOCS`).
-- TOML, read with `tomllib` (stdlib), so no new dependency. Four tables: `[hosts]`,
-  `[clone]`, `[placeholders]` and `[report]` (see [bots](./who-is-who.md#bots)), and a list of other files to [include](#include).
+- TOML, read with `tomllib` (stdlib), so no new dependency. Four tables: `[hosts]`, `[clone]`,
+  `[placeholders]` and `[report]` (see [bots](./who-is-who.md#bots)), and a list of other files to
+  [include](#include).
 - Read only by the commands that need it, and only once per run. Anything wrong in it (an
   unknown table or key, a rule that can't work) is an error before any link is looked at.
 - `mgit config` shows each file as written (`ConfigFile.texts()`), highlighted by `rich`'s `Syntax`
@@ -38,8 +40,10 @@ include = ["work.toml", "home.toml"]  # Relative to this file's folder, `~` work
   placeholder, in two files is an error unless set the same in both, the same pattern unless for the
   same folder. A placeholder declared in one file serves the rules of all.
 - Only the main file can include others, an included one can't.
-- Problems are reported with the file they're in. `CloneConfig.load()` reads each through
-  `ConfigFile` in `src/mgit/clone.py`.
+- Problems are reported with the file and the table they're in. `MgitConfig.load()` reads each file
+  through `ConfigFile`, and every setting through a `ConfigTable`, both in `src/mgit/config.py`: it
+  checks what it gives, read new settings with its methods rather than from `settings`, which is
+  unchecked.
 
 ## Hosts
 
@@ -55,7 +59,7 @@ canonical = "https://git.example.com/{path}.git"  # The default, written out
 A code search link (`search.example.com/r/git.example.com/acme/api/-/blob/...`) and a web UI link
 (`github.example.com/acme/api/pull/12`) both become `git.example.com/acme/api`.
 
-Public hosts come with their well-known aliases built in (`BUILTIN_ALIASES` in `clone.py`): the
+Public hosts come with their well-known aliases built in (`BUILTIN_ALIASES` in `config.py`): the
 `sourcegraph.com/github.com` and `sourcegraph.com/r/github.com` prefixes for `github.com`, the same
 for `gitlab.com`. A config's aliases add to them, and win for a prefix they claim for another host.
 There's no turning a built-in one off: a link starting with that prefix can't mean anything else.
@@ -120,14 +124,14 @@ cached = true
 ```
 
 - `command`, the authority: run with `{path}` (and `{host}`) replaced by the repo's, it prints the
-  possible values, one per line, or nothing when it can't tell (the last line of its stderr then
-  says why, if it wants). A line that isn't a plain folder name (letters, digits, `.`, `_`, `-`,
-  no space) is dropped, with a warning. mgit sorts them, and picks one (see below).
-  mgit itself asks no forge where a repo goes, a command can (repo topics, a team's naming conventions...). It
-  runs at most once per repo and run. Failing for a repo (a non-zero exit, no answer within 10
-  seconds) gives no value for that repo, the run goes on: the audit counts these failures. A
-  command that can't be run, or fails the first 3 times and never worked (offline, say), isn't run
-  anymore in that run, with a warning: the cache and folders still give values.
+  possible values, one per line, or nothing when it can't tell (the last line of its stderr then says
+  why, if it wants). A line that isn't a plain folder name (letters, digits, `.`, `_`, `-`, no space) is
+  dropped, with a warning. mgit sorts them, and picks one (see below). mgit itself asks no forge where a
+  repo goes, a command can (repo topics, a team's naming conventions...). It runs at most once per repo
+  and run. Failing for a repo (a non-zero exit, no answer within 10 seconds) gives no value for that
+  repo, the run goes on: the audit counts these failures. A command that can't be run, or fails the
+  first 3 times and never worked (offline, say), isn't run anymore in that run, with a warning: the
+  cache and folders still give values.
 - `cached = true`: the command's answers are kept in
   `$XDG_CACHE_HOME/mgit/placeholders/<name>.json` (`~/.cache` by default), and the command isn't
   run again for a repo it answered. Nothing is kept for a repo it says nothing about: it's asked

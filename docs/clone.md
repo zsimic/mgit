@@ -14,11 +14,11 @@ https://github.com/psf/requests.git
   repo  github.com/psf/requests
 ```
 
-Run again, with this link or any other to the same repo, it says `already cloned`.
-`--print-folder` prints only the folder, absolute, once cloned or already there (`-n`: where it
-would go), anything else going to stderr, nothing on stdout when it fails: for a shell function to
-`cd` into it, see the [guide](../guide/clone.md#cd-there-in-one-go). The resolving
-lives in `src/mgit/clone.py`, the commands in `cli.py`; `audit` and `repair` have their own
+Run again, with this link or any other to the same repo, it says `already cloned`. `--print-folder`
+prints only the folder, absolute, once cloned or already there (`-n`: where it would go), anything else
+going to stderr, nothing on stdout when it fails: for a shell function to `cd` into it, see the
+[guide](../guide/clone.md#cd-there-in-one-go). The resolving (`Cloner`) lives in `src/mgit/clone.py`,
+the rules in `config.py`, the commands in `cli.py`; `audit` and `repair` have their own
 [page](./audit.md).
 
 Made for someone who clones lots of repos to reproduce what others report: paste the link as
@@ -68,7 +68,7 @@ origin URL takes (ssh, https, an alias host, another case).
 ### Short names
 
 Text with no host (its first segment has no `.`: `psf/requests`, `requests`) is a short name: the
-folder it is, or would be, cloned to, under a rule's root (`CloneConfig.short_name()`). With
+folder it is, or would be, cloned to, under a rule's root (`Cloner.short_name()`). With
 `~/src/{owner}/{name}` for `github.com/{owner}/{name}` and `~/github/{name}` for
 `github.com/zsimic/{name}` and `github.com/codrsquad/{name}`:
 
@@ -131,11 +131,11 @@ Anything unclear stops with an error, rather than a guess that would clone into 
 - git's output is captured (its progress needs a terminal it doesn't get): a spinner shows meanwhile,
   on a terminal, and git's whole message when it fails.
 - git never prompts, as everywhere in mgit: a clone needing credentials git can't find fails.
-- `clone` and `info` call no forge API ([`health`](./health.md#forge-api) alone does): no tokens, no network beyond git itself (`git clone`, and `git ls-remote`
-  for [short names](#short-names), [renamed repos](./audit.md#renamed-repos) and
-  [repair](./audit.md#repair)). Tests reach no network: they clone over a fake ssh into local bare
-  repos (`local_ssh()` in `tests/test_clone.py`), or set `GIT_ALLOW_PROTOCOL=file` for a clone
-  that must fail at once.
+- `clone` and `info` call no forge API ([`health`](./health.md#forge-api) alone does): no tokens, no
+  network beyond git itself (`git clone`, and `git ls-remote` for [short names](#short-names),
+  [renamed repos](./audit.md#renamed-repos) and [repair](./audit.md#repair)). Tests reach no network:
+  they clone over a fake ssh into local bare repos (`local_ssh()` in `tests/test_clone.py`), or set
+  `GIT_ALLOW_PROTOCOL=file` for a clone that must fail at once.
 
 ## Known gaps
 

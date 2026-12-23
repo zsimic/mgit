@@ -87,5 +87,5 @@ at most; with `cached = true`, its answers are kept in `~/.cache/mgit/placeholde
     A declared placeholder can be in the folder only:
     `"~/projects/{group}/{name}" = ["git.example.com/acme/{group}-{name}", "git.example.com/acme/{name}"]`
     sends `acme/tools` to `~/projects/misc/tools` when the command says `misc`. See the
-    [config reference](https://github.com/zsimic/mgit/blob/main/docs/config.md#placeholders) for
-    every detail.
+    [config reference](https://github.com/zsimic/mgit/blob/main/docs/config.md#placeholders) for every
+    detail.
