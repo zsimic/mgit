@@ -1,11 +1,9 @@
 # Changelog
 
-The highlights of each version, the [guide](https://zsimic.github.io/mgit/) has the details.
-
 ## 2.5.1
 
-- Fixed crashes when the current folder was deleted, and on a config file with a plain value where a
-  table belongs (`hosts = "x"`): both are now a clear error
+- Clearer errors on config mistakes
+- Internal redesign
 
 ## 2.5.0
 

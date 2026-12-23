@@ -15,7 +15,7 @@ jobs:
       contents: read
 
     env:
-      UV_PYTHON: "3.14"  # tox runs on it, and so does its `py` env
+      UV_PYTHON: "3.15"  # tox runs on it, and so does its `py` env
 
     steps:
     - uses: actions/checkout@v7
