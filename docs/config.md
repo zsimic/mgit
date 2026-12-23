@@ -1,8 +1,8 @@
 # Config
 
 [`mgit clone`](./clone.md) and `mgit info` read a config file, loaded by `CloneConfig.load()` in
-`src/mgit/clone.py`. Every other command works with no config file: given a folder, they read it,
-when there is one, to find checkouts along the rules' folders under it as well as those directly
+`src/mgit/clone.py`. Every other command works with no config file. `mgit report` reads its own table
+when there is one, and given a folder, the others use it to find checkouts along the rules' folders under it as well as those directly
 inside (`mgit pending ~/projects` goes through `~/projects/{group}/{name}`, `~/ws` through
 `~/ws/{name}` and `~/ws/ha/{name}`): `Workspace.scan()` calls `layout_checkouts()` in `model.py`. A
 broken config is then only a warning when the folder has checkouts directly inside.
@@ -14,8 +14,8 @@ broken config is then only a warning when the folder has checkouts directly insi
   A missing file is an error for `clone` and `info`, there is no fallback: the error suggests a first
   rule for the given link's host (`starter_config()`), to paste: a `NoConfigError`, which
   `render.problem()` shows in color, linking to the guide's config page (`CONFIG_DOCS`).
-- TOML, read with `tomllib` (stdlib), so no new dependency. Three tables: `[hosts]`,
-  `[clone]` and `[placeholders]`, and a list of other files to [include](#include).
+- TOML, read with `tomllib` (stdlib), so no new dependency. Four tables: `[hosts]`,
+  `[clone]`, `[placeholders]` and `[report]` (see [bots](./who-is-who.md#bots)), and a list of other files to [include](#include).
 - Read only by the commands that need it, and only once per run. Anything wrong in it (an
   unknown table or key, a rule that can't work) is an error before any link is looked at.
 - `mgit config` shows each file as written (`ConfigFile.texts()`), highlighted by `rich`'s `Syntax`

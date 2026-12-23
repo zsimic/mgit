@@ -22,6 +22,9 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git merge-tree` at earlier base commits, then the same diffs | `Cleanup`, `Conflict` | then, for a gone upstream as above: up to `max_squash_candidates` of them |
 | `git for-each-ref refs/heads` with `%(upstream:track)`, `%(ahead-behind:<base>)`, last commit | `BranchActivity` | first `branch.activity`: `mgit b` only |
 | `git log --left-right <branch>...<upstream>`, dates, parents, author | `Rewrite` | first `branch.rewrite`, asked only when `↑` and `↓` are both non-zero |
+| first line of `logs/HEAD` | `Snapshot.as_of` | `mgit report`, for a clone with no `FETCH_HEAD` |
+| `git log -z --no-merges <base>`, author and date | `Contributors` | `mgit report contributors` |
+| `git log --numstat` on those commits, by chunks, then `git check-attr` on their paths | `LineCounter` | `mgit report contributors --lines` |
 | `git rev-list --count <before>..<after>` | `Pulled` note | after a pull that moved `HEAD`, for `pulled ↓3` (or `switched to main ↓3`) |
 
 - `Head` comes from `%(HEAD)` in `for-each-ref`, not from `git status`, a worktree scan, slow in

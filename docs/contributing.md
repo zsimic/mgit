@@ -14,7 +14,7 @@ uv sync  # creates ./.venv, with mgit installed in editable mode
 
 ## Running the tests
 
-`.venv/bin/pytest` for quick iterations (`-n 6` runs tests in parallel, as `tox` does), `tox` for
+`.venv/bin/pytest` for quick iterations (`-n 8` runs tests in parallel, as `tox` does), `tox` for
 the whole thing (CI calls its environments). Its `envlist` tests on the Python tox runs on (`py`):
 with `uvx --with tox-uv tox`, the one uv picks, newest first; `uvx --python 3.13 ...` or
 `tox -e py313` for another one. `tox -l` lists every environment, and `tox.ini` is the authority on

@@ -15,9 +15,9 @@ Sketch, in the layout of `clone_details()` (close to ruff's numbers on 2026-12-2
 ```console
 $ mgit report health ~/src/astral-sh/ruff
 github.com/astral-sh/ruff  active  fetched 2h ago
-  activity  5,093 commits in 1y by 350 people (3,850 the year before), last 4h ago
-   carried  2 people wrote half, the busiest 39%
-      bots  834 more commits
+  activity  5,091 commits in 1y by 352 people (3,851 the year before), last 4h ago
+   carried  3 people wrote half, the busiest 27%
+      bots  834 more commits, 14% of all
   releases  46 in 1y, last 5d ago (0.17.8)
     issues  1,738 open; 216 opened in 90d, 111 of them closed
      stars  52,142
@@ -25,39 +25,60 @@ github.com/astral-sh/ruff  active  fetched 2h ago
    started  2022-08
 ```
 
-`active` gives way to `archived` or `no commit in 1y` (by a person). Exact
-numbers, not ballparks: they're read once, not pasted into a report that should stay true for months.
+`active` gives way to `archived` or `no commit in 1y` (by a person). Exact numbers, not ballparks:
+they're read once, not pasted into a report that should stay true for months. `--json` has them all,
+with the forge's rows absent, and why, when there's no answer.
 
 | Rows                    | Source                                                                |
 |-------------------------|-----------------------------------------------------------------------|
-| activity, carried, bots | `git log` on the default branch, with the rules of [contributors](./contributors.md): people only, bots apart |
+| activity, carried, bots | `git log` on the default branch, with the [rules](../who-is-who.md) of `contributors`: people only, bots apart |
 | releases                | tags in the window (`git for-each-ref --sort=-creatordate refs/tags`) |
 | started                 | the oldest commit: unlike the forge's creation date, it survives a move |
 | license                 | a license file at the root, see [below](#license)                     |
-| archived, stars, fork (a [warning](./report.md#forks)) | forge API: `GET /repos/{owner}/{name}`                                |
+| archived, stars, fork (a [warning](../contributors.md#forks)) | forge API: `GET /repos/{owner}/{name}`                                |
 | issues                  | forge API: three searches, for their counts only                      |
 
-- **1 year by default**, `--since` to change it (parsed by mgit, see
-  [report](./report.md#--since)). 90 days suits a project as busy as ruff, but had flask at 7 commits
-  by one person, and requests at none by a person.
-- **The window before**, of the same length, tells growing from fading: one `git log` of
-  the whole history gives both, and `started`. Left out when the project is younger than that.
+- **1 year by default**, `--since` to change it, `start` included (see
+  [contributors](../contributors.md#--since)). 90 days suits a project as busy as ruff, but had flask
+  at 7 commits by one person, and requests at none by a person.
+- **The window before**, of the same length, tells growing from fading. One `git log` of the whole
+  history gives both, and `started`: `Contributors.read()` reads it all anyway, then keeps what's after
+  `start`: it has to be split first, for its records to make one `Contributors` per window. Left out when the project
+  is younger than that.
 - **Issues** keep a window of 90 days, long enough to see whether anyone answers. Not
   `open_issues_count` from `GET /repos`: it counts pull requests (2,360 for ruff, 1,738 without). Not
   the time to close of the last 100 closed either: that list mixes pull requests in (95 of 100 for
   ruff) and can't be sorted by closing date. No row when the repo has issues turned off.
 
+## Over time
+
+To try: a row per month, which shows what one number for the year hides. matter.js (real numbers), where agents
+took over in two months:
+
+```console
+month     commits  people  agents  bots
+2026-02        72       5     36%   46%
+2026-03       287       5     65%   18%
+2026-04        76       5     82%   43%
+```
+
+It's about the project, so here rather than in `contributors`, whose [`--trend`](../contributors.md#--trend) is
+about each person. To reuse from it: `Periods`, given the first of each month, and `Contributors.trend`,
+`bot_trend` and `agents.total.trend`, once `count_trends()` ran. Missing: people per period, to count from
+`Contributors.commit_times`. `render.sparkline()` would fit the `activity` row. An option, or `--json` only: 12 more
+rows are a lot next to 8.
+
 ## Fresh or nothing
 
-An old fetch looks like a dead project: 5 months without a fetch reads "no commit in 90d".
+An old fetch looks like a dead project: a year without one reads `no commit in 1y`.
 
 - Last fetched more than 12h ago (where ages turn orange, `FRESH` in `render.py`, to move to
   `Freshness`): `health` fetches first, with a spinner. A fetch that fails is an error, suggesting
   `--offline`.
 - `--offline`: no fetch, no forge. Windows then end at the last fetch, not now, the heading shows its
   age, and `no commit in 1y` is never said.
-- Never fetched: a fresh clone has no `FETCH_HEAD`, the clone's time is on the first line of
-  `.git/logs/HEAD` (`clone: from ...`). Neither one there: fetch.
+- Never fetched: a fresh clone has no `FETCH_HEAD`, `Snapshot.as_of` gives the clone's time then.
+  Neither one there: fetch.
 - A failed fetch touches `FETCH_HEAD` too, leaving it empty (a successful one, with nothing new,
   doesn't): empty means not fresh, whatever its age.
 
@@ -109,6 +130,17 @@ so these are guarantees, each pinned by a test:
 - Never shown: not in `-v` or `-vv`, not in an error, not in a `repr()`.
 - Only read from these two variables: mgit runs no `gh auth token`, reads no credential store, and
   never prompts. A token GitHub refuses (401) is said so, not retried without it.
+
+## Plan
+
+1. Split `Contributors.read()`, for [two windows](#rows) from one `git log`.
+2. The rows read from the checkout, in a `health.py` after `people.py`: `ProjectHealth`. With
+   [fetching](#fresh-or-nothing), `--json`, and a guide page: useful as is.
+3. The forge's rows, with `Forge`, the API client: mgit's first HTTP client, the costliest part.
+   [Config](../config.md), [clone](../clone.md) and `guide/commands.md` (`report` only reads) say mgit calls no
+   forge API, or changes nothing: to update then. What a forge returns is
+   whatever its users typed: safe to show as long as it goes through `render.console()`, which drops
+   control characters (see [output](../output.md#gotchas)).
 
 ## Not in scope
 

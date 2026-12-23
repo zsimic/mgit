@@ -20,5 +20,7 @@ workspace folder, and cleaning up merged branches.
   never changes what git does.
 - Before working on `mgit clone`, `mgit info` or the config file, read [`docs/clone.md`](./docs/clone.md) and
   [`docs/config.md`](./docs/config.md): what a link resolves to, and the guarantees a clone keeps.
+- Before changing who counts as one person or as a bot in `mgit report contributors`, read
+  [`docs/who-is-who.md`](./docs/who-is-who.md): one wrong link merges two people, try it on real histories.
 - Before changing `pull` or `groom`, read [`docs/safety.md`](./docs/safety.md): the guarantees
   they keep, pinned by the tests.

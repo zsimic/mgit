@@ -1,0 +1,26 @@
+# Report
+
+`mgit report` (`mgit r`) is a `CommandGroup` (as `clone`) for occasional overviews that **read** a
+checkout: nothing they compute shows in `status`, and the most one may ever do to a checkout is fetch it.
+All on one checkout (`single_only`), all with a [`--json`](./contributors.md#--json).
+
+- [`contributors`](./contributors.md) — who wrote it, and [who is who](./who-is-who.md).
+- Next: [`health`](./proposed/health.md), on top of the above, then [`ignored`](./proposed/ignored.md).
+
+A new one is a `FolderTargetCommand` in `ReportCommand.subcommands` (`cli.py`), overriding `run_single()` (not
+`act()`, which comes before a status), its `short_name` a letter free in the group. Don't call a class `Report`: `model.py` has one, what a command says about a checkout.
+
+## Why a group
+
+- The top level stays the daily loop (`status`, `fetch`, `pull`, `groom`, `clone`), and `mgit --help`
+  doesn't grow by one line per report.
+- Room for more later without a naming fight at the top level.
+- Two words to type, taken back by the aliases (`mgit r c`). No default subcommand: none is the obvious one.
+
+## Names
+
+- `report`, over `stats` (says numbers only) and `insights` (GitHub's name, long to type).
+- `contributors` (GitHub's word), over `committers` (git's committer is the wrong field, a forge's for a
+  squash-merge) and `authors` (exact, but less familiar).
+- `health`, over `friction`: the first says what is measured, the second is one way to read it.
+- `ignored`, over `gitignore`: the file is only one of the places rules come from.

@@ -1,9 +1,18 @@
 # Changelog
 
-## 2.4.1
+## 2.5.0
+
+### Added
+
+- `mgit report contributors` (`mgit r c`): who wrote the commits on the default branch, one row per
+  person whatever the names and addresses they used, bots apart. `--since 90d` for a shorter window,
+  `--lines` to count the lines they added and removed too, `--agents` for how many of their commits a
+  coding agent signed (`Co-authored-by`, `Assisted-by`), `--trend` for when they made them, `--json` for other tools (`--emails` to have the
+  addresses people used in it)
 
 ### Fixed
 
+- `mgit ... | less`, left before the end, could show a traceback
 - Text from a repo (commit subjects, branch and file names, git's messages) can't send escape
   sequences to the terminal anymore
 - A commit subject, branch name or author email with an unusual line break in it (a form feed, U+2028...)

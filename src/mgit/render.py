@@ -25,7 +25,7 @@ from rich.text import Text
 
 from mgit.clone import CONFIG_DOCS, NoConfigError
 from mgit.git import short_path
-from mgit.model import Change, Deleted, Freshness, Pulled, Rewrite, Stage, Tally, TuneAction
+from mgit.model import Change, Deleted, Freshness, plural, Pulled, Rewrite, Stage, Tally, TuneAction
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Iterable, Sequence
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneRule, CloneTarget, FolderAudit, OriginRepair
     from mgit.git import GitRun, GitStats
     from mgit.model import Branch, MgitError, Note, Overview, Report, Snapshot, TuneCall, Tuning, Worktree
+    from mgit.people import AgentUse, CommitStats, Contributor, Contributors, Lines, Trend
 
 DAY = 24 * 60 * 60
 WEEK = 7 * DAY
@@ -83,6 +84,7 @@ class Style:
     ahead = "purple"  # Local commits not on the upstream: local state, like a not-pushed branch
     behind = "turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
     note = "dim"
+    title = "dim underline"  # `mgit report`: a column's title
     tunable_symbol = "⎈"  # git would be faster in this checkout after `mgit tune`
     tunable = "dim"  # Nice to have, never urgent
     tuned = "bold green"  # `mgit tune`: what a speed-up became, `on`
@@ -882,6 +884,167 @@ def tune_report(name: str, tuning: Tuning, calls: list[TuneCall]) -> Group:
         lines.extend(tune_outcome(call, tuning, indent="  "))
 
     return Group(*lines)
+
+
+def contributors_header(found: Contributors, snapshot: Snapshot, since: float | None) -> Text:
+    """How many commits by how many people, and what makes the report partial or old"""
+    now = time.time()
+    start = since if since is not None else found.first_commit
+    day = "%Y-%m-%d" if since is not None else "%Y-%m"
+    window = f" since {time.strftime(day, time.localtime(start))}" if start is not None else ""
+    header = Text()
+    if found.people:
+        header.append(plural(found.commits, "commit"), style=Style.heading)
+        header.append(f" by {plural(len(found.people), 'person', 'people')}{window}")
+        if len(found.people) > 1:
+            header.append(f", {found.wrote_half:,} wrote half of them")
+
+    else:
+        header.append(f"no commits by people{window}")
+
+    if snapshot.is_shallow:
+        header.append("  shallow clone, its history stops early", style=Style.severities["manual"])
+
+    if snapshot.as_of is not None and now - snapshot.as_of > FRESH:
+        header.append("  fetched ", style=Style.note).append_text(age_text(now - snapshot.as_of)).append(" ago", style=Style.note)
+
+    return header
+
+
+def share(part: int, total: int) -> str:
+    return f"{part / total if total else 0:.0%}"
+
+
+def sparkline(trend: Trend) -> str:
+    """A bar per period, the busiest one the tallest: a shape, not a size. Up to 8 commits, one step each: 1 isn't a surge"""
+    bars = "▁▂▃▄▅▆▇█"  # Never a space for none: `rich` strips those at the end, moving the others to the right
+    most = max(*trend.counts, len(bars))
+    return "".join(bars[(n * len(bars) - 1) // most] if n else "·" for n in trend.counts)
+
+
+class ContributorsReport:
+    """`mgit report contributors`: how many people, how many wrote half; then the `top` ones (None: all), a row each. Then the
+    agents they use (`--agents`), and the bots, only counted unless `with_bots`. Each part's shares are of its own commits.
+    """
+
+    def __init__(self, found: Contributors, snapshot: Snapshot, since: float | None, top: int | None, with_bots: bool):
+        self.found = found
+        self.now = time.time()
+        self.header = contributors_header(found, snapshot, since)
+        self.listed = found.people[:top]
+        self.people = [self.contributor_row(person, found.commits, found.lines) for person in self.listed]
+        self.agents = self.agent_rows()
+        self.bots = [self.contributor_row(bot, found.bot_commits, found.bot_lines, Style.note) for bot in found.bots] if with_bots else []
+        if self.people or self.bots:  # Titles once, on the first of the two
+            (self.people or self.bots).insert(0, self.titles("author", "agents"))
+
+        rows = (*self.people, *self.agents, *self.bots)
+        self.widths = [max(row[i].cell_len for row in rows) for i in range(len(rows[0]))] if rows else []
+
+    def titles(self, first: str, last: str) -> list[Text]:
+        """`last`: the column there's only with `--agents`"""
+        names = [first, "commits", "share"]
+        if self.found.lines:
+            names += ["lines", "added", "removed"]
+
+        if self.found.trend:
+            names.append("trend")
+
+        names.append("last commit")
+        if self.found.agents:
+            names.append(last)
+
+        return [Text().append(name, style=Style.title) for name in names]
+
+    def cells(self, name: str, who: Contributor | CommitStats, commits: int, lines: Lines | None, style: str = "") -> list[Text]:
+        """All but the last column, `commits` and `lines` are what the shares are of"""
+        row = [Text(name, style=style), Text(f"{who.commits:,}", style=style), Text(share(who.commits, commits), style=Style.note)]
+        if who.lines and lines:
+            row.append(Text(share(who.lines.added, lines.added), style=Style.note))
+            row.append(Text(f"+{who.lines.added:,}", style=style))
+            row.append(Text(f"-{who.lines.removed:,}", style=style))
+
+        if who.trend:
+            row.append(Text(sparkline(who.trend), style=style))
+
+        return [*row, age_text(self.now - who.last_commit)]
+
+    def contributor_row(self, who: Contributor, commits: int, lines: Lines | None, style: str = "") -> list[Text]:
+        row = self.cells(who.name, who, commits, lines, style)
+        if self.found.agents:
+            signed = who.agents.total.commits if who.agents else 0
+            row.append(Text(share(signed, who.commits) if signed else "", style=Style.note))
+
+        return row
+
+    def agent_rows(self) -> list[list[Text]]:
+        """Titles first: the last column is how many people use each"""
+        agents = self.found.agents
+        if not agents or not agents.by_agent:
+            return []
+
+        rows = [self.titles("agent", "people")]
+        people = self.found.agent_people
+        for name, signed in agents.ranked:
+            rows.append([*self.cells(name, signed, agents.total.commits, agents.total.lines), Text(f"{people[name]:,}")])
+
+        return rows
+
+    def table(self, rows: list[list[Text]]) -> Table:
+        """Each part has its own, the columns at the same place in all"""
+        grid = Table.grid(padding=(0, 2))
+        grid.add_column(no_wrap=True, overflow="ellipsis", width=self.widths[0])  # Only the name gets cut when the terminal is narrow
+        for width in self.widths[1:]:
+            grid.add_column(no_wrap=True, justify="right", min_width=width)
+
+        for row in rows:
+            grid.add_row(*row)
+
+        return grid
+
+    def agents_heading(self, agents: AgentUse) -> Text:
+        if not agents.by_agent:
+            return Text("none of people's commits signed by a coding agent", style=Style.note)
+
+        found = self.found
+        users = plural(sum(1 for person in found.people if person.agents and person.agents.by_agent), "person", "people")
+        text = f"\n{agents.total.commits:,} of people's commits with a coding agent, {share(agents.total.commits, found.commits)}"
+        if found.lines and agents.total.lines:
+            text += f", {share(agents.total.lines.added, found.lines.added)} of lines"
+
+        return Text(f"{text}, by {users}")
+
+    def bots_heading(self) -> str:
+        found = self.found
+        text = f"{plural(found.bot_commits, 'more commit' if found.people else 'commit')} by {plural(len(found.bots), 'bot')}"
+        if found.people:
+            text += f", {share(found.bot_commits, found.commits + found.bot_commits)} of all"
+            if found.lines and found.bot_lines:
+                text += f", {share(found.bot_lines.added, found.lines.added + found.bot_lines.added)} of lines"
+
+        return text
+
+    def parts(self) -> Group:
+        parts: list[RenderableType] = [self.header]
+        if self.people:
+            parts.append(self.table(self.people))
+
+        if more := len(self.found.people) - len(self.listed):
+            parts.append(Text(f"⋯ {more:,} more people, --all to see them", style=Style.note))
+
+        if self.found.agents and self.found.people:
+            parts.append(self.agents_heading(self.found.agents))
+            if self.agents:
+                parts.append(self.table(self.agents))
+
+        if self.bots:
+            parts += [Text(f"\n{self.bots_heading()}"), self.table(self.bots)]
+
+        elif self.found.bots:
+            gap = "\n" if self.agents else ""  # Not to read as one more agent
+            parts.append(Text(f"{gap}{self.bots_heading()}, --bots to see them", style=Style.note))
+
+        return Group(*parts)
 
 
 def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False) -> Group:

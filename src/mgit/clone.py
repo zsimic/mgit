@@ -659,7 +659,7 @@ class ConfigFile:
         if not isinstance(include, list) or not all(isinstance(name, str) for name in include):
             raise file.problem("include: a file, or a list of files")
 
-        unknown = set(data) - {"hosts", "clone", "placeholders"}
+        unknown = set(data) - {"hosts", "clone", "placeholders", "report"}
         if unknown:
             raise file.problem(f"unknown table {', '.join(sorted(unknown))}")
 
@@ -742,12 +742,33 @@ class ConfigFile:
 
                 yield rule
 
+    def bots(self) -> list[re.Pattern[str]]:
+        """The `bots` of this file's `[report]` table: authors that aren't people, see docs/who-is-who.md#bots"""
+        settings = self.data.get("report", {})
+        if not isinstance(settings, dict) or set(settings) - {"bots"}:
+            raise self.problem("[report] takes `bots`, nothing else")
+
+        bots = settings.get("bots", [])
+        if not isinstance(bots, list) or not all(isinstance(bot, str) for bot in bots):
+            raise self.problem("[report] bots: a list of regexes")
+
+        patterns = []
+        for bot in bots:
+            try:
+                patterns.append(re.compile(bot, re.IGNORECASE))
+
+            except re.error as e:
+                raise self.problem(f"[report] bots: '{bot}': {e}") from None
+
+        return patterns
+
 
 class CloneConfig:
-    """The `[hosts]`, `[clone]` and `[placeholders]` tables of the config file, see docs/config.md"""
+    """The config file, see docs/config.md: its `[hosts]`, `[clone]` and `[placeholders]` tables, and the bots of `[report]`"""
 
     def __init__(self, path: Path, hosts: list[Host], rules: list[CloneRule], included: list[tuple[Path, bool]] | None = None):
         self.path = path
+        self.bots: list[re.Pattern[str]] = []
         self.included = included or []  # The files `include` names, and whether each was there (a missing one is skipped)
         self.hosts = {host.name: host for host in hosts}
         self.rules = rules
@@ -803,7 +824,15 @@ class CloneConfig:
 
                 rules[rule.pattern] = (file, rule)
 
-        return cls(path, hosts, [rule for _, rule in rules.values()], included)
+        config = cls(path, hosts, [rule for _, rule in rules.values()], included)
+        config.bots = [bot for file in files for bot in file.bots()]
+        return config
+
+    @classmethod
+    def load_if_any(cls) -> CloneConfig:
+        """The config file, an empty config when there's none: for what works without. Anything wrong in it is an error."""
+        path = config_path()
+        return cls.load(path) if path.is_file() else cls(path, [], [])
 
     def unaliased(self, segments: list[str]) -> list[str]:
         """`segments` with the longest alias at their start replaced by the host it stands for"""
@@ -896,13 +925,21 @@ class CloneConfig:
 
         return found[0] if found else None
 
-    def checkout_repo(self, path: Path) -> Repo | None:
-        """The repo the checkout at `path` is of, per its `origin`, if it has a valid one"""
-        run = Git(path).run("remote", "get-url", "origin")
+    def checkout_repo(self, path: Path, remote: str = "origin") -> Repo | None:
+        """The repo the checkout at `path` is of, per its `origin` (or another `remote`), if it has a valid one"""
+        run = Git(path).run("remote", "get-url", remote)
         with contextlib.suppress(MgitError):
             return self.origin_repo(run.output) if run.ok else None
 
         return None
+
+    def forked_from(self, path: Path) -> tuple[Repo, Repo] | None:
+        """The repo the checkout at `path` is of, and the one it's a fork of, when a remote called `upstream` says so (what
+        `gh repo fork --clone` sets up)
+        """
+        upstream = self.checkout_repo(path, "upstream")
+        origin = self.checkout_repo(path) if upstream else None
+        return (origin, upstream) if origin and upstream and origin != upstream else None
 
     def _short_name_lookup(self, name: str) -> tuple[dict[Repo, Path], dict[Path, Repo]]:
         """Each repo the rules would put at the short name `name` (with the folder it would go to), and the checkouts

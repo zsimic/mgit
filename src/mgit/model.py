@@ -6,14 +6,13 @@ import enum
 import os
 import time
 from collections import Counter
-from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import astuple, dataclass
 from functools import cached_property
 from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.git import Git, GitPrompted, LOG, MgitError, short_path
+from mgit.git import Git, GitPrompted, in_parallel, LOG, MgitError, short_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -799,7 +798,7 @@ def one_line(text: str) -> str:
 
 
 def plural(count: int, singular: str, plural: str | None = None) -> str:
-    return f"{count} {singular if count == 1 else plural or f'{singular}s'}"
+    return f"{count:,} {singular if count == 1 else plural or f'{singular}s'}"
 
 
 def git_bool(value: str | None) -> bool | None:
@@ -958,6 +957,38 @@ class Snapshot:
     @cached_property
     def freshness(self) -> Freshness:
         return Freshness.read(self.checkout.git_dirs)
+
+    @cached_property
+    def as_of(self) -> float | None:
+        """When the remote refs were last brought up to date, epoch seconds: by a fetch, or by the clone if there was none
+        since (the first line of the reflog then says when). None when there's nothing to tell.
+        """
+        if self.freshness.fetched_at is not None:
+            return self.freshness.fetched_at
+
+        reflog = self.checkout.git_dirs[-1] / "logs" / "HEAD"
+        if reflog.is_file():
+            with reflog.open(errors="replace") as f:
+                who, _, what = f.readline().partition("\t")  # `<old> <new> <name> <<address>> <epoch> <zone>`
+
+            fields = who.split()
+            if what.startswith("clone: ") and len(fields) > 2 and fields[-2].isdigit():
+                return float(fields[-2])
+
+    @property
+    def is_shallow(self) -> bool:
+        """The history stops early (`git clone --depth`)"""
+        return (self.checkout.git_dirs[-1] / "shallow").exists()
+
+    @property
+    def shallow_commits(self) -> set[str]:
+        """Where it stops: git takes these for first commits, that added every file"""
+        return set((self.checkout.git_dirs[-1] / "shallow").read_text().split()) if self.is_shallow else set()
+
+    @property
+    def is_partial(self) -> bool:
+        """Cloned without all file contents (`git clone --filter`): git downloads those it needs, one by one"""
+        return self.checkout.git.run("config", "--get-regexp", r"^remote\..*\.partialclonefilter$").ok
 
     @cached_property
     def refs(self) -> Refs:
@@ -1197,16 +1228,7 @@ class Workspace:
             except MgitError as e:
                 return e
 
-        with ThreadPoolExecutor(max_workers=min(workers, len(self.checkouts))) as executor:
-            futures = {executor.submit(guarded, checkout): index for index, checkout in enumerate(self.checkouts)}
-            try:
-                for future in as_completed(futures):
-                    yield futures[future], future.result()
-
-            except BaseException:  # `GitPrompted`, Ctrl-C, ...: stop everything still queued or running
-                executor.shutdown(wait=False, cancel_futures=True)
-                Git.interrupt_all()
-                raise
+        yield from in_parallel(guarded, self.checkouts, workers)
 
 
 @dataclass

@@ -16,6 +16,8 @@ it forms a layer, not to cap a file's length):
 - `clone.py` — from a pasted link (or a short name) to the folder its repo goes in, per the config
   file, see [clone](./clone.md), and how far a folder of checkouts is from that, see
   [audit](./audit.md).
+- `people.py` — who wrote the commits of a checkout, see [contributors](./contributors.md) and
+  [who is who](./who-is-who.md).
 - `render.py` — turns the model into `rich` output, see [output](./output.md).
 - `cli.py` — the commands. Each one is a `CliCommand` subclass registered with `@cli_command`: its
   name comes from the class name, `short_name` is its alias, the docstring's first line its help.
@@ -24,7 +26,7 @@ it forms a layer, not to cap a file's length):
   folder, else along the clone rules' folders under it. A command parses arguments, asks the
   model, prints. Most are a `FolderTargetCommand` overriding `act()`: what to
   do to a checkout before its status is shown, run in the worker threads on a workspace. A
-  `CommandGroup` (`clone`) has subcommands instead, and maybe a default one.
+  `CommandGroup` (`clone`, `report`) has subcommands instead, and maybe a default one.
 
 ## What drives the design
 
@@ -38,6 +40,10 @@ it forms a layer, not to cap a file's length):
 - **git never prompts**: a run that would ask for anything fails at once.
 - **mgit never changes what git does**: `tune` adds only speed-ups git uses on its own, see
   [tune](./tune.md).
+- **`--json` where mgit adds something other tools can use**: what it worked out beyond git's own
+  answers (who is who and who is a bot, in `mgit report contributors`). Not for what's mgit's own
+  view, or what git tells just as well (`status`, `fetch`, where checkouts go). See
+  [how it's done](./contributors.md#--json).
 
 Not in scope: a git library (GitPython, pygit2, ...), caching between runs, remotes other than
 `origin`.
@@ -62,3 +68,7 @@ environment, and the GitHub workflows only call them.
 - [Audit and repair](./audit.md) — `mgit clone audit` and `repair`: how far a folder of checkouts is
   from what the rules would clone, and fixing `origin` URLs.
 - [Config](./config.md) — the config file, and the clone rules in it.
+- [Report](./report.md) — the `mgit report` group: what belongs in it, how to add one.
+- [Contributors](./contributors.md) — `mgit report contributors`: reading the log, shares, `--lines`, `--json`.
+- [Who is who](./who-is-who.md) — which authors are one person, which are bots, and how to change these rules.
+- [Proposed](./proposed/index.md) — designs for what isn't written yet.

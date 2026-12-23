@@ -39,7 +39,8 @@ worth a look
   `.git/info/exclude`, then the global `core.excludesFile`, which only applies to this user. A few
   entries per rule, then `+3 more`.
 
-Rules matching nothing aren't listed: a `.gitignore` made from a template has dozens.
+Rules matching nothing aren't listed: a `.gitignore` made from a template has dozens. `--json` has every
+entry, with its rule.
 
 ## Worth a look
 
@@ -87,7 +88,7 @@ for, and the one slow part. Found while looking into it:
 - A folder can hold real work: linked worktrees and nested repos, found by their `.git`, to be marked
   as such.
 - Ages are the last change, not the last use: a venv used daily doesn't change.
-- The walk has to stop on Ctrl-C by itself: `Workspace.completed()` interrupts git, not Python code (4 s
+- The walk has to stop on Ctrl-C by itself: `in_parallel()` interrupts git, not Python code (4 s
   to come back in a test, however long the walk takes in general). It skips what it can't read,
   saying so, and stays on one file system.
 - mgit never deletes any of it. The guide should warn about `git clean -dfX`, which takes `.env` too.

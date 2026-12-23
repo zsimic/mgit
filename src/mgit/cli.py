@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
 import sys
+import time
 from abc import ABC, abstractmethod
 from importlib.metadata import version
 from pathlib import Path
@@ -16,6 +18,7 @@ from mgit import render
 from mgit.clone import CheckoutsFolder, CloneConfig, config_path, ConfigFile
 from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
 from mgit.model import Checkout, find_target, GroomPlan, Overview, Report, Tally, TuneCall, TunePlan, Workspace
+from mgit.people import Bots, Contributors, iso_date, Periods, Since
 
 if TYPE_CHECKING:
     from rich.console import Console
@@ -609,6 +612,97 @@ class OverviewCommand(CliCommand):
         return ok
 
 
+def since_option(value: str) -> Since:
+    """`--since` from the command line: a full error, rather than argparse's `invalid ... value`"""
+    try:
+        return Since.parse(value)
+
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{value}' isn't a duration (90d, 26w, 1y), a past date (2026-01-31), or `start`") from None
+
+
+def count_option(value: str) -> int:
+    if value.isdecimal() and int(value):
+        return int(value)
+
+    raise argparse.ArgumentTypeError(f"'{value}' isn't a count, 1 or more")
+
+
+@cli_command
+class ReportCommand(CommandGroup):
+    """Report on a checkout: who wrote it."""
+
+    short_name = "r"
+
+    class ContributorsCommand(FolderTargetCommand):
+        """Show who wrote the commits on the default branch."""
+
+        short_name = "c"
+        single_only = True
+
+        def __init__(self, namespace: argparse.Namespace):
+            super().__init__(namespace.folder)
+            self.since: Since | None = namespace.since
+            self.top: int | None = namespace.top  # None: all of them
+            self.bots: bool = namespace.bots
+            self.lines: bool = namespace.lines
+            self.agents: bool = namespace.agents
+            self.trend: bool = namespace.trend
+            self.as_json: bool = namespace.as_json
+            self.emails: bool = namespace.emails  # In the JSON
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            super().add_arguments(parser)
+            what = "A duration, up to the last fetch (90d, 26w, 1y), a date (2026-01-31), or `start` (the default)."
+            parser.add_argument("--since", type=since_option, metavar="WHEN", help=what)
+            shown = parser.add_mutually_exclusive_group()
+            shown.add_argument("--top", type=count_option, default=10, metavar="N", help="How many people to list (default: 10).")
+            shown.add_argument("--all", action="store_const", const=None, dest="top", help="List everyone.")
+            parser.add_argument("--bots", action="store_true", help="List the bots too, after the people.")
+            what = "Count the lines each one added and removed too, lock files and vendored ones left out (takes a few seconds)."
+            parser.add_argument("--lines", action="store_true", help=what)
+            what = "Tell how many of the people's commits a coding agent signed too (`Co-authored-by`, `Assisted-by`)."
+            parser.add_argument("--agents", action="store_true", help=what)
+            what = "Show when each one's commits were made: 12 bars, for as many equal parts of the time looked at (`--since`)."
+            parser.add_argument("--trend", action="store_true", help=what)
+            what = "Print it all as JSON, whatever `--top` and `--bots`: everyone, with the names and logins they used."
+            parser.add_argument("--json", action="store_true", dest="as_json", help=what)
+            parser.add_argument("--emails", action="store_true", help="With `--json`: the addresses they used too, not only how many.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> ReportCommand.ContributorsCommand:
+            if namespace.emails and not namespace.as_json:
+                raise MgitError("--emails goes with --json", exit_code=2)
+
+            return cls(namespace)
+
+        def run_single(self, console: Console, checkout: Checkout) -> bool:
+            config = CloneConfig.load_if_any()
+            if fork := config.forked_from(checkout.path):
+                LOG.warning("reporting on a fork, %s, not on %s", *fork)
+
+            snapshot = checkout.snapshot
+            end = snapshot.as_of or time.time()
+            start = self.since.start(end) or None if self.since else None
+            with render.spinner(console, "counting lines", self.lines and live_view(console)):
+                found = Contributors.read(checkout, Bots(config.bots), start, self.lines, self.agents)
+
+            first = start if start is not None else found.first_commit
+            if self.trend and first is not None:
+                found.count_trends(Periods.even(first, end))
+
+            if self.as_json:
+                about = {"since": iso_date(start), "as_of": iso_date(snapshot.as_of), "shallow": snapshot.is_shallow}
+                print(json.dumps(about | found.as_json(self.emails), indent=2))  # Plain, ASCII: control characters escaped
+                return True
+
+            console.print(render.ContributorsReport(found, snapshot, start, self.top, self.bots).parts())
+            return True
+
+    subcommands = (ContributorsCommand,)
+
+
 @cli_command
 class ConfigCommand(CliCommand):
     """Show the config file, and the files it includes."""
@@ -820,18 +914,25 @@ def main():
         add_command_parser(subparsers, command, global_options)
 
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
-    command = namespace.command_type.from_namespace(namespace)
     color = None if namespace.color == "auto" else namespace.color == "always"
     setup_logging(namespace.verbose > 1, color)
-    command.verbosity = namespace.verbose
     stats = Git.stats = GitStats() if namespace.verbose else None
+    command = None
     try:
-        if not command.run(render.console(color)):
+        command = namespace.command_type.from_namespace(namespace)
+        command.verbosity = namespace.verbose
+        ok = command.run(render.console(color))
+        sys.stdout.flush()  # Here, not at exit: what was printed can be too short to have met a closed pipe yet
+        if not ok:
             sys.exit(1)
 
     except MgitError as e:
         render.console(color, stderr=True).print(render.problem(e))
         sys.exit(e.exit_code)
+
+    except BrokenPipeError:  # `mgit ... | less`, left before the end: nobody reads the rest, `rich` exits the same way
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # Or Python complains when it flushes at exit
+        sys.exit(1)
 
     except KeyboardInterrupt:  # Ctrl-C: git was interrupted too (see `Git.run()`), no traceback
         render.console(color, stderr=True).print(Text("Interrupted", style=render.Style.problem))
@@ -839,7 +940,7 @@ def main():
 
     finally:
         Git.stats = None
-        if stats and stats.calls:  # Last on stderr, after any error
+        if command and stats and stats.calls:  # Last on stderr, after any error
             stderr = render.console(color, stderr=True)
             stderr.print(render.verbose_separator())
             for hint in command.hints:

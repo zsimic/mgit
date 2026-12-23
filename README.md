@@ -146,6 +146,7 @@ short name instead.
 | `legend`   | `l` | every symbol and color, explained                            |
 | `clone`    | `c` | clone a repo from any link to it, into its folder            |
 | `info`     | `i` | where a repo is, or would be, cloned                         |
+| `report contributors` | `r c` | who wrote the commits, one row per person, bots apart |
 | `config`   |     | the config file, and the files it includes                   |
 | `tune`     |     | make git faster where it would gain (`⎈`)                    |
 

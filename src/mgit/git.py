@@ -13,9 +13,13 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from concurrent.futures import as_completed, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Sequence
 
 LOG = logging.getLogger("mgit")
 
@@ -355,3 +359,22 @@ class Git:
     def lines(self, *args: str) -> list[str]:
         """Non-empty stdout lines of git with `args`, raising `MgitError` if it fails"""
         return self.run(*args).checked().lines
+
+
+def in_parallel[I, T](fn: Callable[[I], T], items: Sequence[I], workers: int) -> Iterator[tuple[int, T]]:
+    """`fn`, which runs git, applied to each of `items`, `workers` at a time, yielding `(index of the item, result)` as each one
+    finishes. An exception, from `fn` or Ctrl-C, stops them all.
+    """
+    if not items:
+        return
+
+    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as executor:
+        futures = {executor.submit(fn, item): index for index, item in enumerate(items)}
+        try:
+            for future in as_completed(futures):
+                yield futures[future], future.result()
+
+        except BaseException:  # Stop everything still queued or running
+            executor.shutdown(wait=False, cancel_futures=True)
+            Git.interrupt_all()
+            raise
