@@ -1,11 +1,10 @@
 # `mgit report`
 
-A `CommandGroup` (as `clone`), alias `r`, for overviews that **read** a checkout's history (and,
-for `health`, a little of its forge): nothing they compute shows in `status`, and the most they do
-to a checkout is fetch it (`health` only). Three subcommands to start:
-[contributors](./contributors.md) and [health](./health.md), both on one checkout (`single_only`,
-as `main`), made for open source projects; and [ignored](./ignored.md), on a checkout or a
-workspace, made for one's own.
+A `CommandGroup` (as `clone`), alias `r`, for overviews that **read** a checkout (its history, its
+ignore rules, and for `health` a little of its forge): nothing they compute shows in `status`, and
+the most they do to a checkout is fetch it (`health` only). Three subcommands to start:
+[contributors](./contributors.md) and [health](./health.md), made for open source projects, and
+[ignored](./ignored.md), made for one's own. All on one checkout (`single_only`, as `main`).
 
 ## Plan
 
@@ -15,7 +14,8 @@ workspace, made for one's own.
 4. Its forge rows, github.com only: mgit's first HTTP client, the costliest part. `docs/config.md`
    says mgit calls no forge API: to update then.
 
-`ignored` shares none of that (no history, no forge, no people): it can come at any point.
+`ignored` shares none of that (no history, no forge, no people): it can come at any point,
+after `contributors` as things stand.
 
 ## Why a group
 
@@ -167,5 +167,5 @@ characters (see [output](../output.md#gotchas)). Reading them takes NUL-ended en
 
 `report` for the group; `contributors` (GitHub's word) over `committers` (git's committer is the
 wrong field, see above) or `authors` (exact, but less familiar); `health` over `friction` (says what
-is measured, where friction is one way to read it). `ignored` over `disk` (also reports tracked
-files, which take no extra disk) or `junk` (not all of it is).
+is measured, where friction is one way to read it). `ignored` over `gitignore` (the
+file is only one of the places rules come from).

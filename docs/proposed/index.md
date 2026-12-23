@@ -10,7 +10,7 @@ at the code.
   checkout. Comes first.
 - [Health](./health.md) — `mgit report health [checkout]`: whether a cloned open source project is
   alive, and how many people carry it.
-- [Ignored](./ignored.md) — `mgit report ignored [folder]`: files committed though ignored, and the
-  disk ignored files take, in a checkout or a workspace.
-- [Clone several](./clone-many.md) — `mgit clone <link>...` and `mgit clone -`: links piped in from
-  any search, cloned per the rules.
+- [Ignored](./ignored.md) — `mgit report ignored [checkout]`: what's ignored and by which rule, what is
+  but shouldn't be, and what isn't but should.
+- [Clone a list](./clone-many.md) — `mgit clone -`: links piped in from another tool, all checked,
+  then cloned per the rules. Nice to have, comes last.
