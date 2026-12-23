@@ -53,11 +53,8 @@ $ mgit ~/projects
 
 ## What next
 
-- Every symbol and color: [read the status](status.md), or `mgit legend`.
+- What each symbol and color means: [read the status](status.md), or `mgit legend`.
 - Clean up merged branches: [sweep up](groom.md).
 - Clone repos from links, each into its own folder: [clone from any link](clone.md).
-- All the commands, and their one-letter forms: [commands](commands.md).
-
-!!! tip "One letter is enough"
-
-    Each common command has a one-letter form: `mgit f` is `mgit fetch`, `mgit g` is `mgit groom`.
+- Size up a tool or a library before you adopt it: [repo health report](health.md).
+- All the [commands](commands.md), most with a one-letter form: `mgit g` is `mgit groom`.

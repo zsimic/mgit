@@ -17,7 +17,7 @@ https://github.com/psf/requests.git
 Run again, with this link or any other to the same repo, it says `already cloned`.
 `--print-folder` prints only the folder, absolute, once cloned or already there (`-n`: where it
 would go), anything else going to stderr, nothing on stdout when it fails: for a shell function to
-`cd` into it, see the README. The resolving
+`cd` into it, see the [guide](../guide/clone.md#cd-there-in-one-go). The resolving
 lives in `src/mgit/clone.py`, the commands in `cli.py`; `audit` and `repair` have their own
 [page](./audit.md).
 

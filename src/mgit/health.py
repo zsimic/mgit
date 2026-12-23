@@ -119,7 +119,7 @@ class Release:
 
 
 class State(enum.Enum):
-    """The one thing to know first"""
+    """Whether anyone still works on it. The report only tells when no one does."""
 
     ACTIVE = "active"
     INACTIVE = "inactive"  # No commit by a person in the time looked at

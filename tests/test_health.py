@@ -130,45 +130,53 @@ def test_health(cli, git, api, github):
     (api / "LICENSE").unlink()
     cli.run("report health api")
     assert cli.succeeded
-    local = [
-        "  activity  3 commits in 1y by 2 people (3 the year before), last 5d ago",
+    rows = [
+        f"  started   {started}",
         "  carried   1 person wrote 67%",
+        "  license   MIT",
+        "  activity  3 commits in 1y by 2 people (3 the year before), last 5d ago",
+        "  stars     1,234",
         "  bots      1 more commit, 25% of all",
+        "  issues    1,500 open; 20 opened in 90d, 7 of them closed",
         "  releases  1 in 1y, last 2w ago (v1.0)",
     ]
-    issues, stars = "  issues    1,500 open; 20 opened in 90d, 7 of them closed", "  stars     1,234"
-    end = ["  license   MIT", f"  started   {started}"]
-    assert output(cli) == ["github.com/acme/api  active  fetched just now", *local, issues, stars, *end]
+    assert output(cli) == ["github.com/acme/api  fetched just now", *rows]
     assert github.requests == ["/repos/acme/api", *["/search/issues"] * 3]
     assert github.tokens == {None}
 
     cli.run("r h --offline api")
-    assert output(cli) == ["github.com/acme/api  active  fetched just now", *local, issues, stars, *end]
+    assert output(cli) == ["github.com/acme/api  fetched just now", *rows]
     assert len(github.requests) == 4
 
     cli.run("r h --offline --since 10d api")
-    assert output(cli)[1:4] == [
-        "  activity  1 commit in 10d by 1 person (2 the 10d before), last 5d ago",
+    assert output(cli)[2:7] == [
         "  carried   1 person wrote it all",
+        "  license   MIT",
+        "  activity  1 commit in 10d by 1 person (2 the 10d before), last 5d ago",
+        "  stars     1,234",
         "  bots      1 more commit, 50% of all",
     ]
     cli.run("r h --offline --since start api")
-    assert output(cli)[1] == f"  activity  7 commits since {started} by 2 people, last 5d ago"
+    assert output(cli)[4] == f"  activity  7 commits since {started} by 2 people, last 5d ago"
     assert output(cli)[2] == "  carried   1 person wrote 57%"
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3 * DAY))
     cli.run(f"r h --since {day} api")
-    assert output(cli)[:5] == [
+    assert output(cli) == [
         f"github.com/acme/api  no commit since {day}  fetched just now",
-        f"  activity  no commits by people since {day} (1 in as long before), last 5d ago",
+        rows[0],
         "  carried   no one",
+        "  license   MIT",
+        f"  activity  no commits by people since {day} (1 in as long before), last 5d ago",
+        rows[4],
         "  bots      1 commit, 100% of all",
+        rows[6],
         f"  releases  none since {day}, last 2w ago (v1.0)",
     ]
 
     github.repo |= {"archived": True, "has_issues": False}
     github.forget()
     cli.run("r h api")
-    assert output(cli) == ["github.com/acme/api  archived  fetched just now", *local, "  issues    turned off", stars, *end]
+    assert output(cli) == ["github.com/acme/api  archived  fetched just now", *rows[:6], "  issues    turned off", rows[7]]
     archived = output(cli)
     cli.run("r h --offline api")
     assert output(cli) == archived
@@ -319,9 +327,9 @@ def test_forge_cache(cli, github):
 
     assert requests("--offline api") == []
     assert cli.succeeded
-    assert output(cli)[0] == "github.com/acme/api  active  fetched just now"
-    assert output(cli)[5:7] == ["  issues    unknown", "  stars     unknown"]
-    assert output(cli)[-1].startswith("  started")  # Nothing to explain: as asked
+    assert output(cli)[0] == "github.com/acme/api  fetched just now"
+    assert output(cli)[5:8:2] == ["  stars     unknown", "  issues    unknown"]
+    assert output(cli)[-1].startswith("  releases")  # Nothing to explain: as asked
     assert not folder.exists()
 
     assert requests() == [repo, search, search, search]
@@ -334,12 +342,12 @@ def test_forge_cache(cli, github):
 
     for args in ("api", "--offline api", "--since 90d api"):
         assert requests(args) == []
-        assert output(cli)[5:7] == everything[5:7]
+        assert output(cli)[5:8:2] == everything[5:8:2]
 
     # Each one expires on its own
     aged(folder / "issues-open.json", 12.1)
     assert requests("--offline api") == []
-    assert output(cli)[5:7] == ["  issues    unknown", "  stars     1,234"]
+    assert output(cli)[5:8:2] == ["  stars     1,234", "  issues    unknown"]
     assert requests() == [search]
     assert output(cli) == everything
     aged(folder / "repo.json", 12.1)
@@ -388,7 +396,7 @@ def aged(path: Path, hours: float):
 
 
 def test_health_fetches(cli, git, api, github):
-    """Fresh or nothing: an old fetch would look like a dead project"""
+    """Fresh or nothing: an old fetch would look like a project no one works on"""
     fetch_head = api / ".git/FETCH_HEAD"
     cli.run("-vv r h api")
     assert " fetch " not in cli.logged.stderr  # Just cloned
@@ -399,20 +407,20 @@ def test_health_fetches(cli, git, api, github):
     reflog.write_text(re.sub(r"> \d+ ", f"> {int(time.time() - 13 * 60 * 60)} ", cloned))
     cli.run("-vv r h --offline api")
     assert " fetch " not in cli.logged.stderr
-    assert output(cli)[0] == "github.com/acme/api  fetched 13h ago"  # Too old to say active
+    assert output(cli)[0] == "github.com/acme/api  fetched 13h ago"
 
     pushed = git.clone(str(Path("project/seed").absolute()), "pushed")
     commit(pushed, "Kim Poe <kim@example.net>", 0)
     pushed.push("origin", "main")
     cli.run("-vv r h api")
     assert " fetch --all --prune" in cli.logged.stderr
-    assert output(cli)[0] == "github.com/acme/api  active  fetched just now"
-    assert output(cli)[1] == "  activity  4 commits in 1y by 3 people (3 the year before), last just now"
+    assert output(cli)[0] == "github.com/acme/api  fetched just now"
+    assert output(cli)[4] == "  activity  4 commits in 1y by 3 people (3 the year before), last just now"
 
     aged(fetch_head, 11)
     cli.run("-vv r h api")
     assert " fetch " not in cli.logged.stderr
-    assert output(cli)[0] == "github.com/acme/api  active  fetched 11h ago"
+    assert output(cli)[0] == "github.com/acme/api  fetched 11h ago"
     aged(fetch_head, 13)
     cli.run("-vv r h api")
     assert " fetch " in cli.logged.stderr
@@ -448,23 +456,23 @@ def test_health_partial_history(cli, git, api):
     git.run_git_command("clone", "-q", "--depth=2", f"file://{Path('project/seed').absolute()}", "shallow")
     cli.run("r h --offline shallow")
     assert output(cli) == [
-        f"{Path('shallow').absolute()}  active  shallow clone, its history stops early  fetched just now",
-        "  activity  1 commit in 1y by 1 person, last 5d ago",
-        "  carried   1 person wrote it all",
-        "  bots      1 more commit, 50% of all",
-        "  releases  unknown",
-        "  issues    unknown",
-        "  stars     unknown",
-        "  license   MIT",
+        f"{Path('shallow').absolute()}  shallow clone, its history stops early  fetched just now",
         "  started   unknown",
+        "  carried   1 person wrote it all",
+        "  license   MIT",
+        "  activity  1 commit in 1y by 1 person, last 5d ago",
+        "  stars     unknown",
+        "  bots      1 more commit, 50% of all",
+        "  issues    unknown",
+        "  releases  unknown",
         "no origin: whether it's archived, its stars and issues are only known for github.com",
     ]
 
     repo = git.init("bare-bones")
     cli.run("r h bare-bones")  # No remote: nothing to fetch, nor to ask
     assert cli.succeeded
-    assert output(cli)[2:5] == ["  carried   1 person wrote it all", "  bots      none", "  releases  no tags"]
-    assert output(cli)[7] == "  license   no license file"
+    assert output(cli)[2:4] == ["  carried   1 person wrote it all", "  license   no license file"]
+    assert output(cli)[6:9:2] == ["  bots      none", "  releases  no tags"]
 
     repo.add_file("COPYING.txt", "All rights reserved")
     repo.add_file("licenseCheck.sh", "echo not a license")
@@ -535,14 +543,14 @@ def test_token(cli, api, github, monkeypatch):
     github.forget()
     cli.run("-vv r h api")
     assert cli.failed
-    assert output(cli)[6] == "  stars     $GH_TOKEN refused"
+    assert output(cli)[5] == "  stars     $GH_TOKEN refused"
     assert github.requests == ["/repos/acme/api"]  # Not tried again without it
     assert SECRET not in cli.logged
 
     github.requests.clear()
     monkeypatch.setenv("GH_TOKEN", f"{SECRET}\nX-Header: x")
     cli.run("-vv r h api")
-    assert output(cli)[6] == "  stars     $GH_TOKEN isn't a token"
+    assert output(cli)[5] == "  stars     $GH_TOKEN isn't a token"
     assert SECRET not in cli.logged
     assert not github.requests
     assert SECRET not in repr(Forge(Token("GH_TOKEN", SECRET)))

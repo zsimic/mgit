@@ -704,7 +704,7 @@ class ReportCommand(CommandGroup):
             return True
 
     class HealthCommand(FolderTargetCommand):
-        """Show whether a project is alive, and how many people carry it (fetches first when the last fetch is old)."""
+        """Show a repo's health: people behind it, pace, license (fetches first when the last fetch is old)."""
 
         short_name = "h"
         single_only = True

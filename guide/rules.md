@@ -48,8 +48,8 @@ canonical.fetch = "https://github.com/{path}.git"  # The default
 canonical.push = "git@github.com:{path}.git"
 ```
 
-`canonical = "..."` sets both at once. [Audit](audit.md) reports checkouts whose `origin` isn't
-these URLs, `repair` fixes them.
+`canonical = "..."` sets both at once. Existing checkouts keep their URLs, unless you
+[repair them](audit.md#repair).
 
 ## Folders not in the link
 

@@ -1055,10 +1055,11 @@ class ContributorsReport:
 
 
 class HealthReport:
-    """`mgit report health`: the repo, its state, how old the answer is, then a row per signal, laid out as `mgit info`"""
+    """`mgit report health`: the repo, how old the answer is, then a row per signal, laid out as `mgit info`.
+    Its state comes with the heading only when it settles the question: having recent commits says little.
+    """
 
     state_styles: ClassVar[dict[State, str]] = {
-        State.ACTIVE: Style.severities["ok"],
         State.INACTIVE: Style.severities["manual"],
         State.ARCHIVED: Style.severities["problem"],
     }
@@ -1087,7 +1088,7 @@ class HealthReport:
     def heading(self) -> Text:
         health, snapshot = self.health, self.health.snapshot
         heading = Text().append(repr(health.repo) if health.repo else short_path(snapshot.checkout.path), style=Style.heading)
-        if state := health.state:
+        if (state := health.state) in self.state_styles:
             text = f"no commit {self.window}" if state is State.INACTIVE else state.value
             heading.append("  ").append(text, style=self.state_styles[state])
 
@@ -1180,8 +1181,10 @@ class HealthReport:
         return Text(f"{sparkline(trend) if trend else '':<{len(self.health.periods.starts)}}  ")
 
     def rows(self) -> list[tuple[str, Text]]:
-        """Always the same ones, whatever is known. Those the forge refused say why."""
-        signals = (self.activity, self.carried, self.bots, self.releases, self.issues, self.stars, self.license, self.started)
+        """What sets projects apart near the top, every other row with a trend: bars right on top of each other are hard to read.
+        Always the same rows, whatever is known. Those the forge refused say why.
+        """
+        signals = (self.started, self.carried, self.license, self.activity, self.stars, self.bots, self.issues, self.releases)
         unknown = Text("unknown", style=Style.note)
         error = self.health.forge_error
         refused = Text(error.why, style=Style.severities["manual"]) if error else unknown

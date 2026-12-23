@@ -22,14 +22,14 @@ nav = [
     { "What's ignored, and why" = "ignored.md" },
   ] },
   { "About a project" = [
-    { "Is it alive?" = "health.md" },
+    { "Repo health report" = "health.md" },
     { "Who wrote it" = "contributors.md" },
   ] },
   { "Clone" = [
     { "Clone from any link" = "clone.md" },
     { "Write your config" = "config.md" },
     { "More rules" = "rules.md" },
-    { "Audit and repair" = "audit.md" },
+    { "Tidy up old clones" = "audit.md" },
   ] },
   { "Commands" = "commands.md" },
 ]

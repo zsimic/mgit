@@ -20,7 +20,7 @@ it forms a layer, not to cap a file's length):
   [who is who](./who-is-who.md).
 - `forge.py` — `Forge`, GitHub's API: mgit's one HTTP client, and the one place with a secret, see
   [health](./health.md#the-token-goes-to-its-host-only).
-- `health.py` — whether a project is alive, see [health](./health.md).
+- `health.py` — a repo's health: people behind it, pace, license, see [health](./health.md).
 - `ignored.py` — what git ignores, and why, see [ignored](./ignored.md).
 - `render.py` — turns the model into `rich` output, see [output](./output.md).
 - `cli.py` — the commands. Each one is a `CliCommand` subclass registered with `@cli_command`: its
@@ -45,7 +45,7 @@ it forms a layer, not to cap a file's length):
 - **mgit never changes what git does**: `tune` adds only speed-ups git uses on its own, see
   [tune](./tune.md).
 - **`--json` where mgit adds something other tools can use**: what it worked out beyond git's own
-  answers (who is who and who is a bot, a project's signs of life, what's ignored by mistake, in `mgit report`). Not for what's mgit's own
+  answers (who is who and who is a bot, a repo's health, what's ignored by mistake, in `mgit report`). Not for what's mgit's own
   view, or what git tells just as well (`status`, `fetch`, where checkouts go). See
   [how it's done](./contributors.md#--json).
 

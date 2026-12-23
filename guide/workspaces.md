@@ -42,8 +42,7 @@ ha/matterjs-server        <span class="default">main</span>
            my-repo  <span class="mod">Δ1</span>    <span class="default">main</span>
 </code></pre>
 
-The same rules tell `mgit clone` where new repos go, and `mgit clone audit` which checkouts aren't
-where they should be.
+The same rules tell `mgit clone` where new repos go.
 
 ## One line each
 

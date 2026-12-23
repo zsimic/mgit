@@ -75,4 +75,4 @@ before any link is looked at.
 
 - Work and home machines, hosts known by several names, folders looked up by a command:
   [more rules](rules.md).
-- Checkouts you cloned by hand, before mgit: [audit and repair](audit.md).
+- Later, with hundreds of old clones to sort out: [tidy up old clones](audit.md).

@@ -1,8 +1,10 @@
 # Health
 
-`mgit report health` (`mgit r h`): is a project alive, and how many people carry it. Signals side by side, **no
-score**: an average hides the one that matters, a project can look great on every row but one and be a single person
-away from abandoned. What users see is in the [guide](../guide/health.md).
+`mgit report health` (`mgit r h`): **what one signs up for by adopting a project**: who is behind it, its pace, its
+license. Made to choose between tools (`ty` or `pyrefly`?), and candidates usually all have recent commits:
+who carries them and their license tell more, so these two rows are near the top. Signals side by side, **no score**: an
+average hides the one that matters, a project can look great on every row but one and be a single person away from
+abandoned. What users see is in the [guide](../guide/health.md).
 
 `ProjectHealth` (`src/mgit/health.py`) holds the answers, most of them read from the checkout; its `ask_forge()` gets
 the rest from GitHub, through `Forge` (`src/mgit/forge.py`: `repo()` is `GET /repos`, `issue_counts()` the searches);
@@ -23,16 +25,18 @@ the rest from GitHub, through `Forge` (`src/mgit/forge.py`: `repo()` is `GET /re
 - **`--trend` is 12 equal parts of the window**, as [`contributors`](./contributors.md#--trend) does it (`Periods`), and
   tells what totals hide: over a year, bun went from 80 to 579 commits a month, with 22 people then 5. The bars on
   `carried` are the people of each part. Not for stars nor issues: a request per hundred stars, or a search per part.
-- `active` says there's a commit by a person in the window, nothing more.
+- **Every other row has a trend**: bars right on top of each other are hard to read. Keep it so when adding a row.
+- **The heading has a state only when it settles the question**: `archived`, or `no commit in 1y`. A green `active` came
+  first in every report, and only meant one commit by a person in the window. `--json` has the `state` either way.
 
 ## Fresh or nothing
 
-An old fetch looks like a dead project: a year without one would read `no commit in 1y`. So `health` fetches first
+With an old fetch, any project looks abandoned: a year without one would read `no commit in 1y`. So `health` fetches first
 unless `Snapshot.is_fresh` (12h, where ages turn orange), and a fetch that fails is an error, with no
 report at all. An empty `FETCH_HEAD` isn't fresh, see [git reads](./git-reads.md#freshness-is-the-fetch_head-mtime).
 
 `--offline` takes what's there: no fetch, and from GitHub only what the [cache](#asked-once) has. With an old fetch, the
-heading then has no state (unless archived): nothing tells what happened since.
+`state` is then null (unless archived): nothing tells what happened since.
 
 Only here, not in plain `mgit`: that one is run all the time, answers in a fraction of a second, and already shows
 the fetch's age. Fetching for one checkout but not for a workspace would make the same command fast or slow, online
@@ -98,6 +102,9 @@ Tests can't reach the network: `_no_forge` (`tests/conftest.py`) replaces `send(
 opens connections, and hides the user's token.
 
 ## Not in scope
+
+Code kept in another repo than the project's own (`ty`'s is in ruff's): the report is about the repo given, the guide
+says so.
 
 Repos not cloned, hand-maintained facts (who backs a project), package registries (one per language), several repos
 per run.

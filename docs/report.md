@@ -5,7 +5,7 @@ checkout: nothing they compute shows in `status`, and the most one may ever do t
 All on one checkout (`single_only`) but `ignored`, whose hints make sense across many. All with a [`--json`](./contributors.md#--json).
 
 - [`contributors`](./contributors.md) — who wrote it, and [who is who](./who-is-who.md).
-- [`health`](./health.md) — whether the project is alive, how many people carry it. The one that fetches, and asks GitHub.
+- [`health`](./health.md) — the repo's health: people behind it, pace, license. The one that fetches, and asks GitHub.
 - [`ignored`](./ignored.md) — what git ignores and which rule says so, files committed or ignored by mistake.
 
 A new one is a `FolderTargetCommand` in `ReportCommand.subcommands` (`cli.py`), overriding `run_single()`, and `run_multi()` if it takes a workspace (not
@@ -23,5 +23,6 @@ A new one is a `FolderTargetCommand` in `ReportCommand.subcommands` (`cli.py`), 
 - `report`, over `stats` (says numbers only) and `insights` (GitHub's name, long to type).
 - `contributors` (GitHub's word), over `committers` (git's committer is the wrong field, a forge's for a
   squash-merge) and `authors` (exact, but less familiar).
-- `health`, over `friction`: the first says what is measured, the second is one way to read it.
+- `health`, over `friction`: the first says what is measured, the second why: what adopting a project signs one up
+  for. That's still the point of it, more than whether the project is alive.
 - `ignored`, over `gitignore`: the file is only one of the places rules come from.

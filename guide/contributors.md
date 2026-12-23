@@ -1,7 +1,7 @@
 # Who wrote it
 
 About to depend on a project, or new to one? `mgit report contributors` (`mgit r c`) says who wrote
-the commits on its default branch, in the checkout you're in or the one you name:
+the commits on its default branch:
 
 ```console
 $ mgit report contributors ~/src/acme/api
@@ -14,41 +14,36 @@ Sam Lee        98     8%          21w
 312 more commits by 3 bots, 21% of all, --bots to see them
 ```
 
-The last column is how long ago their last commit was. **2 wrote half of them** is the number to
-look at: if it's 1, and their last commit is 2 years old, you know what you're getting into.
-[`mgit report health`](health.md) has the project's other signs of life.
+**2 wrote half of them** is the number to look at: if it's 1, and their last commit is 2 years old, you
+know what you're getting into. The [repo health report](health.md) has the rest: pace, issues, license.
 
-It reads what git already has, as of your last fetch: `mgit fetch` first if it's old (it says so).
+It reads what git already has: `mgit fetch` first if your last fetch is old (it says so).
 
-- `--since 1y` for a shorter window (`90d`, `26w`, or a date: `2026-01-31`), to see who's there these
-  days. The default is the whole history, `--since start` spells it out
+- `--since 1y` for who's there these days (or `90d`, `26w`, `2026-01-31`), the default is the whole history
 - `--top 20` or `--all` for more people, `--bots` to list the bots too
 
-## Lines too
+## Who's arriving, who left
 
-`--lines` counts the lines each one added and removed, in a few seconds on a long history:
+`--trend` shows when each one's commits were made:
 
 ```console
-$ mgit r c --lines --top 2 ~/src/acme/api
-1,204 commits by 37 people since 2019-03, 2 wrote half of them
-author    commits  share  lines    added  removed  last commit
-Jane Doe      512    43%    31%  +18,204   -9,120           2d
-Alex Roe      201    17%    40%  +23,511   -4,002           3w
-⋯ 35 more people, --all to see them
-312 more commits by 3 bots, 21% of all, 2% of lines, --bots to see them
+$ mgit r c --trend --since 1y --top 3 ~/src/acme/api
+310 commits by 12 people since 2025-12-22, 2 wrote half of them
+author    commits  share         trend  last commit
+Alex Roe      120    39%  ▂▄▆█▆▅▃▂▁▁▁·           3w
+Jane Doe       94    30%  ▅▆▄▅▇▅▆█▅▆▅▆           2d
+Kim Poe        31    10%  ········▁▂▅█           1d
+⋯ 9 more people, --all to see them
+41 more commits by 3 bots, 12% of all, --bots to see them
 ```
 
-`lines` is the share of lines added. It's a rough signal: a big import or a reformatting counts as written. Lock files and vendored code are left
-out, and so is what the repo's `.gitattributes` marks as `linguist-generated` or `linguist-vendored`, as on
-GitHub. If one generated file skews it all, that's where to mark it (it counts once on the default branch).
-
-It needs a full clone: one made with `git clone --filter` is refused, git would download every version of
-every file.
+Alex is leaving, Jane is steady, Kim is new. The 12 bars are equal parts of the time looked at, oldest
+first: months with `--since 1y`. Each row has its own scale, so compare shapes, not heights. A `·` means
+no commits.
 
 ## With a coding agent
 
-`--agents` tells how many of the people's commits a coding agent signed too, which agents, and how many people
-use each:
+`--agents` tells how many of people's commits a coding agent signed too:
 
 ```console
 $ mgit r c --agents --since 1y --top 2 ~/src/acme/api
@@ -66,37 +61,23 @@ Copilot        17    18%           3w       2
 41 more commits by 3 bots, 12% of all, --bots to see them
 ```
 
-These stay their author's commits: Alex wrote 120, 52% of them with an agent. The agents' shares are of the 96,
-and can add up to more than 100%: some commits have two. Add `--lines` for the lines of these commits, whoever
-of the two wrote them. It reads the `Co-authored-by` and
-`Assisted-by` lines agents leave in commit messages, so it's a lower bound: not all of them do. Commits an agent
-made on its own are with the bots.
+These stay their author's commits: Alex wrote 120, 52% of them with an agent. It reads the
+`Co-authored-by` and `Assisted-by` lines agents leave in commit messages. Not all of them do, so it's a
+lower bound. Commits an agent made on its own are with the bots.
 
-## Who's arriving, who left
+## Lines too
 
-`--trend` shows when each one's commits were made:
+`--lines` adds the lines each one added and removed, and their share of the lines added. It's a rough
+signal: a big import or a reformatting counts as written.
 
-```console
-$ mgit r c --trend --since 1y --top 3 ~/src/acme/api
-310 commits by 12 people since 2025-12-22, 2 wrote half of them
-author    commits  share         trend  last commit
-Alex Roe      120    39%  ▂▄▆█▆▅▃▂▁▁▁·           3w
-Jane Doe       94    30%  ▅▆▄▅▇▅▆█▅▆▅▆           2d
-Kim Poe        31    10%  ········▁▂▅█           1d
-⋯ 9 more people, --all to see them
-41 more commits by 3 bots, 12% of all, --bots to see them
-```
-
-Alex is leaving, Jane is steady, Kim is new. The 12 bars are equal parts of the time looked at, oldest first:
-months with `--since 1y`, longer on a whole history. Each row has its own scale, so compare shapes, not heights:
-the tallest bar is that person's busiest time. A `·` means no commits.
+Lock files and vendored code are left out. If another generated file skews it all, mark it
+`linguist-generated` in the repo's `.gitattributes`, as for GitHub (it counts once on the default branch).
+It needs a full clone, not one made with `git clone --filter`.
 
 ## One row per person
 
 People commit under several names and addresses. mgit puts them together when they share an address,
-a GitHub or GitLab login, or a full name, and shows the full name if they ever gave one.
-
-It's a best guess. Someone still there twice, or two people in one row? A
+a GitHub or GitLab login, or a full name. It's a best guess: a
 [`.mailmap`](https://git-scm.com/docs/gitmailmap) in the project settles it, for everyone:
 
 ```text
@@ -104,8 +85,8 @@ Jane Doe <jane@example.com> <jd@old-job.example.com>
 Jane R. Doe <janer@example.com>
 ```
 
-The first line gives Jane's old address to her usual one, the second tells another Jane Doe apart. To see which
-names and addresses made one row:
+The first line gives Jane's old address to her usual one, the second tells another Jane Doe apart. To see
+which names and addresses made one row:
 
 ```console
 $ mgit r c --json --emails | jq '.people[] | select(.name == "Jane Doe").authors'
@@ -113,15 +94,13 @@ $ mgit r c --json --emails | jq '.people[] | select(.name == "Jane Doe").authors
 
 ## Bots
 
-dependabot, renovate and the like are counted apart: people's shares are about people, bots' are among
-bots. For one mgit doesn't recognize, add it to your [config](config.md):
+dependabot, renovate and the like are counted apart. For one mgit doesn't recognize, add it to your
+[config](config.md), as a regular expression matching a whole name or a whole address:
 
 ```toml
 [report]
 bots = ["release-.*", "deploy@example\\.com"]
 ```
-
-Each is a regular expression, matching a whole name or a whole address.
 
 ## For other tools
 
@@ -140,10 +119,10 @@ $ mgit r c --json | jq '.people[0]'
 }
 ```
 
-The `id` is unique within a report, don't store it: someone's can change from one day to the next. Email addresses are only counted, unless you ask for them with
-`--emails`.
+Don't store the `id`: it's unique within a report, but someone's can change from one day to the next. Email
+addresses are only counted, unless you ask for them with `--emails`.
 
 ## Forks
 
-It reports on `origin`. In a clone of your fork, that's your fork: mgit warns about it when there's an
-`upstream` remote. Run it on a clone of the project itself instead.
+It reports on `origin`. In a clone of your fork, that's your fork (mgit warns about it when there's an
+`upstream` remote): run it on a clone of the project itself instead.

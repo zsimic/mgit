@@ -22,7 +22,7 @@ old its last commit is, and that commit's message.
     cli  <span class="mod">Δ2</span> <span class="dim">?1</span> <span class="pushed">retry-logic</span>  <span class="dim">nothing to groom</span>
    docs        <span class="default">main</span>         <span class="dim">switched to main ↓3; deleted </span><span class="groom">fix-typo †</span><span class="pushed">↥</span>
  legacy        <span class="default">main</span>         <span class="dim">pulled ↓-</span>
-website        <span class="default">main</span>         <span class="dim">pulled ↓1; deleted </span><span class="groom">old-banner †</span>
+website        <span class="default">main</span>         <span class="dim">pulled ↓3; deleted </span><span class="groom">old-banner †</span>
 </code></pre>
 
 `mgit groom` (`mgit g`) fetches, then deletes every `†` branch, locally and on `origin` (`↥` says
