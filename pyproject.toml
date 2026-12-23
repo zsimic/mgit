@@ -106,6 +106,15 @@ allowed-elements = ["b", "code", "div", "p", "pre", "span"]
 [tool.rumdl.MD061]
 terms = ["style="]  # Colors and such go in `guide/assets/extra.css`
 
+[tool.lychee]
+include_fragments = "anchor-only"
+index_files = ["index.html"]  # Of the guide's pages, once built
+exclude_loopback = true
+max_concurrency = 8
+max_retries = 2
+timeout = 15
+no_progress = true
+
 [tool.ruff]
 cache-dir = ".tox/.ruff_cache"
 line-length = 140

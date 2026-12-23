@@ -34,3 +34,4 @@ jobs:
     - uses: actions/checkout@v7
     - uses: astral-sh/setup-uv@v10.4.2
     - run: uvx --with tox-uv tox -e all-linters
+    - run: uvx --with tox-uv tox -e links -- --offline  # Never fails for a site that's down

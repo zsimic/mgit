@@ -38,6 +38,11 @@ that must pass goes in the workflows too. `tox -e reformat` applies the mechanic
 [rumdl](https://github.com/rvben/rumdl)) and the type checkers, no tests, a few seconds. Only
 `basedpyright` is left out, too noisy: a second opinion, to run on its own when working on types.
 
+`tox -e links` checks all links, with [lychee](https://github.com/lycheeverse/lychee): run it now and
+then, and before a release. CI runs it with `-- --offline`, without those on the web: what's left is
+mostly the README's links to the guide, checked against the guide as built from the same commit, so a
+heading renamed there can't break them unnoticed.
+
 A fixture's type is declared once, as what it returns: no `cli: CliRunner` in each test. `zuban` works
 out the parameters of the tests from there, the other checkers don't look into what a test does with
 them. It takes a fixture that yields for an iterator: leave these without a return type.
