@@ -2,9 +2,10 @@
 
 A `CommandGroup` (as `clone`), alias `r`, for overviews that **read** a checkout's history (and,
 for `health`, a little of its forge): nothing they compute shows in `status`, and the most they do
-to a checkout is fetch it (`health` only). Two subcommands to start:
+to a checkout is fetch it (`health` only). Three subcommands to start:
 [contributors](./contributors.md) and [health](./health.md), both on one checkout (`single_only`,
-as `main`), made for open source projects.
+as `main`), made for open source projects; and [ignored](./ignored.md), on a checkout or a
+workspace, made for one's own.
 
 ## Plan
 
@@ -14,13 +15,15 @@ as `main`), made for open source projects.
 4. Its forge rows, github.com only: mgit's first HTTP client, the costliest part. `docs/config.md`
    says mgit calls no forge API: to update then.
 
+`ignored` shares none of that (no history, no forge, no people): it can come at any point.
+
 ## Why a group
 
 - They're occasional: the top level stays the daily loop (`status`, `fetch`, `pull`, `groom`,
   `clone`), and `mgit --help` doesn't grow by one line per report.
 - Room for more later without a naming fight at the top level.
-- The cost, two words to type, is taken back by subcommand aliases (`mgit r c`, `mgit r h`), from
-  each one's `short_name`. No default subcommand: neither is the obvious one.
+- The cost, two words to type, is taken back by subcommand aliases (`mgit r c`, `mgit r h`,
+  `mgit r i`), from each one's `short_name`. No default subcommand: none is the obvious one.
 
 Considered: flat `mgit contributors` / `mgit health` (two more top-level commands for rare uses);
 `stats` (says numbers only) and `insights` (GitHub's name, long to type) for the group.
@@ -164,4 +167,5 @@ characters (see [output](../output.md#gotchas)). Reading them takes NUL-ended en
 
 `report` for the group; `contributors` (GitHub's word) over `committers` (git's committer is the
 wrong field, see above) or `authors` (exact, but less familiar); `health` over `friction` (says what
-is measured, where friction is one way to read it).
+is measured, where friction is one way to read it). `ignored` over `disk` (also reports tracked
+files, which take no extra disk) or `junk` (not all of it is).
