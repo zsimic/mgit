@@ -21,6 +21,7 @@ it forms a layer, not to cap a file's length):
 - `forge.py` — `Forge`, GitHub's API: mgit's one HTTP client, and the one place with a secret, see
   [health](./health.md#the-token-goes-to-its-host-only).
 - `health.py` — whether a project is alive, see [health](./health.md).
+- `ignored.py` — what git ignores, and why, see [ignored](./ignored.md).
 - `render.py` — turns the model into `rich` output, see [output](./output.md).
 - `cli.py` — the commands. Each one is a `CliCommand` subclass registered with `@cli_command`: its
   name comes from the class name, `short_name` is its alias, the docstring's first line its help.
@@ -44,7 +45,7 @@ it forms a layer, not to cap a file's length):
 - **mgit never changes what git does**: `tune` adds only speed-ups git uses on its own, see
   [tune](./tune.md).
 - **`--json` where mgit adds something other tools can use**: what it worked out beyond git's own
-  answers (who is who and who is a bot, a project's signs of life, in `mgit report`). Not for what's mgit's own
+  answers (who is who and who is a bot, a project's signs of life, what's ignored by mistake, in `mgit report`). Not for what's mgit's own
   view, or what git tells just as well (`status`, `fetch`, where checkouts go). See
   [how it's done](./contributors.md#--json).
 
@@ -75,5 +76,6 @@ environment, and the GitHub workflows only call them.
 - [Report](./report.md) — the `mgit report` group: what belongs in it, how to add one.
 - [Contributors](./contributors.md) — `mgit report contributors`: reading the log, shares, `--lines`, `--json`.
 - [Health](./health.md) — `mgit report health`: its rows, fetching first, GitHub's API and its token.
+- [Ignored](./ignored.md) — `mgit report ignored`: reading the rules, which files are worth a hint.
 - [Who is who](./who-is-who.md) — which authors are one person, which are bots, and how to change these rules.
 - [Proposed](./proposed/index.md) — designs for what isn't written yet.

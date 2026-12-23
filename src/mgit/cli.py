@@ -18,6 +18,7 @@ from mgit import render
 from mgit.clone import CheckoutsFolder, CloneConfig, config_path, ConfigFile
 from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
+from mgit.ignored import Ignored
 from mgit.model import Checkout, find_target, GroomPlan, Overview, Report, Tally, TuneCall, TunePlan, Workspace
 from mgit.people import Bots, Contributors, iso_date, Periods, Since
 
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from rich.console import Console
 
     from mgit.clone import CloneRule, CloneTarget
+    from mgit.ignored import Hint
 
 
 def command_name_from_class(cls: type) -> str:
@@ -631,7 +633,7 @@ def count_option(value: str) -> int:
 
 @cli_command
 class ReportCommand(CommandGroup):
-    """Report on a checkout: who wrote it, how healthy the project is."""
+    """Report on a checkout: who wrote it, how healthy the project is, what git ignores."""
 
     short_name = "r"
 
@@ -756,7 +758,58 @@ class ReportCommand(CommandGroup):
 
             return not health.forge_error
 
-    subcommands = (ContributorsCommand, HealthCommand)
+    class IgnoredCommand(FolderTargetCommand):
+        """Show what git ignores, which rule says so, and what may be ignored, or not, by mistake (only that for a workspace)."""
+
+        short_name = "i"
+
+        def __init__(self, namespace: argparse.Namespace):
+            super().__init__(namespace.folder)
+            self.as_json: bool = namespace.as_json
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            super().add_arguments(parser)
+            parser.add_argument("--json", action="store_true", dest="as_json", help="Print it all as JSON: every file, with its rule.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> ReportCommand.IgnoredCommand:
+            return cls(namespace)
+
+        def run_single(self, console: Console, checkout: Checkout) -> bool:
+            ignored = Ignored(checkout)
+            if self.as_json:
+                print(json.dumps(ignored.as_json(), indent=2))  # Plain, ASCII: control characters escaped
+
+            else:
+                console.print(render.IgnoredReport(ignored).parts())
+
+            return True  # Hints aren't verdicts
+
+        def run_multi(self, console: Console, workspace: Workspace) -> bool:
+            def look_at(checkout: Checkout) -> tuple[list[Hint], dict[str, object]]:
+                ignored = Ignored(checkout)  # Not kept: it has the paths of every committed file
+                return ignored.hints, ignored.as_json() if self.as_json else {}
+
+            names = [checkout.name for checkout in workspace.checkouts]
+            results: dict[int, tuple[list[Hint], dict[str, object]] | MgitError] = {}
+            progress = render.OverviewProgress(console, workspace.path, len(names))
+            with progress.shown(live_view(console) and not self.as_json):
+                for index, result in workspace.completed(look_at, self.workers):
+                    results[index] = result
+                    progress.done += 1
+
+            found = [(name, results[index]) for index, name in enumerate(names)]
+            if self.as_json:
+                checkouts = [{"name": name} | ({"error": r.message} if isinstance(r, MgitError) else r[1]) for name, r in found]
+                print(json.dumps({"checkouts": checkouts}, indent=2))
+
+            else:
+                console.print(render.IgnoredReport.overview([(name, r if isinstance(r, MgitError) else r[0]) for name, r in found]))
+
+            return not any(isinstance(result, MgitError) for result in results.values())
+
+    subcommands = (ContributorsCommand, HealthCommand, IgnoredCommand)
 
 
 @cli_command

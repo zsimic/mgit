@@ -19,6 +19,7 @@ each one's options.
 | `mgit info [link]`    | `i` | where a repo is, or would be, cloned                         |
 | `mgit report contributors` | `r c` | [who wrote it](contributors.md): one row per person, bots apart |
 | `mgit report health`  | `r h` | [is a project alive](health.md), and how many people carry it |
+| `mgit report ignored` | `r i` | [what git ignores, and why](ignored.md), with what looks like a mistake |
 | `mgit config`         |     | [your config](config.md): its files, what's in them, what's wrong |
 | `mgit clone audit`    |     | [how far folders are](audit.md) from what the rules say      |
 | `mgit clone repair`   |     | set `origin` to the canonical URLs                           |

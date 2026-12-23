@@ -26,6 +26,8 @@ Every read happens on first access to the class it feeds, and its result lives a
 | `git log -z --no-merges <base>`, author and date | `History` | `mgit report` |
 | `git for-each-ref refs/tags` | `Release` | `mgit report health` |
 | `git ls-tree <base>`, `git cat-file` on its license files | `License` | `mgit report health` |
+| `git ls-files --others --ignored --directory`, `--cached`, `--cached --ignored`, then `git check-ignore` | `Ignored` | `mgit report ignored` |
+| `git ls-files --others` | `Ignored.hints` | `mgit report ignored` |
 | `git log --numstat` on those commits, by chunks, then `git check-attr` on their paths | `LineCounter` | `mgit report contributors --lines` |
 | `git rev-list --count <before>..<after>` | `Pulled` note | after a pull that moved `HEAD`, for `pulled ↓3` (or `switched to main ↓3`) |
 

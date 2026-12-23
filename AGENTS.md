@@ -26,5 +26,7 @@ workspace folder, and cleaning up merged branches.
   [`docs/who-is-who.md`](./docs/who-is-who.md): one wrong link merges two people, try it on real histories.
 - Before changing what `mgit report health` asks GitHub, or adding any HTTP request, read
   [`docs/health.md`](./docs/health.md): the token goes to its host only.
+- Before changing which files `mgit report ignored` hints at, read [`docs/ignored.md`](./docs/ignored.md): try it on
+  many real repos, it has to stay quiet.
 - Before changing `pull` or `groom`, read [`docs/safety.md`](./docs/safety.md): the guarantees
   they keep, pinned by the tests.

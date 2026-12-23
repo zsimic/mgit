@@ -26,7 +26,8 @@ from rich.text import Text
 from mgit.clone import CONFIG_DOCS, NoConfigError
 from mgit.git import short_path
 from mgit.health import State
-from mgit.model import Change, Deleted, Freshness, plural, Pulled, Rewrite, Stage, Tally, TuneAction
+from mgit.ignored import HintKind, readable
+from mgit.model import Change, Deleted, Freshness, one_line, plural, Pulled, Rewrite, Stage, Tally, TuneAction
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterable, Sequence
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneRule, CloneTarget, FolderAudit, OriginRepair
     from mgit.git import GitRun, GitStats
     from mgit.health import ProjectHealth
+    from mgit.ignored import Hint, Ignored, Rule
     from mgit.model import Branch, MgitError, Note, Overview, Report, Snapshot, TuneCall, Tuning, Worktree
     from mgit.people import AgentUse, CommitStats, Contributor, Contributors, Lines, Trend
 
@@ -606,7 +608,7 @@ class AuditProgress:
 
 
 class OverviewProgress:
-    """`mgit overview` while checkouts are read: how many are done"""
+    """`mgit overview`, or a report, while checkouts are read: how many are done"""
 
     def __init__(self, console: Console, folder: Path, total: int):
         self.console = console
@@ -1195,6 +1197,105 @@ class HealthReport:
         parts: list[Text] = [self.heading(), *detail_lines(self.rows())]
         if note := self.health.not_there:
             parts.append(Text(note, style=Style.note))
+
+        return Group(*parts)
+
+
+class IgnoredReport:
+    """`mgit report ignored`: a row per rule, with some of what it ignores, then what's worth a look. Lines, not a table: a long one
+    wraps in the terminal, none is cut in a pipe.
+    """
+
+    listed = 3  # Paths per row
+    widest = 40  # Cells: past that, a column doesn't push the next one away on every row
+
+    def __init__(self, ignored: Ignored):
+        self.ignored = ignored
+
+    def heading(self) -> Text:
+        heading = Text().append(short_path(self.ignored.checkout.path), style=Style.heading)
+        if not self.ignored.entries:
+            return heading.append("  nothing ignored", style=Style.note)
+
+        rules = sum(rule is not None for rule, _ in self.ignored.by_rule)
+        return heading.append(f"  {len(self.ignored.entries):,} ignored, by {plural(rules, 'rule')}")
+
+    @staticmethod
+    def where(rule: Rule) -> str:
+        return one_line(f"{short_path(readable(rule.file))}:{rule.line}")
+
+    @classmethod
+    def paths(cls, paths: list[str], style: str = "") -> Text:
+        text = Text().append(", ".join(one_line(readable(path)) for path in paths[: cls.listed]), style=style)
+        if len(paths) > cls.listed:
+            text.append(f" +{len(paths) - cls.listed:,} more", style=Style.note)
+
+        return text
+
+    @classmethod
+    def aligned(cls, rows: list[list[Text]]) -> list[Text]:
+        """Every column padded but the last"""
+        widths = [min(max(cell.cell_len for cell in column), cls.widest) for column in zip(*(row[:-1] for row in rows), strict=True)]
+        lines = []
+        for row in rows:
+            line = Text("  ")
+            for cell, width in zip(row, widths, strict=False):
+                line.append_text(cell).append(" " * (max(width - cell.cell_len, 0) + 2))
+
+            lines.append(line.append_text(row[-1]))
+
+        return lines
+
+    def rule_row(self, rule: Rule | None, paths: list[str]) -> list[Text]:
+        if rule is None:
+            return [Text("no rule found", style=Style.note), Text(), self.paths(paths)]
+
+        return [Text(self.where(rule), style=Style.note), Text(one_line(readable(rule.pattern))), self.paths(paths)]
+
+    @classmethod
+    def hint_row(cls, hint: Hint) -> list[Text]:
+        text = cls.paths(hint.paths, Style.problem if hint.is_secret else "")
+        if hint.rule:
+            text.append(f"  {cls.where(hint.rule)} {one_line(readable(hint.rule.pattern))}", style=Style.note)
+
+        if hint.project_file:
+            text.append(f"  ({hint.project_file})", style=Style.note)
+
+        if hint.is_secret:
+            committed = hint.kind in (HintKind.COMMITTED, HintKind.COMMITTED_IGNORED)
+            text.append("  may hold a private key" + (", to revoke if it was pushed" if committed else ""))
+
+        return [Text(hint.kind.value, style=Style.problem if hint.is_secret else Style.severities["manual"]), text]
+
+    def parts(self) -> Group:
+        parts = [self.heading()]
+        if self.ignored.by_rule:
+            titles = [Text().append(name, style=Style.title) for name in ("rule", "pattern", "ignored")]
+            parts += self.aligned([titles, *(self.rule_row(rule, paths) for rule, paths in self.ignored.by_rule)])
+
+        if self.ignored.hints:
+            parts += [Text("\nworth a look", style=Style.heading), *self.aligned([self.hint_row(hint) for hint in self.ignored.hints])]
+
+        return Group(*parts)
+
+    @classmethod
+    def overview(cls, results: list[tuple[str, list[Hint] | MgitError]]) -> Group:
+        """A workspace, by checkout name: only the hints, the rules mean little side by side. Those with none are counted, not listed."""
+        shown = [(name, result) for name, result in results if result]  # An error is one too
+        rows = [cls.hint_row(hint) for _, result in shown if isinstance(result, list) for hint in result]
+        lines = iter(cls.aligned(rows) if rows else [])  # Aligned across checkouts
+        parts: list[Text] = []
+        for name, result in shown:
+            heading = Text().append(name, style=Style.heading)
+            if isinstance(result, list):
+                parts += [heading, *(next(lines) for _ in result)]
+
+            else:
+                parts.append(heading.append(f"  {result.message.splitlines()[0]}", style=Style.problem))
+
+        if quiet := len(results) - len(shown):
+            text = f"nothing worth a look in {plural(quiet, 'other checkout' if shown else 'checkout')}"
+            parts.append(Text(text, style=Style.note))
 
         return Group(*parts)
 

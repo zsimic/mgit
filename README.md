@@ -148,6 +148,7 @@ short name instead.
 | `info`     | `i` | where a repo is, or would be, cloned                         |
 | `report contributors` | `r c` | who wrote the commits, one row per person, bots apart |
 | `report health` | `r h` | is a project alive, and how many people carry it       |
+| `report ignored` | `r i` | what git ignores and which rule says so, likely mistakes |
 | `config`   |     | the config file, and the files it includes                   |
 | `tune`     |     | make git faster where it would gain (`⎈`)                    |
 

@@ -13,6 +13,10 @@
   license, and from GitHub whether it's archived, its issues and stars. Fetches first when the last fetch is more than 12h
   old, and keeps GitHub's answers as long. `--offline` to use no network,
   `--trend` for how it went over the year
+- `mgit report ignored` (`mgit r i`): what git ignores in a checkout and which rule says so, then what's worth a look: files
+  committed that shouldn't be (private keys first), committed though ignored, or ignored by your own rules only, and
+  what's missing from the `.gitignore`, like `.venv/` in a Python project. On a folder of checkouts, only what's worth a
+  look. `--json` for other tools
 
 ### Fixed
 

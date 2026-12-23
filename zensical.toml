@@ -19,6 +19,7 @@ nav = [
     { "Read the status" = "status.md" },
     { "Folders of checkouts" = "workspaces.md" },
     { "Sweep up branches" = "groom.md" },
+    { "What's ignored, and why" = "ignored.md" },
   ] },
   { "About a project" = [
     { "Is it alive?" = "health.md" },
