@@ -6,8 +6,10 @@ for usage and the [changelog](../CHANGELOG.md) for release history.
 ## Follow a command
 
 Start at `main()` in `src/mgit/cli.py`. `normalized_cli_args()` inserts `status` for a bare `mgit` or a
-folder, and `get` for `clone <link>`. Top-level `CliCommand` subclasses are listed in `COMMANDS`, in the
-order the help shows them. Groups own their subcommands. See [reports](./report.md) for an example.
+folder. Top-level `CliCommand` subclasses are listed in `COMMAND_CATEGORIES`, by what one uses them for,
+the most used first. `mgit commands` and `mgit --help` show these categories, and the
+[guide](../guide/commands.md) has the same ones. What a command accepts (one checkout only, say) isn't a
+category: its arguments tell. Groups own their subcommands. See [reports](./report.md) for an example.
 
 `FolderTargetCommand` asks `find_target()` for one checkout or a workspace. The common path
 runs `act()` before showing status. Commands with different output override `run_single()`
@@ -36,11 +38,11 @@ people  forge    │         │
 
 - **Presentation** — `cli.py` parses and orchestrates. `render.py` owns Rich, terminal safety,
   colors and layout. See [output](./output.md).
-- **Features** — [clone and info](./clone.md), [audit and repair](./audit.md),
+- **Features** — [clone and info](./clone.md), [audit and origin fixes](./audit.md),
   [ignored files](./ignored.md), [health](./health.md) (including the GitHub client in
   `forge.py`) and [contributors](./contributors.md) with [identity rules](./who-is-who.md).
 - **Checkouts** — the [object model](./model.md), [Git reads](./git-reads.md),
-  [pull and groom](./safety.md), [tune](./tune.md) and [parallelism](./speed.md).
+  [pull and groom](./safety.md), [Git speed-ups](./tune.md) and [parallelism](./speed.md).
 - **Configuration** — [config](./config.md) sits below the model because workspace discovery
   uses the same layouts as cloning.
 - **Git** — [running Git](./running-git.md) covers prompts, errors, interruption and tracing.
@@ -48,7 +50,7 @@ people  forge    │         │
 
 ## Decisions
 
-- **mgit never changes what Git does.** See [tune](./tune.md) before writing to a checkout.
+- **mgit never changes what Git does.** See [speeding up Git](./tune.md) before writing to a checkout.
 - It runs plain `git` commands, with no Git library (GitPython, pygit2).
 - It caches nothing Git says between runs, only answers from GitHub and
   [placeholder commands](./config.md#placeholders).

@@ -93,10 +93,10 @@ class Style:
     behind = "turquoise4"  # Upstream commits not here, or the upstream gone: remote state, like a pushed branch
     note = "dim"
     title = "dim underline"  # `mgit report`: a column's title
-    tunable_symbol = "⎈"  # git would be faster in this checkout after `mgit tune`
+    tunable_symbol = "⎈"  # git would be faster in this checkout after `mgit upkeep speed-up`
     tunable = "dim"  # Nice to have, never urgent
-    tuned = "bold green"  # `mgit tune`: what a speed-up became, `on`
-    untuned = "dark_orange"  # `mgit tune`: a speed-up that can't be used here, `off`
+    tuned = "bold green"  # `mgit upkeep speed-up`: what a speed-up became, `on`
+    untuned = "dark_orange"  # `mgit upkeep speed-up`: a speed-up that can't be used here, `off`
     problem = "red"
     log_levels: ClassVar[dict[int, str]] = {logging.DEBUG: "dim", logging.WARNING: "dark_orange", logging.ERROR: "red"}
     severities: ClassVar[dict[str, str]] = {"problem": "red", "manual": "dark_orange", "fixable": "yellow", "ok": "green"}
@@ -158,7 +158,7 @@ class Style:
             (changes, "files added, modified, renamed, deleted, untracked, conflicted"),
             (stages, "per file: staged, partially staged, not staged"),
             (Text("@abc1234"), "detached HEAD, at that commit"),
-            (Text(cls.tunable_symbol, style=cls.tunable), "git would be faster after `mgit tune` (-v says why)"),
+            (Text(cls.tunable_symbol, style=cls.tunable), "git would be faster after `mgit upkeep speed-up` (-v says why)"),
             (Text("4w", style=cls.older_age), fetch_age),
             (Text(branch, style=cls.current), "current branch is underlined"),
         ]
@@ -363,7 +363,7 @@ class StatusLine:
 
     @property
     def tunable(self) -> Text:
-        """`⎈` when `mgit tune` would make git faster here"""
+        """`⎈` when `mgit upkeep speed-up` would make git faster here"""
         return Text(Style.tunable_symbol, style=Style.tunable) if self.snapshot.tuning.steps else Text()
 
     @property
@@ -575,7 +575,7 @@ class WorkspaceProgress:
 
 
 class AuditProgress:
-    """`mgit clone audit` (and `repair`) while checkouts are judged: how many are done, the verdicts so far, and what is
+    """`mgit upkeep audit-clones` (and `fix-origin`) while checkouts are judged: how many are done, the verdicts so far, and what is
     being done for the ones in flight (an origin to read, a placeholder command, a rename to check over the network)
     """
 
@@ -854,40 +854,42 @@ class CommandRecap:
     def __init__(self, global_flags: argparse.ArgumentParser, with_summaries: bool = False):
         self.global_flags = global_flags
         self.with_summaries = with_summaries
-        self.sections: list[list[tuple[Text, Text, Text, Text]]] = [[]]  # Rows: shortest way to type it, name, arguments, summary
+        # Titles, and their rows: shortest way to type it, name, arguments, summary
+        self.sections: list[tuple[str, list[tuple[Text, Text, Text, Text]]]] = []
 
-    def start_section(self):
-        """What's added next is set apart by an empty line"""
-        if self.sections[-1]:
-            self.sections.append([])
+    def start_section(self, title: str):
+        """What's added next goes under `title`"""
+        self.sections.append((title, []))
 
     def add(self, name: str, shortest: str, parser: argparse.ArgumentParser, summary: str, default: bool = False):
-        """`default`: the last word of `name` can be left out, `clone [get]`"""
+        """`default`: `name` can be left out, `[status]`"""
         *group, last = name.split()
         full = Text(" ").join([*(Text(word, style=Style.command) for word in group), self.word(Text(last, style=Style.command), default)])
         short = Text("" if shortest == name else shortest, style=Style.short_command)
-        self.sections[-1].append((short, full, self.accepted(parser), Text(summary, style=Style.note)))
+        self.sections[-1][1].append((short, full, self.accepted(parser), Text(summary, style=Style.note)))
 
     def parts(self) -> Group:
         """The flags any command takes, then the commands"""
         flags = Table.grid(padding=(0, 1))
         flags.add_column(no_wrap=True)
         flags.add_row(Text("global flags:", style=Style.note), self.accepted(self.global_flags))
-        width = max(name.cell_len for rows in self.sections for _, name, _, _ in rows)
-        table = Table.grid(padding=(0, 2))
-        table.add_column(no_wrap=True)
-        for rows in self.sections:
-            if rows and table.row_count:
-                table.add_row()
-
-            for short, name, accepted, summary in rows:
+        rows = [row for _, section in self.sections for row in section]
+        short_width = max(short.cell_len for short, _, _, _ in rows)
+        name_width = max(name.cell_len for _, name, _, _ in rows)
+        parts: list[RenderableType] = [flags]
+        for title, section in self.sections:
+            table = Table.grid(padding=(0, 2))  # One per section: titles don't widen the first column
+            table.add_column(no_wrap=True, min_width=short_width)
+            for short, name, accepted, summary in section:
                 line = Table.grid(padding=(0, 2))
-                line.add_column(no_wrap=True, min_width=width)
+                line.add_column(no_wrap=True, min_width=name_width)
                 line.add_column()  # Wraps in its column when the terminal is narrow
                 line.add_row(name, accepted)
                 table.add_row(short, Group(line, summary) if self.with_summaries else line)  # The summary starts under the name
 
-        return Group(flags, "", table)
+            parts += ["", Text(f"⋯⋯⋯ {title} ⋯⋯⋯", style=Style.note), table]
+
+        return Group(*parts)
 
     @staticmethod
     def word(text: Text, optional: bool) -> Text:
@@ -946,13 +948,13 @@ class CommandRecap:
 
 
 def tune_hint(name: str, tuning: Tuning) -> Text:
-    """`-v`, for a checkout showing `⎈`: what `mgit tune` would add, and why"""
-    text = Text(f"{Style.tunable_symbol} ", style=Style.tunable).append("mgit tune", style=Style.git_command)
+    """`-v`, for a checkout showing `⎈`: what `mgit upkeep speed-up` would add, and why"""
+    text = Text(f"{Style.tunable_symbol} ", style=Style.tunable).append("mgit upkeep speed-up", style=Style.git_command)
     return text.append(f" would help {name}: ").append(", ".join(tuning.reasons), style=Style.note)
 
 
 def tune_command(call: TuneCall, indent: str = "") -> Text:
-    """`$ git pack-refs --all`: a git command `mgit tune` runs, shown before it runs (it can take seconds)"""
+    """`$ git pack-refs --all`: a git command `mgit upkeep speed-up` runs, shown before it runs (it can take seconds)"""
     subcommand, *args = call.args
     text = Text(indent).append("$ git ", style=Style.note).append(subcommand, style=Style.git_command)
     return text.append("".join(f" {arg}" for arg in args))
@@ -985,15 +987,15 @@ def tune_outcome(call: TuneCall, tuning: Tuning, indent: str = "") -> list[Text]
 
 
 def nothing_to_tune(checkouts: int | None = None) -> Text:
-    """`nothing to tune` for one checkout; on a workspace, how many had nothing, listed no further: they were looked at"""
+    """`nothing to speed up` for one checkout; on a workspace, how many had nothing, listed no further: they were looked at"""
     if checkouts is None:
-        return Text("nothing to tune", style=Style.note)
+        return Text("nothing to speed up", style=Style.note)
 
-    return Text(f"{checkouts:,} checkout{'' if checkouts == 1 else 's'} had nothing to tune", style=Style.note)
+    return Text(f"{checkouts:,} checkout{'' if checkouts == 1 else 's'} had nothing to speed up", style=Style.note)
 
 
 def tune_report(name: str, tuning: Tuning, calls: list[TuneCall]) -> Group:
-    """One checkout of a workspace `mgit tune` with something to tune: its name, then each git command run and its outcome"""
+    """One checkout of a workspace `mgit upkeep speed-up` with something to speed up: its name, then each git command run and its outcome"""
     lines: list[RenderableType] = [Text(f"{name}:", style=Style.heading)]
     for call in calls:
         lines.append(tune_command(call, indent="  "))
@@ -1417,7 +1419,7 @@ class IgnoredReport:
 
 
 def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False) -> Group:
-    """`mgit clone get`, laid out as `mgit info`: the folder's state says what came of it (`run`: the clone, when it ran),
+    """`mgit clone`, laid out as `mgit info`: the folder's state says what came of it (`run`: the clone, when it ran),
     the git commands a clone would run (`dry_run`), or git's whole message when the clone failed, come last
     """
     after: list[Text] = []
@@ -1475,7 +1477,7 @@ def clone_details(
     config: MgitConfig | None = None,
 ) -> Group:
     """`mgit info`: the folder first (ready to `cd` into, its state only when not cloned, or `state`), the clone URL (a
-    link to follow), then the details: what `mgit clone audit` makes of `checkout`, the declared placeholder's value,
+    link to follow), then the details: what `mgit upkeep audit-clones` makes of `checkout`, the declared placeholder's value,
     the rule, the repo, the files of `config` when it includes others; `after` last
     """
     there = checkout is not None and checkout.path == target.folder  # The checkout `info` was pointed at is in its place
@@ -1686,9 +1688,9 @@ def audit_name(audit: FolderAudit, entry: AuditEntry) -> str:
 
 
 def repair_lines(repair: OriginRepair, name: str, width: int, problem: str | None, dry_run: bool) -> list[Text]:
-    """`mgit clone repair`: the git commands run (or to run) for a checkout, with the URL each replaced, or why not"""
+    """`mgit upkeep fix-origin`: the git commands run (or to run) for a checkout, with the URL each replaced, or why not"""
     if problem:
-        return [Text(f"{name:<{width}}  ").append(f"not repaired: {problem}", style=Style.problem)]
+        return [Text(f"{name:<{width}}  ").append(f"not fixed: {problem}", style=Style.problem)]
 
     lines: list[Text] = []
     for args in repair.commands:
@@ -1701,27 +1703,27 @@ def repair_lines(repair: OriginRepair, name: str, width: int, problem: str | Non
 
 
 def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool) -> Text:
-    """`7 repaired, 1 not repaired; left as is: 1 misplaced`: what `repair` did, and what it can't do"""
+    """`7 fixed, 1 not fixed; left as is: 1 misplaced`: what `fix-origin` did, and what it can't do"""
     text = Text()
     if not repaired and not failed:
-        text.append("nothing to repair", style=Style.note)
+        text.append("nothing to fix", style=Style.note)
 
     if repaired:
-        text.append(f"{repaired} {'to repair' if dry_run else 'repaired'}", style=Style.severities["ok"])
+        text.append(f"{repaired} {'to fix' if dry_run else 'fixed'}", style=Style.severities["ok"])
 
     if failed:
-        text.append(", " if text else "").append(f"{failed} not repaired", style=Style.problem)
+        text.append(", " if text else "").append(f"{failed} not fixed", style=Style.problem)
 
     left = Counter(entry.verdict for entry in audit.entries if entry.verdict not in (Verdict.OK, Verdict.NOT_CANONICAL))
     if left:
         counts = ", ".join(f"{count} {verdict.label if count == 1 else verdict.plural}" for verdict, count in left.items())
-        text.append(f"; left as is: {counts} (see `mgit clone audit --list`)", style=Style.note)
+        text.append(f"; left as is: {counts} (see `mgit upkeep audit-clones --list`)", style=Style.note)
 
     return text
 
 
 def clone_audit(audit: FolderAudit, listed: bool) -> Group:
-    """`mgit clone audit`: counts, the rules audited, then a line per verdict with sample names (each entry with `--list`)"""
+    """`mgit upkeep audit-clones`: counts, the rules audited, then a line per verdict with sample names (each entry with `--list`)"""
     head = Text(short_path(audit.target), style=Style.heading)
     lines = [head, *(Text(f"  rule {rule!r}", style=Style.note) for rule in audit.rules)]
     if not audit.folder.is_dir():

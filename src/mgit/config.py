@@ -178,7 +178,7 @@ class PlaceholderCache:
         self.command = command
         self.path = cache_path("placeholders", f"{name}.json")
         self._values: dict[str, list[str]] | None = None
-        self._lock = threading.Lock()  # `mgit clone audit` asks from worker threads
+        self._lock = threading.Lock()  # `mgit upkeep audit-clones` asks from worker threads
 
     def __repr__(self):
         return f"PlaceholderCache({short_path(self.path)})"
@@ -236,7 +236,7 @@ class Placeholder:
         self._answers: dict[Repo, tuple[list[str], str | None]] = {}  # This run's (values, note): it runs once per repo
         self._worked = False  # It ran fine at least once
         self._broken: str | None = None  # Why it's not run anymore
-        self._lock = threading.Lock()  # `mgit clone audit` asks from worker threads
+        self._lock = threading.Lock()  # `mgit upkeep audit-clones` asks from worker threads
 
     @classmethod
     def from_config(cls, name: str, table: ConfigTable) -> Placeholder:
@@ -502,7 +502,7 @@ class CloneRule:
 
     def known_values(self) -> list[str]:
         """Values the declared placeholder can be, longest first: the folders already in `folder_root()`, checkouts aside
-        Read once per run: `mgit clone audit` asks for each checkout.
+        Read once per run: `mgit upkeep audit-clones` asks for each checkout.
         """
         if self._known is None:
             known = []  # Assigned once complete: worker threads may be reading it

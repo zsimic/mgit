@@ -58,7 +58,8 @@ A remote deletion can succeed even if Git then refuses the local one. The result
 - `mgit pull` (`p`) fast-forwards the current branch only. It requires a live upstream, no local
     commits ahead, a clean checkout (including untracked files) and no merge, rebase, cherry-pick
     or revert in progress.
-- `mgit main` (`m`) switches one checkout to its default branch. It doesn't pull.
+- `mgit main` (`m`) switches one checkout to its default branch,
+    [whatever its name](commands.md#why-mgit-main). It doesn't pull.
 
 If you're already on the default branch, `groom` also tries a pull when those checks pass.
 In this case, a skipped or failed pull can still leave branches eligible for deletion.

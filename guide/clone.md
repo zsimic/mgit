@@ -43,8 +43,7 @@ A short name describes a folder under your clone rules. With the rule above, aft
 `mgit info` checks its location and `origin`.
 
 If there's no local match, mgit can try possible repos with `git ls-remote`, even for `info`
-or `clone -n`. Give the full link if several repos match. Use `mgit clone get audit` for a
-short name like `audit` that doubles as a subcommand.
+or `clone -n`. Give the full link if several repos match.
 
 ## `cd` there in one go
 

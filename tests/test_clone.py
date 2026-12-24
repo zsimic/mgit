@@ -159,7 +159,7 @@ def test_info(cli, monkeypatch):
     assert shown(cli, "github.example.com/acme/solo")["group"].startswith("web-ui  from command: ")
     assert shown(cli, "github.example.com/acme/algo")["group"].endswith(" {path}, picked arbitrarily among web, web-ui")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")  # The clone fails at once: no network
-    cli.run("clone", "get", "github.example.com/acme/algo")
+    cli.run("clone", "github.example.com/acme/algo")
     assert "WARNING git.example.com/acme/algo: group web from command, picked arbitrarily among web, web-ui" in cli.logged.stderr
     assert "projects/web/algo  not cloned: transport 'https' not allowed" in cli.logged.stdout
     Path("projects/web-ui/algo").mkdir()  # Already there (a folder, not yet a checkout here): that one, every time
@@ -220,7 +220,7 @@ def test_info_folder_state(cli, git):
     repo = git.init("src/psf/requests")
     repo.remote("add", "origin", "git@github.com:PSF/requests.git")  # Same repo: another form of URL, case aside
     assert shown(cli, "https://github.com/psf/requests")["folder"] == "<root>/src/psf/requests"  # Cloned: nothing more
-    cli.run("clone", "https://github.com/psf/requests/issues/1")  # `get`, the default subcommand
+    cli.run("clone", "https://github.com/psf/requests/issues/1")
     assert cli.succeeded
     assert "src/psf/requests  already cloned\nhttps://github.com/psf/requests.git\n" in cli.logged.stdout
 
@@ -320,7 +320,7 @@ def test_info_errors(cli, config, monkeypatch):
 
 
 @pytest.mark.usefixtures("config")
-def test_clone_audit(cli, git, monkeypatch):
+def test_audit_clones(cli, git, monkeypatch):
     for path, url in (
         ("projects/web/kit", "https://git.example.com/acme/web-kit.git"),
         ("projects/web/ui-kit", "https://git.example.com/acme/web-ui-kit.git"),
@@ -336,7 +336,7 @@ def test_clone_audit(cli, git, monkeypatch):
     Path("projects/web/ui-kit/wip.txt").write_text("")  # Work that would be lost, were it cloned again in its place
     Path("projects/notes.txt").write_text("")
     Path("projects/web/stray").mkdir()
-    cli.run("clone", "audit", "projects")
+    cli.run("upkeep", "audit-clones", "projects")
     assert cli.failed
     lines = [line.rstrip() for line in cli.logged.stdout.replace(str(Path.cwd()), "<root>").splitlines()]
     assert lines == [
@@ -354,13 +354,13 @@ def test_clone_audit(cli, git, monkeypatch):
         "  origin not canonical    2  web/kit-copy, web/kit2",
     ]
 
-    cli.run("clone", "audit", "--list", "projects")  # What the command said is cached
+    cli.run("upkeep", "audit-clones", "--list", "projects")  # What the command said is cached
     stdout = cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert "acme/zz-tool    misplaced -> <root>/projects/zz/tool (group zz from command), nothing local" in stdout
     assert "web/ui-kit      misplaced -> <root>/projects/web-ui/kit (group web-ui from folder), local work: 1 uncommitted" in stdout
 
     lines = [line.rstrip() for line in shown_raw(cli, "projects/web/ui-kit").replace(str(Path.cwd()), "<root>").splitlines()]
-    assert lines[:3] == [  # A checkout: where it should be, and what `audit` makes of it
+    assert lines[:3] == [  # A checkout: where it should be, and what `audit-clones` makes of it
         "<root>/projects/web-ui/kit  not cloned",
         "https://git.example.com/acme/web-ui-kit.git",
         "  checkout  <root>/projects/web/ui-kit  misplaced, local work: 1 uncommitted change",
@@ -386,7 +386,7 @@ def test_clone_audit(cli, git, monkeypatch):
     assert "web/kit-copy    duplicate of web/kit, nothing local: safe to remove, origin not canonical" in stdout
 
     Path("group.sh").write_text("#!/bin/sh\necho oops >&2; exit 3\n")  # Failing every time (offline, say): not run anymore
-    cli.run("clone", "audit", "projects")
+    cli.run("upkeep", "audit-clones", "projects")
     assert "[placeholders.group] command failed the first 3 times, last: oops: not running it anymore" in cli.logged.stderr
     assert cli.logged.stderr.count("not running it anymore") == 1
     assert "  misplaced               2  acme/zz-tool, web/ui-kit\n" in cli.logged.stdout  # Cache and folders still used
@@ -398,24 +398,24 @@ def test_clone_audit(cli, git, monkeypatch):
     git.run_git_command("-C", "projects/web/oldie", "worktree", "add", "-q", "../oldie-wt")
     assert "misplaced, local work: 1 stash, 1 unpushed commit, 1 other worktree" in shown_raw(cli, "projects/web/oldie")
     git.init("projects/web/fork").remote("add", "origin", "https://git.example.com/acme/web-fork.git")  # Same first commit
-    cli.run("clone", "audit", "projects")
+    cli.run("upkeep", "audit-clones", "projects")
     assert "  same history            2  web/fork, web/oldie\n" in cli.logged.stdout  # Its worktree isn't a duplicate
-    cli.run("clone", "audit", "--list", "projects")
+    cli.run("upkeep", "audit-clones", "--list", "projects")
     assert "web/fork        ok, same history as web/oldie\n" in cli.logged.stdout
 
-    cli.run("clone", "audit", "github")  # A rule's folder, not created yet
+    cli.run("upkeep", "audit-clones", "github")  # A rule's folder, not created yet
     assert "github  not there yet" in cli.logged
 
     monkeypatch.chdir("projects")  # The current folder by default
-    cli.run("clone", "audit")
+    cli.run("upkeep", "audit-clones")
     assert "/projects  " in cli.logged.stdout.splitlines()[0]
     assert "github" not in cli.logged.stdout
-    cli.run("clone", "audit", "--all")  # Every folder of the rules, wherever we are
+    cli.run("upkeep", "audit-clones", "--all")  # Every folder of the rules, wherever we are
     assert "/projects  " in cli.logged.stdout
     assert "github  not there yet" in cli.logged.stdout
     monkeypatch.chdir(root)
 
-    cli.run("clone", "audit", "elsewhere")
+    cli.run("upkeep", "audit-clones", "elsewhere")
     assert cli.failed
     assert "places checkouts in" in cli.logged
 
@@ -607,7 +607,7 @@ command = "'{root}/kind.sh' {{path}}"
 @pytest.mark.usefixtures("config")
 def test_clone_get(cli, git, monkeypatch):
     local_ssh(monkeypatch, git, "acme/tool")
-    cli.run("clone", "-n", "local.example.com/acme/tool")  # `get`'s option, before the link: shows what a clone would run
+    cli.run("clone", "-n", "local.example.com/acme/tool")  # Shows what a clone would run
     assert cli.succeeded
     stdout = cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert stdout.startswith("<root>/local/tool  would be cloned\nlocal.example.com:acme/tool.git\n")  # Laid out as `info`
@@ -636,7 +636,7 @@ def test_clone_get(cli, git, monkeypatch):
     origin = Git(Path("local/tool"))
     assert origin.output("remote", "get-url", "origin") == "local.example.com:acme/tool.git"
     assert origin.output("remote", "get-url", "--push", "origin") == "local.example.com:push/acme/tool.git"  # As declared
-    cli.run("clone", "audit", "local")
+    cli.run("upkeep", "audit-clones", "local")
     assert cli.succeeded  # In its place, through its canonical URLs
 
     cli.run("clone", "local.example.com/acme/tool")
@@ -662,7 +662,7 @@ def test_clone_get(cli, git, monkeypatch):
 
 
 @pytest.mark.usefixtures("config")
-def test_clone_repair(cli, git, monkeypatch):
+def test_fix_origin(cli, git, monkeypatch):
     local_ssh(monkeypatch, git, "acme/tool", "acme/kit")
     tool = git.init("local/tool", include_readme=False)
     tool.remote("add", "origin", "https://local.example.com/acme/tool.git")
@@ -675,7 +675,7 @@ def test_clone_repair(cli, git, monkeypatch):
     Path("remotes/oldie/other.git").symlink_to(Path("remotes/acme/kit.git").absolute())  # Renamed to some other name
     git.init("local/other", include_readme=False).remote("add", "origin", "local.example.com:oldie/other.git")
     git.init("local/lost", include_readme=False).remote("add", "origin", "local.example.com:oldie/lost.git")
-    cli.run("clone", "audit", "--list", "local")
+    cli.run("upkeep", "audit-clones", "--list", "local")
     assert "lost   origin matches no rule local.example.com/oldie/lost (doesn't answer), nothing local: safe to remove" in cli.logged
     assert "other  origin matches no rule local.example.com/oldie/other (still answers, under a name its folder doesn't give)" in cli.logged
     assert "tool   origin not canonical https://local.example.com/acme/tool.git push https://local.example.com/acme/tool.git" in cli.logged
@@ -684,30 +684,30 @@ def test_clone_repair(cli, git, monkeypatch):
     assert cli.failed
     assert "local.example.com:oldie/lost.git  doesn't answer\n" in cli.logged.stdout
 
-    cli.run("clone", "repair", "--dry-run", "local")
+    cli.run("upkeep", "fix-origin", "--dry-run", "local")
     assert cli.succeeded
     assert "set-url --push origin local.example.com:push/acme/tool.git  was https://local.example.com/acme/tool.git" in cli.logged
-    assert "3 to repair" in cli.logged
+    assert "3 to fix" in cli.logged
     assert tool.remote("get-url", "origin") == "https://local.example.com/acme/tool.git"  # Nothing changed
 
-    cli.run("clone", "repair", "local")
+    cli.run("upkeep", "fix-origin", "local")
     assert cli.failed
-    assert "gone  not repaired: local.example.com:acme/gone.git doesn't answer" in cli.logged
-    assert "2 repaired, 1 not repaired" in cli.logged
+    assert "gone  not fixed: local.example.com:acme/gone.git doesn't answer" in cli.logged
+    assert "2 fixed, 1 not fixed" in cli.logged
     assert tool.remote("get-url", "origin") == "local.example.com:acme/tool.git"
     assert tool.remote("get-url", "--push", "origin") == "local.example.com:push/acme/tool.git"
     assert kit.remote("get-url", "origin") == "local.example.com:acme/kit.git"
     assert git.run_git_command("-C", "local/gone", "remote", "get-url", "origin") == "https://local.example.com/acme/gone"
 
-    cli.run("clone", "repair", "local/tool")
+    cli.run("upkeep", "fix-origin", "local/tool")
     assert cli.succeeded
-    assert "nothing to repair" in cli.logged
+    assert "nothing to fix" in cli.logged
 
     tool.remote("set-url", "origin", "https://local.example.com/acme/tool.git")
     monkeypatch.chdir("local/tool/.git")  # The checkout we're in by default, not those next to it
-    cli.run("clone", "repair")
+    cli.run("upkeep", "fix-origin")
     assert cli.succeeded
-    assert "1 repaired" in cli.logged
+    assert "1 fixed" in cli.logged
     assert "gone" not in cli.logged
 
 
@@ -717,14 +717,14 @@ def test_origin_past_a_rule(cli, git, monkeypatch):
     local_ssh(monkeypatch, git, "acme/kit", "acme/kit/nested")
     nested = git.init("local/nested", include_readme=False)
     nested.remote("add", "origin", "local.example.com:acme/kit/nested.git")
-    cli.run("clone", "audit", "--list", "local")
+    cli.run("upkeep", "audit-clones", "--list", "local")
     assert cli.failed
     assert "nested  origin matches no rule local.example.com/acme/kit/nested" in cli.logged
 
-    cli.run("clone", "repair", "--dry-run", "local")
-    assert "nothing to repair" in cli.logged
-    cli.run("clone", "repair", "local")
-    assert "nothing to repair" in cli.logged
+    cli.run("upkeep", "fix-origin", "--dry-run", "local")
+    assert "nothing to fix" in cli.logged
+    cli.run("upkeep", "fix-origin", "local")
+    assert "nothing to fix" in cli.logged
     assert nested.remote("get-url", "origin") == "local.example.com:acme/kit/nested.git"
 
     cli.run("clone", "nested")  # A short name finding that checkout: not `acme/kit` either

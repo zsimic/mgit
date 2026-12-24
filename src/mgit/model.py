@@ -795,7 +795,7 @@ class TuneStep(enum.Enum):
 
 
 class TuneAction(enum.Enum):
-    """What one git command run by `mgit tune` does, and its arguments (the probe's are `TunePlan.probe`)"""
+    """What one git command run by `mgit upkeep speed-up` does, and its arguments (the probe's are `TunePlan.probe`)"""
 
     PACK_REFS = ("pack-refs", "--all")
     WRITE_GRAPH = ("commit-graph", "write", "--reachable")
@@ -1467,7 +1467,7 @@ class GroomPlan:
 
 
 class TuneCall:
-    """One git command `mgit tune` runs in a checkout, and its outcome once `run()`"""
+    """One git command `mgit upkeep speed-up` runs in a checkout, and its outcome once `run()`"""
 
     def __init__(self, checkout: Checkout, action: TuneAction, args: tuple[str, ...]):
         self.checkout = checkout
@@ -1494,7 +1494,7 @@ class TuneCall:
 
 
 class TunePlan:
-    """`mgit tune` on one checkout: the git commands adding the speed-ups git would use (see docs/tune.md)"""
+    """`mgit upkeep speed-up` on one checkout: the git commands adding the speed-ups git would use (see docs/tune.md)"""
 
     # git checks that it can trust folder mtimes, which the untracked cache relies on (not on some network drives): ~6 s
     probe = ("update-index", "--test-untracked-cache")

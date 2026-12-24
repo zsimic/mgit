@@ -10,6 +10,7 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -178,19 +179,6 @@ class CommandGroup(CliCommand, ABC):
     """A command made of subcommands, `mgit <group> <subcommand> ...`: parsing yields the subcommand, never the group"""
 
     subcommands: tuple[type[CliCommand], ...] = ()  # `from_namespace()` and `run()` stay abstract: never instantiated
-    default_subcommand: type[CliCommand] | None = None  # Run when the first argument isn't a subcommand: `mgit clone <link>`
-
-    @classmethod
-    def normalized_args(cls, args: list[str]) -> list[str]:
-        """`args` after the group's name, with the default subcommand inserted before the first one that isn't a subcommand
-        Options before it go after it (`mgit clone -n <link>`): its parser takes them, global ones included.
-        """
-        options, rest = split_global_args(args)
-        tokens = {sub.command_name() for sub in cls.subcommands} | {sub.short_name for sub in cls.subcommands if sub.short_name}
-        if cls.default_subcommand and rest and rest[0] not in tokens:
-            return [cls.default_subcommand.command_name(), *options, *rest]
-
-        return options + rest
 
 
 class StatusCommand(FolderTargetCommand):
@@ -222,7 +210,7 @@ class PullCommand(FolderTargetCommand):
 
 
 class MainCommand(FolderTargetCommand):
-    """Checkout the default branch."""
+    """Checkout the default branch, whatever its name (`main`, `master`...)."""
 
     short_name = "m"
     single_only = True
@@ -242,27 +230,8 @@ class BranchesCommand(FolderTargetCommand):
 
     short_name = "b"
 
-    def __init__(self, folder: Path | None, with_legend=False):
-        super().__init__(folder)
-        self.with_legend = with_legend
-
-    @classmethod
-    def add_arguments(cls, parser: argparse.ArgumentParser):
-        parser.add_argument("-l", "--legend", action="store_true", help="Show symbol legend below the branch list.")
-        super().add_arguments(parser)
-
-    @classmethod
-    def from_namespace(cls, namespace: argparse.Namespace) -> FolderTargetCommand:
-        return cls(folder=namespace.folder, with_legend=namespace.legend)
-
-    def print_legend(self, console: Console):
-        if self.with_legend:
-            console.print()
-            console.print(render.Style.legend())
-
     def run_single(self, console: Console, checkout: Checkout) -> bool:
         console.print(render.branch_table(checkout.snapshot))
-        self.print_legend(console)
         return True
 
     def run_multi(self, console: Console, workspace: Workspace) -> bool:
@@ -277,7 +246,6 @@ class BranchesCommand(FolderTargetCommand):
             else:
                 console.print(table)
 
-        self.print_legend(console)
         return ok
 
 
@@ -385,7 +353,7 @@ class InfoCommand(CliCommand):
                 console.print(render.clone_details(target, config=cloner.config))
                 return not target.problem
 
-        entry = cloner.audit(path).scan().entries[0]  # A checkout: as `mgit clone audit` sees it
+        entry = cloner.audit(path).scan().entries[0]  # A checkout: as `mgit upkeep audit-clones` sees it
         if not entry.placement:
             console.print(render.unplaced_details(entry))
             return False
@@ -394,159 +362,73 @@ class InfoCommand(CliCommand):
         return entry.verdict.severity == "ok"
 
 
-class CloneCommand(CommandGroup, ABC):
-    """Clone repos from pasted links, into the folders the config assigns them."""
+class CloneCommand(CliCommand):
+    """Clone a repo from a pasted link, into the folder the config assigns it, unless already there."""
 
     short_name = "c"
 
-    class LinkCommand(CliCommand, ABC):
-        """A subcommand taking one link"""
+    def __init__(self, link: str, dry_run: bool, print_folder=False):
+        self.link = link
+        self.dry_run = dry_run
+        self.print_folder = print_folder
 
-        def __init__(self, link: str):
-            self.link = link
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser):
+        what = "A link (web page, clone URL, code search result...), or a short name (`requests`)"
+        parser.add_argument("link", metavar="REPO", help=what)
+        parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
+        what = "Only print the folder (absolute), once cloned or already there, for a shell function to `cd` into."
+        parser.add_argument("--print-folder", action="store_true", help=what)
 
-        @classmethod
-        def add_arguments(cls, parser: argparse.ArgumentParser):
-            what = "A link (web page, clone URL, code search result...), or a short name (`requests`)"
-            parser.add_argument("link", metavar="REPO", help=what)
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand:
+        return cls(namespace.link, namespace.dry_run, namespace.print_folder)
 
-        @classmethod
-        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.LinkCommand:
-            return cls(namespace.link)
-
-    class GetCommand(LinkCommand):
-        """Clone a repo, unless already there."""
-
-        def __init__(self, link: str, dry_run: bool, print_folder=False):
-            super().__init__(link)
-            self.dry_run = dry_run
-            self.print_folder = print_folder
-
-        @classmethod
-        def add_arguments(cls, parser: argparse.ArgumentParser):
-            super().add_arguments(parser)
-            parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
-            what = "Only print the folder (absolute), once cloned or already there, for a shell function to `cd` into."
-            parser.add_argument("--print-folder", action="store_true", help=what)
-
-        @classmethod
-        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.GetCommand:
-            return cls(namespace.link, namespace.dry_run, namespace.print_folder)
-
-        def run(self, console: Console) -> bool:
-            target = Cloner(MgitConfig.load(link=self.link)).resolve(self.link)
-            if isinstance(target, CheckoutsFolder):  # Nothing to clone: a folder of checkouts, to go to
-                if self.print_folder:
-                    print(target.folder)  # Plain: no wrapping, no `~`, no color
-
-                else:
-                    console.print(render.checkouts_folder(target))
-
-                return True
-
-            if target.placement.arbitrary_note:
-                LOG.warning("%s: %s", target.repo, target.placement.declared_source)
-
+    def run(self, console: Console) -> bool:
+        target = Cloner(MgitConfig.load(link=self.link)).resolve(self.link)
+        if isinstance(target, CheckoutsFolder):  # Nothing to clone: a folder of checkouts, to go to
             if self.print_folder:
-                self.run_print_folder(target)
-                return True
+                print(target.folder)  # Plain: no wrapping, no `~`, no color
 
-            if target.problem or target.cloned:
-                console.print(render.clone_outcome(target))
-                return not target.problem
+            else:
+                console.print(render.checkouts_folder(target))
 
-            if self.dry_run:
-                console.print(render.clone_outcome(target, dry_run=True))
-                return True
+            return True
 
-            with render.spinner(console, f"cloning {target.url} into {short_path(target.folder)}", live_view(console)):
-                run = target.clone()
+        if target.placement.arbitrary_note:
+            LOG.warning("%s: %s", target.repo, target.placement.declared_source)
 
-            console.print(render.clone_outcome(target, run))
-            return run.ok
+        if self.print_folder:
+            self.run_print_folder(target)
+            return True
 
-        def run_print_folder(self, target: CloneTarget):
-            """`--print-folder`: the folder alone on stdout (where it would go with `-n`), anything else on stderr, a
-            failure an error: `$(mgit clone --print-folder ...)` gives a folder to `cd` into, or nothing
-            """
-            if target.problem:
-                raise MgitError(f"{short_path(target.folder)}  {target.problem}")
+        if target.problem or target.cloned:
+            console.print(render.clone_outcome(target))
+            return not target.problem
 
-            if not (target.cloned or self.dry_run):
-                run = target.clone()
-                if not run.ok:
-                    raise MgitError(f"{short_path(target.folder)}  not cloned: {run.error}\n{run.detail or ''}".strip())
+        if self.dry_run:
+            console.print(render.clone_outcome(target, dry_run=True))
+            return True
 
-            print(target.folder.absolute())  # Plain: no wrapping, no `~`, no color
+        with render.spinner(console, f"cloning {target.url} into {short_path(target.folder)}", live_view(console)):
+            run = target.clone()
 
-    class AuditCommand(CliCommand):
-        """Audit a folder of checkouts against the clone rules."""
+        console.print(render.clone_outcome(target, run))
+        return run.ok
 
-        def __init__(self, folder: Path | None, all_folders: bool, listed: bool):
-            self.folder = folder
-            self.all_folders = all_folders
-            self.listed = listed
+    def run_print_folder(self, target: CloneTarget):
+        """`--print-folder`: the folder alone on stdout (where it would go with `-n`), anything else on stderr, a
+        failure an error: `$(mgit clone --print-folder ...)` gives a folder to `cd` into, or nothing
+        """
+        if target.problem:
+            raise MgitError(f"{short_path(target.folder)}  {target.problem}")
 
-        @classmethod
-        def add_arguments(cls, parser: argparse.ArgumentParser):
-            add_folder_argument(parser, or_all=True)
-            parser.add_argument("--list", action="store_true", dest="listed", help="List each entry that isn't ok.")
+        if not (target.cloned or self.dry_run):
+            run = target.clone()
+            if not run.ok:
+                raise MgitError(f"{short_path(target.folder)}  not cloned: {run.error}\n{run.detail or ''}".strip())
 
-        @classmethod
-        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.AuditCommand:
-            return cls(namespace.folder, namespace.all_folders, namespace.listed)
-
-        def run(self, console: Console) -> bool:
-            ok = True
-            cloner = Cloner(MgitConfig.load())
-            for index, audit in enumerate(cloner.audit_all() if self.all_folders else [cloner.audit(self.folder)]):
-                if index:
-                    console.print()
-
-                with render.AuditProgress(console, audit).shown(live_view(console)):
-                    audit.scan()
-
-                console.print(render.clone_audit(audit, self.listed))
-                ok = ok and all(entry.verdict.severity == "ok" for entry in audit.entries)
-
-            return ok
-
-    class RepairCommand(CliCommand):
-        """Set the `origin` of checkouts to their canonical URLs, after checking each answers."""
-
-        workers = 8  # Checkouts repaired at once: each new URL is checked over the network first
-
-        def __init__(self, folder: Path | None, dry_run: bool):
-            self.folder = folder
-            self.dry_run = dry_run
-
-        @classmethod
-        def add_arguments(cls, parser: argparse.ArgumentParser):
-            add_folder_argument(parser)
-            parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
-
-        @classmethod
-        def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand.RepairCommand:
-            return cls(namespace.folder, namespace.dry_run)
-
-        def run(self, console: Console) -> bool:
-            audit = Cloner(MgitConfig.load()).audit(self.folder)
-            with render.AuditProgress(console, audit).shown(live_view(console)):
-                audit.scan()
-
-            entries = [entry for entry in audit.entries if entry.repair]
-            width = min(max((len(render.audit_name(audit, entry)) for entry in entries), default=0), 40)
-            failed = 0
-            for entry, repair, problem in audit.repaired(self.dry_run, self.workers):
-                failed += bool(problem)
-                for line in render.repair_lines(repair, render.audit_name(audit, entry), width, problem, self.dry_run):
-                    console.print(line)
-
-            console.print(render.repair_summary(audit, len(entries) - failed, failed, self.dry_run))
-            return not failed
-
-    subcommands = (GetCommand, AuditCommand, RepairCommand)
-    default_subcommand = GetCommand
+        print(target.folder.absolute())  # Plain: no wrapping, no `~`, no color
 
 
 class OverviewCommand(CliCommand):
@@ -811,6 +693,125 @@ class ReportCommand(CommandGroup, ABC):
     subcommands = (ContributorsCommand, HealthCommand, IgnoredCommand)
 
 
+class UpkeepCommand(CommandGroup, ABC):
+    """Look after your clones, once in a while: where they are, their `origin`, git's speed."""
+
+    # No short names, for the group nor its subcommands: rare, typed in full
+
+    class AuditClonesCommand(CliCommand):
+        """Audit a folder of checkouts against the clone rules."""
+
+        def __init__(self, folder: Path | None, all_folders: bool, listed: bool):
+            self.folder = folder
+            self.all_folders = all_folders
+            self.listed = listed
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            add_folder_argument(parser, or_all=True)
+            parser.add_argument("--list", action="store_true", dest="listed", help="List each entry that isn't ok.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> UpkeepCommand.AuditClonesCommand:
+            return cls(namespace.folder, namespace.all_folders, namespace.listed)
+
+        def run(self, console: Console) -> bool:
+            ok = True
+            cloner = Cloner(MgitConfig.load())
+            for index, audit in enumerate(cloner.audit_all() if self.all_folders else [cloner.audit(self.folder)]):
+                if index:
+                    console.print()
+
+                with render.AuditProgress(console, audit).shown(live_view(console)):
+                    audit.scan()
+
+                console.print(render.clone_audit(audit, self.listed))
+                ok = ok and all(entry.verdict.severity == "ok" for entry in audit.entries)
+
+            return ok
+
+    class FixOriginCommand(CliCommand):
+        """Set the `origin` of checkouts to their canonical URLs, after checking each answers."""
+
+        workers = 8  # Checkouts fixed at once: each new URL is checked over the network first
+
+        def __init__(self, folder: Path | None, dry_run: bool):
+            self.folder = folder
+            self.dry_run = dry_run
+
+        @classmethod
+        def add_arguments(cls, parser: argparse.ArgumentParser):
+            add_folder_argument(parser)
+            parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
+
+        @classmethod
+        def from_namespace(cls, namespace: argparse.Namespace) -> UpkeepCommand.FixOriginCommand:
+            return cls(namespace.folder, namespace.dry_run)
+
+        def run(self, console: Console) -> bool:
+            audit = Cloner(MgitConfig.load()).audit(self.folder)
+            with render.AuditProgress(console, audit).shown(live_view(console)):
+                audit.scan()
+
+            entries = [entry for entry in audit.entries if entry.repair]
+            width = min(max((len(render.audit_name(audit, entry)) for entry in entries), default=0), 40)
+            failed = 0
+            for entry, repair, problem in audit.repaired(self.dry_run, self.workers):
+                failed += bool(problem)
+                for line in render.repair_lines(repair, render.audit_name(audit, entry), width, problem, self.dry_run):
+                    console.print(line)
+
+            console.print(render.repair_summary(audit, len(entries) - failed, failed, self.dry_run))
+            return not failed
+
+    class SpeedUpCommand(FolderTargetCommand):
+        """Make git faster where it would gain (`⎈`), changing nothing of what it does."""
+
+        # Shows the git commands run and what came of each, rather than the status
+
+        def run_single(self, console: Console, checkout: Checkout) -> bool:
+            plan = TunePlan(checkout)
+            calls: list[TuneCall] = []
+            for call in plan.calls():  # Each command shown before it runs: the untracked cache probe takes ~6 s
+                console.print(render.tune_command(call))
+                call.run()
+                calls.append(call)
+                for line in render.tune_outcome(call, plan.tuning):
+                    console.print(line)
+
+            if not calls:
+                console.print(render.nothing_to_tune())
+
+            return not any(call.failed for call in calls)
+
+        def run_multi(self, console: Console, workspace: Workspace) -> bool:
+            def tune(checkout: Checkout) -> tuple[TunePlan, list[TuneCall]]:
+                plan = TunePlan(checkout)
+                return plan, plan.run()
+
+            ok = True
+            untouched = 0  # Checkouts with nothing to speed up: counted, not listed
+            for checkout, result in zip(workspace.checkouts, workspace.run(tune), strict=True):  # In name order, as each is done
+                if isinstance(result, MgitError):
+                    console.print(Text(f"{checkout.name}: ", style=render.Style.heading).append(result.message, style=render.Style.problem))
+                    ok = False
+
+                elif result[1]:
+                    plan, calls = result
+                    console.print(render.tune_report(checkout.name, plan.tuning, calls))
+                    ok = ok and not any(call.failed for call in calls)
+
+                else:
+                    untouched += 1
+
+            if untouched:
+                console.print(render.nothing_to_tune(untouched))
+
+            return ok
+
+    subcommands = (AuditClonesCommand, FixOriginCommand, SpeedUpCommand)
+
+
 class ConfigCommand(CliCommand):
     """Show the config file, and the files it includes."""
 
@@ -841,52 +842,6 @@ class ConfigCommand(CliCommand):
         return True
 
 
-class TuneCommand(FolderTargetCommand):
-    """Make git faster where it would gain (`⎈`), changing nothing of what it does."""
-
-    # No `short_name`: rare, typed in full. Shows the git commands run and what came of each, rather than the status
-
-    def run_single(self, console: Console, checkout: Checkout) -> bool:
-        plan = TunePlan(checkout)
-        calls: list[TuneCall] = []
-        for call in plan.calls():  # Each command shown before it runs: the untracked cache probe takes ~6 s
-            console.print(render.tune_command(call))
-            call.run()
-            calls.append(call)
-            for line in render.tune_outcome(call, plan.tuning):
-                console.print(line)
-
-        if not calls:
-            console.print(render.nothing_to_tune())
-
-        return not any(call.failed for call in calls)
-
-    def run_multi(self, console: Console, workspace: Workspace) -> bool:
-        def tune(checkout: Checkout) -> tuple[TunePlan, list[TuneCall]]:
-            plan = TunePlan(checkout)
-            return plan, plan.run()
-
-        ok = True
-        untouched = 0  # Checkouts with nothing to tune: counted, not listed
-        for checkout, result in zip(workspace.checkouts, workspace.run(tune), strict=True):  # In name order, as each is done
-            if isinstance(result, MgitError):
-                console.print(Text(f"{checkout.name}: ", style=render.Style.heading).append(result.message, style=render.Style.problem))
-                ok = False
-
-            elif result[1]:
-                plan, calls = result
-                console.print(render.tune_report(checkout.name, plan.tuning, calls))
-                ok = ok and not any(call.failed for call in calls)
-
-            else:
-                untouched += 1
-
-        if untouched:
-            console.print(render.nothing_to_tune(untouched))
-
-        return ok
-
-
 class CommandsCommand(CliCommand):
     """Recap all commands, and what each accepts."""
 
@@ -903,55 +858,52 @@ class CommandsCommand(CliCommand):
 
     def run(self, console: Console) -> bool:
         recap = render.CommandRecap(main_parser(), self.with_summaries)
-        for command in COMMANDS:
-            if issubclass(command, CommandGroup):
-                recap.start_section()
-                for subcommand in command.subcommands:
-                    self.add_to(recap, subcommand, subcommand is command.default_subcommand, command)
+        for category in COMMAND_CATEGORIES:
+            recap.start_section(category.name)
+            for command in category.commands:
+                if issubclass(command, CommandGroup):
+                    for subcommand in command.subcommands:
+                        self.add_to(recap, subcommand, group=command)
 
-                recap.start_section()
-
-            else:
-                self.add_to(recap, command, command is StatusCommand)  # See `normalized_cli_args()`
+                else:
+                    self.add_to(recap, command, command is StatusCommand)  # See `normalized_cli_args()`
 
         console.print(recap.parts())
         return True
 
     @staticmethod
-    def add_to(recap: render.CommandRecap, command: type[CliCommand], default: bool, group: type[CommandGroup] | None = None):
+    def add_to(recap: render.CommandRecap, command: type[CliCommand], default: bool = False, group: type[CommandGroup] | None = None):
         name = command.command_name()
         shortest = command.short_name or name
         if group:
             name = f"{group.command_name()} {name}"
             group_token = group.short_name or group.command_name()
-            shortest = group_token if default else f"{group_token} {shortest}"
+            shortest = f"{group_token} {shortest}"
 
         parser = argparse.ArgumentParser(add_help=False)  # Only the command's own arguments
         command.add_arguments(parser)
         recap.add(name, shortest, parser, command.summary(), default)
 
 
-COMMANDS: tuple[type[CliCommand], ...] = (  # In the order `mgit --help` and `mgit commands` show them, as guide/commands.md does
-    # Day to day
-    StatusCommand,
-    FetchCommand,
-    GroomCommand,
-    BranchesCommand,
-    PendingCommand,
-    # One checkout only
-    MainCommand,
-    ReportCommand,
-    # Find and organize repos
-    CloneCommand,
-    InfoCommand,
-    OverviewCommand,
-    LegendCommand,
-    CommandsCommand,
-    # Occasionally useful
-    PullCommand,
-    ConfigCommand,
-    TuneCommand,
+@dataclass(frozen=True)
+class CommandCategory:
+    """Commands one uses for the same purpose, the most used first"""
+
+    name: str
+    commands: tuple[type[CliCommand], ...]
+
+
+COMMAND_CATEGORIES = (  # In the order `mgit --help` and `mgit commands` show them, as guide/commands.md does
+    CommandCategory(
+        "Day to day",
+        (StatusCommand, FetchCommand, GroomCommand, BranchesCommand, PendingCommand, PullCommand, MainCommand),
+    ),
+    CommandCategory("Find and organize repos", (CloneCommand, InfoCommand, OverviewCommand)),
+    CommandCategory("Insights", (ReportCommand,)),
+    CommandCategory("Occasional upkeep", (UpkeepCommand,)),
+    CommandCategory("About mgit", (ConfigCommand, LegendCommand, CommandsCommand)),
 )
+COMMANDS = tuple(command for category in COMMAND_CATEGORIES for command in category.commands)
 # Two commands with the same name or alias: argparse refuses it, on every run
 COMMAND_BY_TOKEN = {token: command for command in COMMANDS for token in (command.command_name(), command.short_name) if token}
 
@@ -982,6 +934,25 @@ class CommandHelpFormatter(argparse.HelpFormatter):
             return "".join(self._format_action(choice_action) for choice_action in action._get_subactions())
 
         return super()._format_action(action)
+
+
+class MainHelpFormatter(CommandHelpFormatter):
+    """`mgit --help`: commands shown by category"""
+
+    def _format_action(self, action: argparse.Action) -> str:
+        if not isinstance(action, argparse._SubParsersAction):
+            return super()._format_action(action)
+
+        theme = getattr(self, "_theme", None)
+        by_name = {choice.dest: choice for choice in action._get_subactions()}
+        parts = []
+        for category in COMMAND_CATEGORIES:
+            title = f"⋯{category.name}⋯"
+            title = render.ansi(title, render.Style.note) if theme and theme.reset else title
+            parts.append(f"{' ' * self._current_indent}{title}\n")
+            parts.extend(self._format_action(by_name[command.command_name()]) for command in category.commands)
+
+        return "".join(parts)
 
 
 def add_global_arguments(parser: argparse.ArgumentParser, with_defaults: bool):
@@ -1066,9 +1037,6 @@ def normalized_cli_args(args: list[str]) -> list[str]:
         command = COMMAND_BY_TOKEN.get(command_args[0])
         if command:
             command_args[0] = command.command_name()
-            if issubclass(command, CommandGroup):
-                command_args[1:] = command.normalized_args(command_args[1:])
-
         else:
             command_args.insert(0, StatusCommand.command_name())
 
@@ -1142,7 +1110,7 @@ def main_parser() -> argparse.ArgumentParser:
         prog="mgit",
         usage="mgit [GLOBAL_OPTIONS] [COMMAND] [ARGS...]",
         description="Inspect and update git checkouts.",
-        formatter_class=CommandHelpFormatter,
+        formatter_class=MainHelpFormatter,
     )
     add_global_arguments(parser, with_defaults=True)
     parser.add_argument("--version", action="version", version=f"mgit {version('mgit')}")

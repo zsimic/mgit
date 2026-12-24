@@ -1,9 +1,8 @@
 # Clone
 
-See the [guide](../guide/clone.md) for usage and [config](./config.md) for placement.
-In `cli.py`, `clone` defaults to `get` only when given an argument. A short name colliding
-with a subcommand needs `mgit clone get audit`. One link per run keeps an accidental
-`git clone <url> <folder>` invocation an error. See the [stdin proposal](./proposed/clone-many.md).
+See the [guide](../guide/clone.md) for usage and [config](./config.md) for placement. One link per run
+keeps an accidental `git clone <url> <folder>` invocation an error. See the
+[stdin proposal](./proposed/clone-many.md).
 
 The point of rules is per-owner placement. A fixed `<root>/<host>/<path>` layout like
 `ghq get` adds unwanted levels, and cloning into the current directory leaves the user to
@@ -22,7 +21,7 @@ host and a repo path. `CloneTarget._inspect()` compares the **whole** existing o
 blocks cloning.
 
 An `origin` or a short name gives the **whole** repo path, so pass `whole=True` to `place()`: a
-rule matching only its start would name another repo. `repair` once proposed `group/sub` for a
+rule matching only its start would name another repo. `fix-origin` once proposed `group/sub` for a
 GitLab checkout of `group/sub/repo`. Pasted links [still have this gap](./todo.md).
 
 ## Short names

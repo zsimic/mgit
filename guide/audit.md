@@ -1,10 +1,10 @@
 # Tidy up old clones
 
-`mgit clone audit` compares existing checkouts with your [clone rules](config.md).
+`mgit upkeep audit-clones` compares existing checkouts with your [clone rules](config.md).
 It leaves checkouts in place and keeps their URLs unchanged.
 
 ```console
-$ mgit clone audit ~/projects
+$ mgit upkeep audit-clones ~/projects
 ~/projects  5 checkouts, 2 ok
   rule git.example.com/acme/{group}-{name} -> ~/projects/{group}/{name}
   no origin               1  web/none
@@ -34,12 +34,12 @@ Before removing a clone, check for local work. `--list` can flag changes, stashe
 commits and other worktrees. Even `nothing local` excludes ignored files such as `.env` and
 relies on your last fetch for remote branches.
 
-## Repair
+## Fix origins
 
 Preview the proposed URL changes first.
 
 ```sh
-mgit clone repair -n ~/projects
+mgit upkeep fix-origin -n ~/projects
 ```
 
 Check that each new URL names the right repo.
@@ -47,5 +47,5 @@ Check that each new URL names the right repo.
 Audit and preview can contact remotes to infer a rename when the old URL matches no rule.
 Identical refs can also mean a copy.
 
-Run `mgit clone repair ~/projects` to apply the changes. It checks that new URLs answer first.
+Run `mgit upkeep fix-origin ~/projects` to apply the changes. It checks that new URLs answer first.
 It can update `origin` even for misplaced checkouts. It never moves or deletes them.

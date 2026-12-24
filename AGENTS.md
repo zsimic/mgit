@@ -20,9 +20,9 @@ workspace folder, and cleaning up merged branches.
 - Tests are for behavior, and must stay fast: good coverage from few of them, not one per detail. None
   for presentation (colors, spinners, layout) nor for what a library does (`rich`): fixed if it ever
   breaks.
-- `fetch`, `pull`, `groom`, `tune` and `report health` (it fetches) change the checkout they run in
-  (`groom` deletes branches, local and remote): don't point them at real checkouts while experimenting,
-  the tests use temp repos.
+- `fetch`, `pull`, `groom`, `upkeep fix-origin`, `upkeep speed-up` and `report health` (it fetches)
+  change the checkout they run in (`groom` deletes branches, local and remote): don't point them at real
+  checkouts while experimenting, the tests use temp repos.
 - Before adding anything that writes to a checkout, read [`docs/tune.md`](./docs/tune.md): mgit
   never changes what git does.
 - Before working on `mgit clone`, `mgit info` or the config file, read

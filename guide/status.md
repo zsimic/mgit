@@ -16,7 +16,7 @@
 <span class="add">+</span> <span class="mod">Δ</span> <span class="ren">→</span> <span class="del">-</span> <span class="dim">?</span> <b class="del">!</b>   files added, modified, renamed, deleted, untracked, conflicted
 <span class="add">Δ</span> <span class="mod">Δ</span> <span class="del">Δ</span>         per file: staged, partially staged, not staged
 @abc1234      detached HEAD, at that commit
-<span class="dim">⎈</span>             git would be faster after `mgit tune` (-v says why)
+<span class="dim">⎈</span>             git would be faster after `mgit upkeep speed-up` (-v says why)
 <span class="stale">4w</span>            time since the last fetch (orange <span class="stale">past 12h</span>, red <span class="old">past 4w</span>)
 <span class="u">my-branch</span>     current branch is underlined
 </code></pre>
@@ -59,6 +59,6 @@ a minute and unknown ages stay hidden. Use `mgit fetch` to refresh remote inform
 
 ## Speed up Git
 
-`⎈` flags a checkout where `mgit tune` may help. Run `mgit -v` to see why. Depending on the
-checkout, `tune` packs refs, writes a commit-graph or tests the filesystem and sets Git's
+`⎈` flags a checkout where `mgit upkeep speed-up` may help. Run `mgit -v` to see why. Depending on the
+checkout, `speed-up` packs refs, writes a commit-graph or tests the filesystem and sets Git's
 untracked cache on or off. It leaves branch tips alone.

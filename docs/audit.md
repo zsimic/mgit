@@ -1,5 +1,6 @@
-# Audit and repair
+# Audit clones, fix origins
 
+`mgit upkeep audit-clones` and `mgit upkeep fix-origin`.
 Read the [guide](../guide/audit.md) for verdicts and [config](./config.md) for the layout.
 `Cloner.audit()` in `src/mgit/clone.py` scopes a `FolderAudit` to a folder the rules cover, or to
 one checkout in such a folder. `info` uses that last path too. `audit_all()` (`--all`) takes each
@@ -29,13 +30,13 @@ exactly one must serve the same nonempty set of `ls-remote` lines as the old URL
 redirects after a transfer. An identical mirror can look the same. With no unique match the
 verdict remains `origin matches no rule`.
 
-## Repair
+## Fix origin
 
-`repair -n` runs the audit, including rename probes and placeholder commands, then prints
-planned writes. Actual repair checks proposed URLs with `ls-remote <url> HEAD` before writing.
+`fix-origin -n` runs the audit, including rename probes and placeholder commands, then prints
+planned writes. Without `-n`, it checks proposed URLs with `ls-remote <url> HEAD` before writing.
 That only shows a repo is there, not that it's the same one: placement has to
 [match the whole origin](./clone.md#from-a-link-to-a-checkout).
 
 `OriginRepair.commands` sets fetch first, adding a push URL only when needed. Re-reading
 effective URLs catches `insteadOf` surprises. A later error doesn't roll back earlier writes.
-Repair's exit status reflects repair failures, so run audit again to find remaining verdicts.
+Its exit status reflects failed fixes, so run the audit again to find remaining verdicts.

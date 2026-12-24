@@ -59,6 +59,7 @@ def test_command_help(cli):
     assert "Commands:" in cli.logged
     assert "status (s)" in cli.logged
     assert "legend (l)" in cli.logged
+    assert "⋯Day to day⋯\n" in cli.logged.stdout  # By category
 
     cli.run("s --help")
     assert cli.succeeded
@@ -72,24 +73,25 @@ def test_commands(cli):
     assert cli.succeeded
     recap = " ".join(cli.logged.stdout.split())  # However it's aligned and wrapped
     assert "s [status] [FOLDER]" in recap  # A checkout or a workspace
-    assert "c clone [get] REPO [-n/--dry-run --print-folder]" in recap  # Groups expanded, `get` can be left out
-    assert "c repair clone repair [FOLDER] [-n/--dry-run]" in recap
+    assert "c clone REPO [-n/--dry-run --print-folder]" in recap
+    assert " upkeep fix-origin [FOLDER] [-n/--dry-run]" in recap  # Groups expanded
     assert "r h report health [CHECKOUT] [--since WHEN --offline --trend --json]" in recap
     assert "overview [WORKSPACE|--all]" in recap  # No short name
     assert "[CHECKOUT] [--since WHEN --top N|all --bots " in recap
     assert "Fetch remotes" not in cli.logged
 
     lines = stdout_lines(cli)
-    index = next(i for i, line in enumerate(lines) if "clone [get]" in line)
-    assert not lines[index - 1]  # Groups are set apart
-    assert lines[index + 1].startswith("c audit ")
+    index = next(i for i, line in enumerate(lines) if "upkeep audit-clones" in line)
+    assert lines[index - 2 : index] == ["", "⋯⋯⋯ Occasional upkeep ⋯⋯⋯"]
+    assert lines[index].startswith("    ")  # No short name
+    assert "upkeep fix-origin" in lines[index + 1]
 
     cli.run("commands --long")
     assert cli.succeeded
     lines = stdout_lines(cli)
     assert lines[0].startswith("global flags: [-h/--help -v/--verbose ")
-    index = lines.index("          Fetch remotes, then show status.")  # Under the command's name
-    assert lines[index - 1] == "f         fetch                [FOLDER]"
+    index = lines.index("     Fetch remotes, then show status.")  # Under the command's name
+    assert lines[index - 1] == "f    fetch                [FOLDER]"
 
 
 def test_help_color(cli, monkeypatch):
@@ -97,7 +99,7 @@ def test_help_color(cli, monkeypatch):
     monkeypatch.setenv("FORCE_COLOR", "1")
     cli.run("--help")
     colored = cli.logged.stdout  # Not with Python 3.13: its `argparse` has no colors
-    for args in ("--no-color --help", "--help --color never", "clone audit --help --no-color"):
+    for args in ("--no-color --help", "--help --color never", "upkeep audit-clones --help --no-color"):
         cli.run(args)
         assert cli.succeeded
         assert "usage: mgit" in cli.logged.stdout
@@ -127,11 +129,8 @@ def test_cli_arg_normalization():
     assert normalized_cli_args(["--color=always", "g", "checkout"]) == ["--color=always", "groom", "checkout"]
     assert normalized_cli_args(["l"]) == ["legend"]
 
-    # A group's default subcommand goes before the first argument that isn't one of its subcommands
-    assert normalized_cli_args(["clone", "-v", "a.com/b/c"]) == ["clone", "get", "-v", "a.com/b/c"]  # Options go after `get`
-    assert normalized_cli_args(["clone", "audit", "a/b"]) == ["clone", "audit", "a/b"]
-    assert normalized_cli_args(["clone", "--help"]) == ["clone", "--help"]
-    assert normalized_cli_args(["c", "a.com/b/c"]) == ["clone", "get", "a.com/b/c"]
+    assert normalized_cli_args(["c", "-n", "a.com/b/c"]) == ["clone", "-n", "a.com/b/c"]
+    assert normalized_cli_args(["upkeep", "speed-up", "a/b"]) == ["upkeep", "speed-up", "a/b"]
 
 
 def test_errors(cli, git):
@@ -298,10 +297,6 @@ def test_branches(cli, git):
         "main                 merge done",
         "remote-work  ↑1      remote work",
     ]
-
-    cli.run("b -l repo")
-    assert cli.succeeded
-    assert stdout_lines(cli)[4:6] == ["", "main          default branch"]
 
 
 def test_hostile_content(cli, git, monkeypatch):
@@ -609,8 +604,8 @@ def test_main(cli, git):
     assert stdout_lines(cli) == ["main (+2†)  already on default branch"]
 
 
-def test_tune(cli, git, monkeypatch):
-    # Thresholds made tiny: a few branches and one file make a checkout worth tuning
+def test_speed_up(cli, git, monkeypatch):
+    # Thresholds made tiny: a few branches and one file make a checkout worth speeding up
     monkeypatch.setattr(Tuning, "loose_refs_min", 4)
     monkeypatch.setattr(Tuning, "graph_refs_min", 4)
     monkeypatch.setattr(Tuning, "cache_files_min", 1)
@@ -624,7 +619,7 @@ def test_tune(cli, git, monkeypatch):
     cli.run("-v repo")
     assert cli.succeeded
     assert stdout_lines(cli) == ["main (+3†)  ⎈"]
-    assert "⎈ mgit tune would help repo: 5 loose refs, no commit-graph for 5 refs\n" in cli.logged.stderr
+    assert "⎈ mgit upkeep speed-up would help repo: 5 loose refs, no commit-graph for 5 refs\n" in cli.logged.stderr
 
     repo.run_git("config", "--unset", "core.untrackedCache")
     cli.run("-v .")  # A workspace: a hint for each checkout showing `⎈`
@@ -632,11 +627,11 @@ def test_tune(cli, git, monkeypatch):
     assert stdout_lines(cli) == ["     repo  ⎈ main +3†", "repo-seed  ⎈ main"]
     hints = [line for line in cli.logged.stderr.splitlines() if line.startswith("⎈")]
     assert hints == [
-        "⎈ mgit tune would help repo: 5 loose refs, no commit-graph for 5 refs, no untracked cache for 1 files",
-        "⎈ mgit tune would help repo-seed: no untracked cache for 1 files",
+        "⎈ mgit upkeep speed-up would help repo: 5 loose refs, no commit-graph for 5 refs, no untracked cache for 1 files",
+        "⎈ mgit upkeep speed-up would help repo-seed: no untracked cache for 1 files",
     ]
 
-    cli.run("tune .")  # A workspace: a report per checkout, in name order
+    cli.run("upkeep speed-up .")  # A workspace: a report per checkout, in name order
     assert cli.succeeded
     assert stdout_lines(cli) == [
         "repo:",
@@ -664,14 +659,14 @@ def test_tune(cli, git, monkeypatch):
     assert stdout_lines(cli) == ["main (+3†)"]  # No more `⎈`
     assert b"UNTR" in (git_dir / "index").read_bytes()  # The untracked cache, built by `status`
 
-    cli.run("tune .")  # Checkouts with nothing to tune: only counted
+    cli.run("upkeep speed-up .")  # Checkouts with nothing to speed up: only counted
     assert cli.succeeded
-    assert stdout_lines(cli) == ["2 checkouts had nothing to tune"]
+    assert stdout_lines(cli) == ["2 checkouts had nothing to speed up"]
 
     # Folder mtimes can't be trusted: the untracked cache gets turned off, the `⎈` goes
     repo.run_git("config", "--unset", "core.untrackedCache")
     monkeypatch.setattr(TunePlan, "probe", ("rev-parse", "--verify", "--quiet", "nope"))
-    cli.run("tune repo")
+    cli.run("upkeep speed-up repo")
     assert cli.succeeded
     assert stdout_lines(cli) == [
         "$ git rev-parse --verify --quiet nope",
@@ -681,9 +676,9 @@ def test_tune(cli, git, monkeypatch):
     ]
     assert repo.run_git("config", "core.untrackedCache") == "false"
 
-    cli.run("tune repo")
+    cli.run("upkeep speed-up repo")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["nothing to tune"]
+    assert stdout_lines(cli) == ["nothing to speed up"]
 
     # A failing command: said, with git's message, and the exit code tells
     for branch in ("d", "e", "f", "g"):
@@ -692,6 +687,6 @@ def test_tune(cli, git, monkeypatch):
     repo.run_git("config", "core.packedRefsTimeout", "0")  # Else git waits 1 s for the lock
     lock = git_dir / "packed-refs.lock"
     lock.touch()
-    cli.run("tune repo")
+    cli.run("upkeep speed-up repo")
     assert cli.failed
     assert stdout_lines(cli)[:2] == ["$ git pack-refs --all", f"  └ failed: Unable to create '{lock}': File exists"]

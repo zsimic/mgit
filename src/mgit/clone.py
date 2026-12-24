@@ -172,7 +172,7 @@ class Cloner:
         return CloneTarget(self.config, placement, self.config.host(placement.repo.host).fetch_url(placement.repo))
 
     def audit(self, folder: Path | None) -> FolderAudit:
-        """`mgit clone audit`: a checkout, or a folder of them, see `target_folder()` for the default"""
+        """`mgit upkeep audit-clones`: a checkout, or a folder of them, see `target_folder()` for the default"""
         folder = target_folder(folder)
         checkout = folder if Checkout.is_checkout(folder) else None  # One checkout: judged within its folder
         folder = folder.parent if checkout else folder
@@ -183,7 +183,7 @@ class Cloner:
         return FolderAudit(self.config, folder, rules, only=checkout)
 
     def audit_all(self) -> list[FolderAudit]:
-        """`mgit clone audit --all`: every folder the rules place checkouts in, each with the rules it's audited against"""
+        """`mgit upkeep audit-clones --all`: every folder the rules place checkouts in, each with the rules it's audited against"""
         return [FolderAudit(self.config, root, self.config.covering(root)) for root in self.config.roots()]
 
 
@@ -245,7 +245,7 @@ class CloneTarget:
 
     @property
     def clone_args(self) -> tuple[str, ...]:
-        """The `git clone` that `clone()` runs, from the parent folder (shown by `mgit clone get --dry-run`)"""
+        """The `git clone` that `clone()` runs, from the parent folder (shown by `mgit clone --dry-run`)"""
         return "clone", "--quiet", "--", self.url, str(self.folder)
 
     @property
@@ -256,7 +256,7 @@ class CloneTarget:
     def clone(self) -> GitRun:
         """`git clone <url> <folder>`, nothing more (see docs/clone.md#behavior-to-keep): the parent folders it needs are
         created, and removed again when the clone fails (git removes the folder itself). A push URL the host declares is
-        set as `mgit clone repair` would, so that `audit` finds the new checkout ok.
+        set as `mgit upkeep fix-origin` would, so that `audit-clones` finds the new checkout ok.
         """
         created = [path for path in reversed(self.folder.parents) if not path.exists()]  # Outermost first
         self.folder.parent.mkdir(parents=True, exist_ok=True)
@@ -281,7 +281,7 @@ class CloneTarget:
 
 
 def rename_note(answers: bool | None, same: list[Repo]) -> str:
-    """` (still answers, ...)`: what the rename check saw of an origin no rule matches, for `mgit clone audit`"""
+    """` (still answers, ...)`: what the rename check saw of an origin no rule matches, for `mgit upkeep audit-clones`"""
     if answers is None:
         return ""
 
@@ -295,10 +295,10 @@ def rename_note(answers: bool | None, same: list[Repo]) -> str:
 
 
 class Verdict(enum.Enum):
-    """What `mgit clone audit` makes of an entry of an audited folder, the worst first, see docs/audit.md"""
+    """What `mgit upkeep audit-clones` makes of an entry of an audited folder, the worst first, see docs/audit.md"""
 
     # Label, plural label, severity, by who acts: `problem` (the rules can't tell where it goes), `manual` (they can, the
-    # user acts: mgit moves and removes nothing), `fixable` (`mgit clone repair` does it), `ok`
+    # user acts: mgit moves and removes nothing), `fixable` (`mgit upkeep fix-origin` does it), `ok`
     NO_ORIGIN = ("no origin", "no origin", "problem")
     NO_RULE = ("origin matches no rule", "origin matches no rule", "problem")
     NOT_PLACEABLE = ("not placeable", "not placeable", "problem")
@@ -340,7 +340,7 @@ class AuditEntry:
 
 
 class FolderAudit:
-    """`mgit clone audit`: how far what's in `folder` is from what the rules would clone there
+    """`mgit upkeep audit-clones`: how far what's in `folder` is from what the rules would clone there
 
     Walks the levels of the rules' folders: a checkout anywhere is judged by its origin, a file or a folder that can't be
     a level of the layout is reported, and looked into once (for checkouts in it), never deeper.
@@ -539,7 +539,7 @@ class FolderAudit:
 
 
 class OriginRepair:
-    """Setting a checkout's `origin` to its canonical URLs (`mgit clone repair`), see docs/audit.md#repair
+    """Setting a checkout's `origin` to its canonical URLs (`mgit upkeep fix-origin`), see docs/audit.md#fix-origin
 
     Each new URL must answer `git ls-remote` first, and `git remote get-url` must give them back after.
     """

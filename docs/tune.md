@@ -1,11 +1,13 @@
-# Tune
+# Speeding up Git
+
+How `mgit upkeep speed-up` works.
 
 **mgit never changes what Git does.** This holds for anything that writes to a checkout, not just
-`tune`. Keep every branch available to `git switch`, fetch and `groom`. Allowed: caches Git uses on
+`speed-up`. Keep every branch available to `git switch`, fetch and `groom`. Allowed: caches Git uses on
 its own, and maintenance it would do eventually.
 
-The other config writes, by [clone and repair](./audit.md#repair), only give `origin` another URL
-of the same repo.
+The other config writes, by [`clone` and `fix-origin`](./audit.md#fix-origin), only give `origin`
+another URL of the same repo.
 
 ## Choosing steps
 

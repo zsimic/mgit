@@ -42,7 +42,7 @@ canonical.push = "git@github.com:{path}.git"
 ```
 
 A single `canonical = "git@github.com:{path}.git"` sets both. Existing checkouts keep their
-URLs unless you [repair them](audit.md#repair).
+URLs unless you [fix them](audit.md#fix-origins).
 
 ## Folders not in the link
 

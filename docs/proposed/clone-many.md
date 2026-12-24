@@ -26,10 +26,8 @@ comes last.
 <folder>` is a git habit, an error today and it should stay one, rather than `<folder>` being taken for
 another repo.
 
-Gotcha: `split_global_args()` takes any argument starting with `-` for an option, so a bare `-` ends up
-a global one and `CommandGroup.normalized_args()` never inserts `get`. `-` must count as an argument
-there. With a terminal on stdin, `-` is an error: waiting for typed input would be a prompt, and mgit
-never prompts.
+`-` needs no special parsing: argparse takes it as an argument. With a terminal on stdin, `-` is an
+error: waiting for typed input would be a prompt, and mgit never prompts.
 
 ## Links only
 

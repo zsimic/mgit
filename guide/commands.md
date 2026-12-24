@@ -1,9 +1,15 @@
 # Commands
 
+`mgit --help` shows these same categories in your terminal, `mgit commands` adds the options each
+command accepts.
+
+A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of
+checkouts, `FOLDER` for either, and `REPO` for a link or a [short name](clone.md).
+
 ## Day to day
 
 Start with `mgit` for the current checkout or `mgit ~/projects` for a [folder of repos](workspaces.md).
-These five commands work either way: `mgit f ~/projects` fetches each repo. With no path, they use
+All but `mgit main` work either way: `mgit f ~/projects` fetches each repo. With no path, they use
 the checkout you're in, or the current folder outside a checkout.
 
 | Command | Short | What it does |
@@ -13,17 +19,14 @@ the checkout you're in, or the current folder outside a checkout.
 | `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin` |
 | `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
 | `mgit pending` | | List edits, stashes and unpushed commits |
+| `mgit pull` | `p` | [Fast-forward](groom.md#pull-fetch-main) the current branch when safe. Show commits pulled per checkout |
+| `mgit main` | `m` | [Switch to the default branch](#why-mgit-main), in one checkout |
 
-A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of
-checkouts, `FOLDER` for either, and `REPO` for a link or a [short name](clone.md).
+### Why `mgit main`?
 
-## One checkout only
-
-| Command | Short | What it does |
-| --- | --- | --- |
-| `mgit main` | `m` | Switch to the default branch |
-| `mgit report health` | `r h` | Show [project activity](health.md), license and releases. May fetch and query GitHub |
-| `mgit report contributors` | `r c` | Show [commit authors](contributors.md) and their shares |
+You're working on a branch, and need to go back to the default one for a moment. `git checkout main`
+does it, except in the repos where that branch is called `master`, or something else. With many
+repos, `mgit m` saves you from looking up which name each one uses.
 
 ## Find and organize repos
 
@@ -32,28 +35,40 @@ checkouts, `FOLDER` for either, and `REPO` for a link or a [short name](clone.md
 | `mgit clone REPO` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name |
 | `mgit info [REPO]` | `i` | Locate a repo by link, short name or path. Defaults to the current checkout |
 | `mgit overview [WORKSPACE]` or `--all` | | [Summarize work](workspaces.md#hundreds-of-checkouts) by folder |
-| `mgit legend` | `l` | Explain status symbols and colors |
 
-## Occasionally useful
-
-`pull`, `tune`, `report ignored`, `clone audit` and `clone repair` take the same paths as the
-day-to-day commands.
+## Insights
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit pull [FOLDER]` | `p` | [Fast-forward](groom.md#pull-fetch-main) the current branch when safe. Show commits pulled per checkout |
+| `mgit report contributors` | `r c` | Show [commit authors](contributors.md) and their shares |
+| `mgit report health` | `r h` | Show [project activity](health.md), license and releases. May fetch and query GitHub |
+| `mgit report ignored [FOLDER]` | `r i` | Explain [ignore rules](ignored.md) or show hints across repos |
+
+`contributors` and `health` report on one checkout, `ignored` takes a folder of them too.
+
+## Occasional upkeep
+
+To look after your clones, once in a while. These take the same paths as the day-to-day commands.
+
+| Command | Short | What it does |
+| --- | --- | --- |
+| `mgit upkeep audit-clones [FOLDER]` or `--all` | | [Check existing clones](audit.md) against your rules |
+| `mgit upkeep fix-origin [FOLDER]` | | [Update origin URLs](audit.md#fix-origins). Preview with `-n` |
+| `mgit upkeep speed-up [FOLDER]` | | Apply [Git speed-ups](status.md#speed-up-git) where status shows `⎈` |
+
+## About mgit
+
+| Command | Short | What it does |
+| --- | --- | --- |
 | `mgit config` | | Show your [config](config.md) and any errors |
-| `mgit tune [FOLDER]` | | Apply [Git speed-ups](status.md#speed-up-git) where status shows `⎈` |
-| `mgit report ignored` | `r i` | Explain [ignore rules](ignored.md) or show hints across repos |
-| `mgit clone audit [FOLDER]` or `--all` | | [Check existing clones](audit.md) against your rules |
-| `mgit clone repair [FOLDER]` | | [Update origin URLs](audit.md#repair). Preview with `-n` |
+| `mgit legend` | `l` | Explain status symbols and colors |
+| `mgit commands` | | Recap all commands with their options, `--long` adds what each one does |
 
 ## Common options
 
-- `mgit commands` recaps all commands with their options, `--long` adds what each one does.
 - `mgit --help` lists commands. `mgit <command> --help` explains its options.
-- `overview` and `clone audit` accept `--all`, instead of a folder: every folder your clone rules place
-  checkouts in.
+- `overview` and `upkeep audit-clones` accept `--all`, instead of a folder: every folder your clone
+    rules place checkouts in.
 - All three `report` commands accept `--json`.
 - `-v` summarizes Git commands and timings. `-vv` also logs each command as it starts.
 - `--color` takes `auto` (default), `always` or `never`. `--no-color` means `--color never`.
