@@ -24,7 +24,8 @@ where to push. [Audit](./audit.md) compares effective URLs after Git rewrites.
 
 ## Clone rules
 
-`CloneRule.values()` matches whole segments at the start of a link. `MgitConfig.place()` ranks
+`CloneRule.values()` matches whole segments at the start of a link (all of it with
+`place(whole=True)`, for an `origin`). `MgitConfig.place()` ranks
 by literal character count and refuses a tie at the top. Comparing greedy and lazy captures
 detects ambiguous splits. Every pattern variable must be in the folder, but different patterns
 can still collide. [Clone](./clone.md) checks the destination.

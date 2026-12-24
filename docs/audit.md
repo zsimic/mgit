@@ -32,7 +32,8 @@ verdict remains `origin matches no rule`.
 
 `repair -n` runs the audit, including rename probes and placeholder commands, then prints
 planned writes. Actual repair checks proposed URLs with `ls-remote <url> HEAD` before writing.
-See the [GitLab follow-up](./todo.md) for a limitation of this check.
+That only shows a repo is there, not that it's the same one: placement has to
+[match the whole origin](./clone.md#from-a-link-to-a-checkout).
 
 `OriginRepair.commands` sets fetch first, adding a push URL only when needed. Re-reading
 effective URLs catches `insteadOf` surprises. A later error doesn't roll back earlier writes.

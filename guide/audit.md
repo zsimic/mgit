@@ -22,7 +22,7 @@ forks or copies and doesn't affect the exit code.
 | Verdict | Means |
 | --- | --- |
 | `no origin` | There's no remote named `origin` |
-| `origin matches no rule` | No rule covers its host and repo path |
+| `origin matches no rule` | No rule covers its host and full repo path (GitLab subgroups need [their own rule](config.md#more-hosts)) |
 | `not placeable` | Two rules tie, or a [placeholder](rules.md#folders-not-in-the-link) has no clear value |
 | `misplaced` | Your rules put this repo in another folder |
 | `duplicate` | Another checkout has the same repo |
@@ -42,11 +42,6 @@ mgit clone repair -n ~/projects
 ```
 
 Check that each new URL names the right repo.
-
-!!! warning "GitLab subgroups"
-
-    With a rule like `gitlab.com/{owner}/{name}`, a repo in a subgroup (`group/sub/repo`) gets the
-    wrong URL, `group/sub`. If the preview shows one, repair the other checkouts one by one instead.
 
 Audit and preview can contact remotes to infer a rename when the old URL matches no rule.
 Identical refs can also mean a copy.

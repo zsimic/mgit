@@ -63,7 +63,7 @@ class Cloner:
         if not checkouts and (folder := self.named_folder(text)):  # Checkouts first, then folders, no network for either
             return CheckoutsFolder(self.config, folder)
 
-        return self.target(self.config.place(self.config.unaliased(self.short_name(text, candidates, checkouts))))
+        return self.target(self.config.place(self.config.unaliased(self.short_name(text, candidates, checkouts)), whole=True))
 
     def named_folder(self, text: str) -> Path | None:
         """The folder of checkouts `text` names, when it's there: a level of a rule's folder above its checkouts, as a
@@ -127,7 +127,7 @@ class Cloner:
     def goes_to(self, repo: Repo, folder: Path) -> bool:
         """Whether the rules place `repo` in `folder` (a placeholder's command consulted, if declared)"""
         try:
-            return self.config.place([repo.host, *repo.path.split("/")]).folder == folder
+            return self.config.place([repo.host, *repo.path.split("/")], whole=True).folder == folder
 
         except MgitError:
             return False
@@ -488,7 +488,7 @@ class FolderAudit:
             return entry
 
         renamed = None
-        if not (matching := self.config.matching(segments)):
+        if not (matching := self.config.matching(segments, whole=True)):
             self._step(path, "checking for a rename")
             answers, same = self._renamed(path, segments, url)
             if len(same) != 1:
@@ -502,12 +502,12 @@ class FolderAudit:
 
             renamed = same[0]
             segments = [renamed.host, *renamed.path.split("/")]
-            matching = self.config.matching(segments)
+            matching = self.config.matching(segments, whole=True)
 
         declared = matching[0].declared if matching else None
         self._step(path, f"looking up its {declared.name}" if declared and declared.command else "placing it")
         try:
-            placement = self.config.place(segments)
+            placement = self.config.place(segments, whole=True)
 
         except MgitError as e:
             entry = AuditEntry(path, Verdict.NOT_PLACEABLE, str(e), checkout=True)

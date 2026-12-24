@@ -5,7 +5,7 @@
 its own, and maintenance it would do eventually.
 
 The other config writes, by [clone and repair](./audit.md#repair), only give `origin` another URL
-of the same repo. A [known bug](./todo.md) breaks this for GitLab subgroups.
+of the same repo.
 
 ## Choosing steps
 

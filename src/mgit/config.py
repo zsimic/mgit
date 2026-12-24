@@ -897,17 +897,20 @@ class MgitConfig:
 
         return segments if best is None else [best[1], *segments[best[0] :]]
 
-    def matching(self, segments: list[str]) -> list[CloneRule]:
-        """Rules matching `segments`, the most specific first"""
-        return sorted((rule for rule in self.rules if rule.values(segments) is not None), key=lambda r: -r.specificity)
+    def matching(self, segments: list[str], whole=False) -> list[CloneRule]:
+        """Rules matching `segments`, the most specific first. `whole`: they're a repo's and nothing more (an `origin`), a rule
+        matching only their start would take it for another repo (`group/sub` for `group/sub/repo`, on a GitLab).
+        """
+        rules = (rule for rule in self.rules if not whole or len(rule.segments) == len(segments))
+        return sorted((rule for rule in rules if rule.values(segments) is not None), key=lambda r: -r.specificity)
 
-    def place(self, segments: list[str]) -> Placement:
-        """Where the most specific rule matching `segments` places them
+    def place(self, segments: list[str], whole=False) -> Placement:
+        """Where the most specific rule matching `segments` places them: a link's, which can go on past the repo, unless `whole`
 
         When its declared placeholder has no fitting value, the next rule takes over if it looks that placeholder up
         (in its folder only): `acme/{group}-{name}`, then `acme/{name}`, both to `~/projects/{group}/{name}`.
         """
-        matching = self.matching(segments)
+        matching = self.matching(segments, whole)
         if len(matching) > 1 and matching[0].specificity == matching[1].specificity:
             raise MgitError(f"{'/'.join(segments)} matches '{matching[0].pattern}' and '{matching[1].pattern}' equally")
 

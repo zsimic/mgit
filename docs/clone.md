@@ -19,7 +19,11 @@ Add new link forms to `LINKS` in `tests/test_clone.py`.
 `MgitConfig.place()` matches a **prefix** so file and PR links work. A link needs a dotted
 host and a repo path. `CloneTarget._inspect()` compares the **whole** existing origin via
 `origin_repo()`. `Repo` equality ignores case. A taken destination without a matching origin
-blocks cloning. [GitLab namespaces](./todo.md) still need a design.
+blocks cloning.
+
+An `origin` or a short name gives the **whole** repo path, so pass `whole=True` to `place()`: a
+rule matching only its start would name another repo. `repair` once proposed `group/sub` for a
+GitLab checkout of `group/sub/repo`. Pasted links [still have this gap](./todo.md).
 
 ## Short names
 

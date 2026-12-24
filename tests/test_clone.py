@@ -673,3 +673,27 @@ def test_clone_repair(cli, git, monkeypatch):
     cli.run("clone", "repair", "local/tool")
     assert cli.succeeded
     assert "nothing to repair" in cli.logged
+
+
+@pytest.mark.usefixtures("config")
+def test_origin_past_a_rule(cli, git, monkeypatch):
+    """A rule matching only the start of an `origin` (a GitLab subgroup's repo) says nothing of it, even when that start is a repo"""
+    local_ssh(monkeypatch, git, "acme/kit", "acme/kit/nested")
+    nested = git.init("local/nested", include_readme=False)
+    nested.remote("add", "origin", "local.example.com:acme/kit/nested.git")
+    cli.run("clone", "audit", "--list", "local")
+    assert cli.failed
+    assert "nested  origin matches no rule local.example.com/acme/kit/nested" in cli.logged
+
+    cli.run("clone", "repair", "--dry-run", "local")
+    assert "nothing to repair" in cli.logged
+    cli.run("clone", "repair", "local")
+    assert "nothing to repair" in cli.logged
+    assert nested.remote("get-url", "origin") == "local.example.com:acme/kit/nested.git"
+
+    cli.run("clone", "nested")  # A short name finding that checkout: not `acme/kit` either
+    assert cli.failed
+    assert " matches local.example.com/acme/kit/nested" in cli.logged.stderr
+    assert not Path("local/kit").exists()
+
+    assert shown(cli, "https://local.example.com/acme/kit/pull/12")["repo"] == "local.example.com/acme/kit"  # A link can go on
