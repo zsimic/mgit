@@ -2,8 +2,9 @@
 
 ## Model GitLab namespaces
 
-GitLab support is partial. Clone rules can match a fixed number of groups, but mgit has
-no model for a namespace with an arbitrary number of subgroups. See also the
+GitLab support is partial, but workable: a clone rule matches a fixed number of groups, so it takes
+[one rule per depth](../guide/config.md#more-hosts). mgit has no model for a namespace with an
+arbitrary number of subgroups. See also the
 [workspace layout discussion](https://github.com/zsimic/mgit/issues/8) for background
 on checkouts at different depths.
 
@@ -19,6 +20,11 @@ clone `https://gitlab.com/group/sub.git`. A link to an issue of that repo does t
 
 An existing `origin` has no such problem: a rule must match all of it, see
 [clone](./clone.md#from-a-link-to-a-checkout).
+
+### Old links can gain a level
+
+With a rule per depth, the reverse happens: `https://gitlab.com/group/repo/issues/3`, an old link
+without `/-/`, is taken for the repo `group/repo/issues`, as the deepest rule that fits wins.
 
 ### Where to start
 
