@@ -1,79 +1,58 @@
-# Clone from any link
+# Clone from a link
 
-Someone sent you a link to a file, a pull request, a code search result? Paste it as is: `mgit
-clone` (`mgit c`) works out the repo, and clones it into the folder your rules give it.
+`mgit clone` (`mgit c`) takes a link to a repo, file, issue or pull request. It clones the
+repo's default branch. A file link with a revision won't switch you to that revision.
 
-<pre class="mgit-term"><code><span class="p">$</span> mgit clone https://github.com/psf/requests/blob/main/src/requests/api.py#L14
+## Choose a destination
+
+Run `mgit config --path` to find your [config file](config.md). If you're starting from
+scratch, create the parent folder and save these two lines in the file.
+
+```toml
+[clone]
+"~/src/{owner}/{name}" = "github.com/{owner}/{name}"
+```
+
+Check the destination with `mgit info https://github.com/psf/requests`.
+Then clone from a link. Quote it so the shell leaves characters like `?` and `&` alone.
+
+<pre class="mgit-term"><code><span class="p">$</span> mgit clone 'https://github.com/psf/requests/blob/main/src/requests/api.py#L14'
 ~/src/psf/requests  cloned
 <span class="pushed">https://github.com/psf/requests.git</span>
   <span class="dim">rule</span>  github.com/{owner}/{name} -> ~/src/{owner}/{name}
   <span class="dim">repo</span>  github.com/psf/requests
 </code></pre>
 
-The folder comes first, ready to `cd` into. Then the URL it was cloned from, and how your rules
-placed it. Clone it again, from this link or any other to the same repo: `already cloned`.
+Run it again and you'll see `already cloned`. To preview the Git command before cloning, use
+`mgit clone -n <link>`.
 
-!!! info "You need a config first"
+## Which links work?
 
-    The rules saying which repo goes where live in `~/.config/mgit/mgit.toml`. No file yet? `mgit
-    clone` prints one to start from. Two lines are enough: see [write your config](config.md).
-
-## Links that work
-
-Anything that names the repo at its start, on any forge your rules cover:
-
-- a repo page, a file, a line, a pull request, an issue: `https://github.com/psf/requests/pull/6710`
-- a clone URL, https or ssh: `git@github.com:psf/requests.git`
-- a GitLab web link: `https://gitlab.com/group/project/-/blob/main/README.md`
-- a code search result (sourcegraph.com links are known, add your own [hosts](rules.md#hosts))
-
-## Where would it go?
-
-`mgit info` (`mgit i`) tells the same without cloning, `-n` shows the `git clone` that would run:
-
-```console
-$ mgit clone -n git@github.com:astral-sh/uv.git
-~/src/astral-sh/uv  would be cloned
-https://github.com/astral-sh/uv.git
-  rule  github.com/{owner}/{name} -> ~/src/{owner}/{name}
-  repo  github.com/astral-sh/uv
-  $ git clone --quiet -- https://github.com/astral-sh/uv.git ~/src/astral-sh/uv
-```
-
-With no link, `mgit info` tells about the checkout you're in: where it should be, and whether its
-`origin` is the URL your rules expect.
+- Web links and HTTPS or SSH clone URLs work when a rule matches the host and repo path.
+    Even `git@github.com:psf/requests.git` uses HTTPS by default. Your [host settings](rules.md#hosts)
+    choose the clone URL.
+- Sourcegraph links to GitHub and GitLab repos have built-in aliases.
+- GitLab support is limited to [fixed-depth rules](config.md#more-hosts).
 
 ## Short names
 
-Once cloned, a repo is known by its folder, under your rule's root: `requests`, or `psf/requests`.
+A short name describes a folder under your clone rules. With the rule above, after cloning,
+`mgit info requests` and `mgit info psf/requests` both find `~/src/psf/requests`.
 
-```console
-$ mgit info requests
-~/src/psf/requests
-https://github.com/psf/requests.git
-  rule  github.com/{owner}/{name} -> ~/src/{owner}/{name}
-  repo  github.com/psf/requests
-```
+`mgit info psf` can list the repos in `~/src/psf`. Inside a checkout covered by your rules,
+`mgit info` checks its location and `origin`.
 
-A name that isn't cloned yet works too when your rules leave one possibility: with
-`~/github/{name}` for `github.com/me/{name}`, `mgit clone tool` clones `github.com/me/tool`, after
-checking it exists. A name that fits several checkouts or repos is an error listing them: pick one.
-
-A name can also be a folder of checkouts, `mgit info astral-sh`: it lists the checkouts in it.
+If there's no local match, mgit can try possible repos with `git ls-remote`, even for `info`
+or `clone -n`. Give the full link if several repos match. Use `mgit clone get audit` for a
+short name like `audit` that doubles as a subcommand.
 
 ## `cd` there in one go
 
-A program can't change its shell's folder, a shell function can. With `--print-folder`, `mgit clone`
-prints only the folder (nothing when it fails, the error going to stderr):
+Add this function to your shell (`ccd`: clone and `cd`). On success, `--print-folder` prints only
+the checkout's absolute path.
 
 ```zsh
 ccd() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
 ```
 
-`ccd <link>` clones and goes there; `ccd requests` just goes there.
-
-## What a clone is
-
-A plain `git clone <url> <folder>`: no shallow clone, no special setup, so git and every other tool
-see an ordinary checkout. Nothing is asked of a forge's API (no tokens): only git talks to the
-network, and git never prompts, so a clone needing credentials git can't find fails at once.
+Then `ccd <link>` clones and enters the repo. `ccd requests` enters an existing clone.

@@ -53,6 +53,7 @@ dev = [
 [tool.mypy]  # also read by zuban
 python_version = "3.13"
 files = ["src", "tests"]
+check_untyped_defs = true
 warn_no_return = false  # Implicit `return None` is still type checked
 
 [[tool.mypy.overrides]]
@@ -73,12 +74,53 @@ include = ["src", "tests"]
 include = ["tests/**"]
 rules = { redundant-condition = "ignore" }
 
+[tool.rumdl]
+cache-dir = ".tox/.rumdl_cache"
+disable = [
+    "MD014", # `$` before a command, with no output shown
+]
+extend-enable = [  # Off by default
+    "MD061", # forbidden terms, see below
+    "MD070", # code block closed too early, by a fence inside it
+    "MD080", # two headings with the same anchor
+    "MD083", # garbled characters (encoding)
+    "MD084", # invisible character next to a space
+]
+
+[tool.rumdl.per-file-ignores]
+"guide/index.md" = ["MD041"]  # Starts with the `<div>` its title is in
+
+[tool.rumdl.MD007]
+indent = 4  # What the guide's renderer needs, 2 would show a flat list
+
+[tool.rumdl.MD013]
+line-length = 104
+tables = false
+code-blocks = false
+reflow = true  # `rumdl fmt` wraps what's too long
+reflow-break-code-spans = false  # Keep `mgit some command` on one line, for grep
+
+[tool.rumdl.MD033]  # Also catches a `<link>` without backticks: it wouldn't show once rendered
+allowed-elements = ["b", "code", "div", "p", "pre", "span"]
+
+[tool.rumdl.MD061]
+terms = ["style="]  # Colors and such go in `guide/assets/extra.css`
+
+[tool.lychee]
+include_fragments = "anchor-only"
+index_files = ["index.html"]  # Of the guide's pages, once built
+exclude_loopback = true
+max_concurrency = 8
+max_retries = 2
+timeout = 15
+no_progress = true
+
 [tool.ruff]
 cache-dir = ".tox/.ruff_cache"
 line-length = 140
 
 [tool.ruff.lint]
-select = [
+extend-select = [
     "A",   # flake8-builtins
     "ARG", # flake8-unused-arguments
     "B",   # flake8-bugbear
@@ -89,12 +131,9 @@ select = [
     "ERA", # eradicate
     "EXE", # flake8-executable
     "F",   # pyflakes
-    "FLY", # flynt
     "G",   # flake8-logging-format
     "I",   # isort
-    "INT", # flake8-gettext
     "PGH", # pygrep-hooks
-    "PIE", # flake8-pie
     "PT", # flake8-pytest
     "PYI", # flake8-pyi
     "Q",   # flake8-quotes
@@ -103,9 +142,8 @@ select = [
     "S", #flake8-bandit
     "SIM", # flake8-simplify
     "SLOT", # flake8-slots
-    "T10", # flake8-debugger
     "TID", # flake8-tidy-imports
-    "TCH", # flake8-type-checking
+    "TC", # flake8-type-checking
     "TD", # flake8-todos
     "UP",  # pyupgrade
     "W",   # pycodestyle warnings

@@ -15,12 +15,12 @@ jobs:
       contents: read
 
     env:
-      UV_PYTHON: "3.14"  # tox runs on it, and so does its `py` env
+      UV_PYTHON: "3.15"  # tox runs on it, and so does its `py` env
 
     steps:
     - uses: actions/checkout@v7
     - uses: astral-sh/setup-uv@v10.4.2
-    - run: uvx --with tox-uv tox
+    - run: uvx --with tox-uv tox -e py,all-linters
     - run: uv build
     - name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1

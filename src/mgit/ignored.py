@@ -14,6 +14,7 @@ from typing import ClassVar, TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
+    from mgit.git import JsonObject
     from mgit.model import Checkout
 
 
@@ -59,11 +60,11 @@ class Rule:
         """As one reads them: by file, the root's `.gitignore` first, then by line"""
         return list(Scope).index(self.scope), PurePosixPath(self.folder or "").parts, self.line
 
-    def as_json(self) -> dict[str, object]:
+    def as_json(self) -> JsonObject:
         return {"scope": self.scope.value, "file": readable(self.file), "line": self.line, "pattern": readable(self.pattern)}
 
 
-def rule_json(rule: Rule | None) -> dict[str, object] | None:
+def rule_json(rule: Rule | None) -> JsonObject | None:
     return rule.as_json() if rule else None
 
 
@@ -74,7 +75,7 @@ class IgnoredEntry:
     path: str
     rule: Rule | None  # None when git didn't tell
 
-    def as_json(self) -> dict[str, object]:
+    def as_json(self) -> JsonObject:
         return {"path": readable(self.path), "rule": rule_json(self.rule)}
 
 
@@ -227,7 +228,7 @@ class Hint:
         scope = list(Scope).index(self.rule.scope) if self.rule else 0
         return not self.is_secret, list(HintKind).index(self.kind), scope, -len(self.paths)
 
-    def as_json(self) -> dict[str, object]:
+    def as_json(self) -> JsonObject:
         paths = [readable(path) for path in self.paths]
         return {
             "kind": self.kind.name.lower().replace("_", "-"),
@@ -355,7 +356,7 @@ class Ignored:
 
         return [Hint(HintKind.MISSING, folders, project_file=project_file) for project_file, folders in found.items()]
 
-    def as_json(self) -> dict[str, object]:
+    def as_json(self) -> JsonObject:
         return {"ignored": [entry.as_json() for entry in self.entries], "hints": [hint.as_json() for hint in self.hints]}
 
     def _find_known(self, paths: Iterable[str]) -> Iterable[KnownFile]:

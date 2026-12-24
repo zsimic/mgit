@@ -2,7 +2,7 @@
 # Preview locally: `tox -e guide -- serve` (or `uvx zensical serve`), then open http://localhost:8000/mgit/
 [project]
 site_name = "mgit"
-site_description = "Pick up where you left off: see where your git checkouts stand, clean up merged branches, clone from any link"
+site_description = "Pick up where you left off: see where your git checkouts stand, clean up merged branches, clone from repo links"
 site_url = "https://zsimic.github.io/mgit/"
 repo_url = "https://github.com/zsimic/mgit"
 repo_name = "zsimic/mgit"
@@ -26,7 +26,7 @@ nav = [
     { "Who wrote it" = "contributors.md" },
   ] },
   { "Clone" = [
-    { "Clone from any link" = "clone.md" },
+    { "Clone from a link" = "clone.md" },
     { "Write your config" = "config.md" },
     { "More rules" = "rules.md" },
     { "Tidy up old clones" = "audit.md" },

@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from mgit import render
-from mgit.clone import CheckoutsFolder, CloneConfig, config_path, ConfigFile
+from mgit.clone import CheckoutsFolder, Cloner
+from mgit.config import ConfigFile, MgitConfig
 from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
 from mgit.ignored import Ignored
@@ -25,7 +26,9 @@ from mgit.people import Bots, Contributors, iso_date, Periods, Since
 if TYPE_CHECKING:
     from rich.console import Console
 
-    from mgit.clone import CloneRule, CloneTarget
+    from mgit.clone import CloneTarget
+    from mgit.config import CloneRule
+    from mgit.git import JsonObject
     from mgit.ignored import Hint
 
 
@@ -360,7 +363,7 @@ class InfoCommand(CliCommand):
         return cls(namespace.link)
 
     def run(self, console: Console) -> bool:
-        config = CloneConfig.load(link=self.link)
+        cloner = Cloner(MgitConfig.load(link=self.link))
         path: Path | None  # The checkout to judge, if any
         if self.link is None:
             checkout = Checkout.containing(Path.cwd())
@@ -372,28 +375,28 @@ class InfoCommand(CliCommand):
         else:
             path = user_path(self.link)
             if not (path / ".git").exists():
-                path = config.named_checkout(self.link)  # A short name finding a checkout: judged as its folder
+                path = cloner.named_checkout(self.link)  # A short name finding a checkout: judged as its folder
 
             if path is None:  # A link, or a short name finding no checkout
-                target = config.resolve(self.link)
+                target = cloner.resolve(self.link)
                 if isinstance(target, CheckoutsFolder):
                     console.print(render.checkouts_folder(target))
                     return True
 
-                console.print(render.clone_details(target, config=config))
+                console.print(render.clone_details(target, config=cloner.config))
                 return not target.problem
 
-        entry = config.audits(path)[0].scan().entries[0]  # A checkout: as `mgit clone audit` sees it
+        entry = cloner.audits(path)[0].scan().entries[0]  # A checkout: as `mgit clone audit` sees it
         if not entry.placement:
             console.print(render.unplaced_details(entry))
             return False
 
-        console.print(render.clone_details(config.target(entry.placement), entry, config=config))
+        console.print(render.clone_details(cloner.target(entry.placement), entry, config=cloner.config))
         return entry.verdict.severity == "ok"
 
 
 @cli_command
-class CloneCommand(CommandGroup):
+class CloneCommand(CommandGroup, ABC):
     """Clone repos from pasted links, into the folders the config assigns them."""
 
     short_name = "c"
@@ -432,7 +435,7 @@ class CloneCommand(CommandGroup):
             return cls(namespace.link, namespace.dry_run, namespace.print_folder)
 
         def run(self, console: Console) -> bool:
-            target = CloneConfig.load(link=self.link).resolve(self.link)
+            target = Cloner(MgitConfig.load(link=self.link)).resolve(self.link)
             if isinstance(target, CheckoutsFolder):  # Nothing to clone: a folder of checkouts, to go to
                 if self.print_folder:
                     print(target.folder)  # Plain: no wrapping, no `~`, no color
@@ -495,7 +498,7 @@ class CloneCommand(CommandGroup):
 
         def run(self, console: Console) -> bool:
             ok = True
-            for index, audit in enumerate(CloneConfig.load().audits(self.folder)):
+            for index, audit in enumerate(Cloner(MgitConfig.load()).audits(self.folder)):
                 if index:
                     console.print()
 
@@ -527,7 +530,7 @@ class CloneCommand(CommandGroup):
 
         def run(self, console: Console) -> bool:
             ok = True
-            for index, audit in enumerate(CloneConfig.load().audits(self.folder)):
+            for index, audit in enumerate(Cloner(MgitConfig.load()).audits(self.folder)):
                 if index:
                     console.print()
 
@@ -571,16 +574,14 @@ class OverviewCommand(CliCommand):
 
     def folders(self) -> list[tuple[Path, list[CloneRule]]]:
         """The folders to recap, each with the rules placing checkouts in it"""
-        config = None
-        if config_path().is_file():
-            try:
-                config = CloneConfig.load()
+        try:
+            config = MgitConfig.load_if_any()
 
-            except MgitError:
-                if self.folder is None:
-                    raise  # The folders come from the config
+        except MgitError:
+            if self.folder is None:
+                raise  # The folders come from the config
 
-                # `Workspace.scan()` warns about it
+            config = None  # `Workspace.scan()` warns about it
 
         if self.folder is None and config and config.rules:
             return [(root, config.covering(root)) for root in config.roots()]
@@ -632,7 +633,7 @@ def count_option(value: str) -> int:
 
 
 @cli_command
-class ReportCommand(CommandGroup):
+class ReportCommand(CommandGroup, ABC):
     """Report on a checkout: who wrote it, how healthy the project is, what git ignores."""
 
     short_name = "r"
@@ -681,7 +682,7 @@ class ReportCommand(CommandGroup):
             return cls(namespace)
 
         def run_single(self, console: Console, checkout: Checkout) -> bool:
-            config = CloneConfig.load_if_any()
+            config = MgitConfig.load_if_any()
             if fork := config.forked_from(checkout.path):
                 LOG.warning("reporting on a fork, %s, not on %s", *fork)
 
@@ -732,7 +733,7 @@ class ReportCommand(CommandGroup):
             return cls(namespace)
 
         def run_single(self, console: Console, checkout: Checkout) -> bool:
-            config = CloneConfig.load_if_any()
+            config = MgitConfig.load_if_any()
             if not self.offline and not checkout.snapshot.is_fresh:
                 with render.spinner(console, f"fetching {short_path(checkout.path)}", live_view(console)):
                     run = checkout.fetch()
@@ -787,12 +788,12 @@ class ReportCommand(CommandGroup):
             return True  # Hints aren't verdicts
 
         def run_multi(self, console: Console, workspace: Workspace) -> bool:
-            def look_at(checkout: Checkout) -> tuple[list[Hint], dict[str, object]]:
+            def look_at(checkout: Checkout) -> tuple[list[Hint], JsonObject]:
                 ignored = Ignored(checkout)  # Not kept: it has the paths of every committed file
                 return ignored.hints, ignored.as_json() if self.as_json else {}
 
             names = [checkout.name for checkout in workspace.checkouts]
-            results: dict[int, tuple[list[Hint], dict[str, object]] | MgitError] = {}
+            results: dict[int, tuple[list[Hint], JsonObject] | MgitError] = {}
             progress = render.OverviewProgress(console, workspace.path, len(names))
             with progress.shown(live_view(console) and not self.as_json):
                 for index, result in workspace.completed(look_at, self.workers):
@@ -829,17 +830,17 @@ class ConfigCommand(CliCommand):
         return cls(namespace.path_only)
 
     def run(self, console: Console) -> bool:
-        path = config_path()
+        path = ConfigFile.default_path()
         if self.path_only:
             print(path.absolute())  # Plain: no wrapping, no `~`, no color
             return True
 
         if not path.is_file():
-            CloneConfig.load(path)  # An error saying where the file goes, with a first rule to start from
+            MgitConfig.load(path)  # An error saying where the file goes, with a first rule to start from
 
         origin = "$MGIT_CONFIG" if os.environ.get("MGIT_CONFIG") else None
         console.print(render.config_files(ConfigFile.texts(path), origin))
-        CloneConfig.load(path)  # Anything wrong in the files: an error, once they're shown
+        MgitConfig.load(path)  # Anything wrong in the files: an error, once they're shown
         return True
 
 
@@ -1006,6 +1007,16 @@ def setup_logging(verbose: bool, color: bool | None = None):
     LOG.setLevel(logging.DEBUG if verbose else logging.WARNING)
 
 
+def is_cwd_gone() -> bool:
+    """Was the folder we're in deleted? (a shell can still be in it)"""
+    try:
+        os.getcwd()
+        return False
+
+    except FileNotFoundError:
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="mgit",
@@ -1019,8 +1030,8 @@ def main():
     add_global_arguments(global_options, with_defaults=False)
     subparsers = parser.add_subparsers(dest="command", title="Commands", metavar="COMMAND")
     subparsers.required = True
-    for command in COMMANDS:
-        add_command_parser(subparsers, command, global_options)
+    for command_type in COMMANDS:
+        add_command_parser(subparsers, command_type, global_options)
 
     namespace = parser.parse_args(normalized_cli_args(sys.argv[1:]))
     color = None if namespace.color == "auto" else namespace.color == "always"
@@ -1038,6 +1049,13 @@ def main():
     except MgitError as e:
         render.console(color, stderr=True).print(render.problem(e))
         sys.exit(e.exit_code)
+
+    except FileNotFoundError:  # Not checked upfront: `mgit <absolute folder>`, `mgit config`... work without a current folder
+        if not is_cwd_gone():
+            raise
+
+        render.console(color, stderr=True).print(render.problem(MgitError("The current folder no longer exists, `cd` to another one")))
+        sys.exit(1)
 
     except BrokenPipeError:  # `mgit ... | less`, left before the end: nobody reads the rest, `rich` exits the same way
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # Or Python complains when it flushes at exit

@@ -105,6 +105,25 @@ def test_errors(cli, git):
     assert "main only supports one git checkout" in cli.logged.stderr
 
 
+def test_deleted_cwd(cli, git, monkeypatch):
+    git.init("repo")
+    repo = Path("repo").absolute()
+    config = Path("mgit.toml").absolute()  # `info` needs one
+    config.write_text('[clone]\n"~/src/{owner}/{name}" = "github.com/{owner}/{name}"\n')
+    monkeypatch.setenv("MGIT_CONFIG", str(config))
+    gone = Path("gone").absolute()
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    for args in ("", "info", "../repo"):
+        cli.run(args)
+        assert cli.failed
+        assert "The current folder no longer exists" in cli.logged.stderr
+
+    cli.run(str(repo))  # Doesn't need the current folder
+    assert cli.succeeded
+
+
 def test_status_single(cli, git):
     repo = git.init("repo")
     repo.write_file("README.md", "changed")

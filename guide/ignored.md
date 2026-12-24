@@ -1,7 +1,7 @@
 # What's ignored, and why?
 
-A file doesn't show in `git status`, and you wonder why? `mgit report ignored` (`mgit r i`) lists what git ignores, and
-the rule behind each:
+Missing a file in `git status`? Run `mgit report ignored` (`mgit r i`) inside a checkout or
+give it a path.
 
 ```console
 $ mgit report ignored ~/src/acme/api
@@ -19,39 +19,37 @@ worth a look
   ignored only for you    web/node_modules/  ~/.config/git/ignore:2 node_modules/
 ```
 
-Each row is a rule: its file and line, its pattern, and some of what it ignores. A folder ignored as a whole counts as one.
-Rules that ignore nothing aren't listed.
-
-Rules come from the repo's `.gitignore` files, then from two places only you have: `.git/info/exclude`, for this checkout,
-and your own ignore file, for all of them (`~/.config/git/ignore`, unless you set `core.excludesFile`).
+Each row shows a rule, its location and up to three examples. A whole ignored directory counts
+as one entry. Rules can come from `.gitignore` files, `.git/info/exclude` in this checkout or
+your personal ignore file (usually `~/.config/git/ignore`).
 
 ## Worth a look
 
-These are hints, mgit can't know what you meant. There's no such part when there's nothing to say.
+These hints don't change files or make the command fail.
 
-- **committed, not ignored**, or **untracked, not ignored**: files nobody means to commit, like `node_modules/`,
-  `__pycache__/` or a private key. An untracked one is a `git add .` away from being committed
-- **missing from .gitignore**: what your project's tools will leave there one day, going by its `pyproject.toml`,
-  `package.json`, `Cargo.toml`, `pom.xml` or `build.gradle`. Said even when a folder ignores itself, as the `.venv/` made by `uv venv` does
-- **committed, but ignored**: committed by mistake, or a rule that ignores more than it should. git still follows changes to
-  these files, but a new one next to them would go unnoticed
-- **ignored only for you**: your own rules hide it, the repo's `.gitignore` doesn't. Anyone else could commit it.
-  Not said of `.DS_Store` and the like, your own rules are the right place for them, nor of a folder that ignores itself, as
-  `uv venv` makes them
+| Hint | Means |
+| --- | --- |
+| `committed, not ignored` | Git tracks a file nobody means to commit: generated, `.DS_Store`, a private key |
+| `untracked, not ignored` | The same, not tracked yet: `git add .` would add it |
+| `missing from .gitignore` | The root `.gitignore` lacks what your project's tools create, such as `node_modules/` |
+| `committed, but ignored` | Git tracks a file that a rule ignores. New files like it would go unnoticed |
+| `ignored only for you` | Only your own rules hide it, so someone else could commit it |
 
-Private keys come first, in red, going by their usual names: this is no security scanner. **If one was pushed, make a new
-one**, and revoke the old one. Deleting the file, even from the history, doesn't take it back from those who have it.
+Here `committed` includes newly staged files.
 
-Files in folders of tests, examples and docs aren't looked at for the first and last of these: their keys are usually made up.
+**If a private key was pushed, replace it and revoke the old one.** Deleting the file, even from
+the history, doesn't take it back from anyone who has it.
+
+mgit checks a few key filenames and looks inside `.pem` and `.key` files for private key headers.
+It skips many test, example and documentation folders. A quiet report can't rule out secrets.
 
 !!! warning "Before you clean up"
 
-    `git clean -dfX` deletes everything ignored, your `.env` included. Try it with `-n` instead of `-f` first: it only lists
-    what would go.
+    `git clean -dfX` can delete ignored files, including `.env`. Preview with `git clean -ndX`.
 
 ## All your checkouts
 
-Point it at a folder of checkouts to see only what's worth a look, in those that have something:
+On a [folder of checkouts](workspaces.md), mgit shows just the hints.
 
 ```console
 $ mgit r i ~/src
@@ -64,7 +62,7 @@ nothing worth a look in 14 other checkouts
 
 ## For other tools
 
-`--json` has every file, not only some, with its rule:
+`--json` includes every ignored entry and hint. To list repos missing a rule, use `jq`.
 
 ```console
 $ mgit r i --json ~/src | jq -r '.checkouts[] | select(any(.hints[]?; .kind == "missing")) | .name'

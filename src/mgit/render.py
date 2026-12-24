@@ -23,7 +23,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from mgit.clone import CONFIG_DOCS, NoConfigError
+from mgit.clone import Verdict
+from mgit.config import CONFIG_DOCS, NoConfigError
 from mgit.git import short_path
 from mgit.health import State
 from mgit.ignored import HintKind, readable
@@ -35,11 +36,12 @@ if TYPE_CHECKING:
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.clone import AuditEntry, CheckoutsFolder, CloneConfig, CloneRule, CloneTarget, FolderAudit, OriginRepair
-    from mgit.git import GitRun, GitStats
+    from mgit.clone import AuditEntry, CheckoutsFolder, CloneTarget, FolderAudit, OriginRepair
+    from mgit.config import CloneRule, MgitConfig
+    from mgit.git import GitRun, GitStats, MgitError
     from mgit.health import ProjectHealth
     from mgit.ignored import Hint, Ignored, Rule
-    from mgit.model import Branch, MgitError, Note, Overview, Report, Snapshot, TuneCall, Tuning, Worktree
+    from mgit.model import Branch, Note, Overview, Report, Snapshot, TuneCall, Tuning, Worktree
     from mgit.people import AgentUse, CommitStats, Contributor, Contributors, Lines, Trend
 
 DAY = 24 * 60 * 60
@@ -193,7 +195,7 @@ class LogHandler(logging.Handler):
             # Not printed by `self.console`: it would bypass the `sys.stderr` a live view sets, and garble that view
             sys.stderr.write(capture.get())
 
-        except Exception:
+        except Exception:  # noqa: BLE001, as stdlib handlers do: a bad log line must not stop the program
             self.handleError(record)
 
 
@@ -566,8 +568,6 @@ class AuditProgress:
         self.audit = audit
 
     def view(self) -> Group:
-        from mgit.clone import Verdict
-
         audit = self.audit
         frame = WorkspaceProgress.spinner[int(self.console.get_time() * 10) % len(WorkspaceProgress.spinner)]
         target = Text(f"{frame} ", style=Style.note).append(short_path(audit.target), style=Style.heading)
@@ -1359,7 +1359,7 @@ def clone_details(
     checkout: AuditEntry | None = None,
     state: Text | None = None,
     after: Sequence[Text] = (),
-    config: CloneConfig | None = None,
+    config: MgitConfig | None = None,
 ) -> Group:
     """`mgit info`: the folder first (ready to `cd` into, its state only when not cloned, or `state`), the clone URL (a
     link to follow), then the details: what `mgit clone audit` makes of `checkout`, the declared placeholder's value,
@@ -1404,7 +1404,7 @@ def clone_details(
     return Group(folder, url_text(target.url), *detail_lines(rows), *after)
 
 
-def config_files_text(config: CloneConfig) -> Text:
+def config_files_text(config: MgitConfig) -> Text:
     """The config file, then the ones it includes (named as written when next to it), those not there said so"""
     text = Text(short_path(config.path))
     for path, there in config.included:
@@ -1584,8 +1584,6 @@ def repair_lines(repair: OriginRepair, name: str, width: int, problem: str | Non
 
 def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool) -> Text:
     """`7 repaired, 1 not repaired; left as is: 1 misplaced`: what `repair` did, and what it can't do"""
-    from mgit.clone import Verdict
-
     text = Text()
     if not repaired and not failed:
         text.append("nothing to repair", style=Style.note)
@@ -1606,8 +1604,6 @@ def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool
 
 def clone_audit(audit: FolderAudit, listed: bool) -> Group:
     """`mgit clone audit`: counts, the rules audited, then a line per verdict with sample names (each entry with `--list`)"""
-    from mgit.clone import Verdict
-
     head = Text(short_path(audit.target), style=Style.heading)
     lines = [head, *(Text(f"  rule {rule!r}", style=Style.note) for rule in audit.rules)]
     if not audit.folder.is_dir():

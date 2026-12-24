@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import ClassVar, TYPE_CHECKING
 from urllib.parse import quote, unquote_plus, urlencode, urljoin
 
-from mgit.clone import cache_path, write_cache
+from mgit.config import cache_path, write_cache
 from mgit.git import LOG, MgitError, short_path
 from mgit.model import Freshness, one_line
 
@@ -25,7 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from mgit.clone import Repo
+    from mgit.config import Repo
+    from mgit.git import JsonObject
 
 
 class ForgeError(MgitError):
@@ -122,6 +123,25 @@ class IssueCounts:
     closed: int  # Of those opened
 
 
+class Answer:
+    """A JSON object from the forge, or its cache: what's read from it is checked, and noted in `used`, all that's worth keeping"""
+
+    def __init__(self, found: JsonObject):
+        self.found = found
+        self.used: JsonObject = {}
+
+    def __repr__(self):
+        return f"Answer({', '.join(self.found)})"
+
+    def value[T](self, key: str, kind: type[T]) -> T:
+        value = self.found.get(key)
+        if not isinstance(value, kind):
+            raise ForgeError(f"unexpected answer, no usable '{key}'")
+
+        self.used[key] = value
+        return value
+
+
 class ForgeCache:
     """What the forge answered, kept between runs for as long as a fetch counts as fresh: it limits how much it can be asked.
     A folder per repo, a file per question, as old as its last change. Answers only: no refusal, and nothing of the token.
@@ -137,7 +157,7 @@ class ForgeCache:
         """`name`: a repo's, checked (`Forge.checked_name()`), GitHub ignores its case"""
         return self.folder / name.lower() / f"{question}.json"
 
-    def get(self, name: str, question: str) -> dict[str, object] | None:
+    def get(self, name: str, question: str) -> JsonObject | None:
         """None when there's nothing, it's too old, or it can't be read"""
         path = self.path(name, question)
         try:
@@ -150,7 +170,7 @@ class ForgeCache:
 
         return None
 
-    def put(self, name: str, question: str, answer: dict[str, object]):
+    def put(self, name: str, question: str, answer: JsonObject):
         write_cache(self.path(name, question), answer)
 
 
@@ -183,15 +203,17 @@ class Forge:
 
     def repo(self, repo: Repo) -> ForgeRepo:
         path = self.checked_name(repo.path)
-        fields = {"full_name": str, "archived": bool, "stargazers_count": int, "has_issues": bool}
-        found = self._answer(path, "repo", f"/repos/{quote(path)}", fields, missing=f"{path} not found")
-        return ForgeRepo(
-            asked_as=path,
-            name=self.checked_name(self._value(found, "full_name", str)),
-            is_archived=self._value(found, "archived", bool),
-            stars=self._value(found, "stargazers_count", int),
-            has_issues=self._value(found, "has_issues", bool),
-        )
+
+        def read(answer: Answer) -> ForgeRepo:
+            return ForgeRepo(
+                asked_as=path,
+                name=self.checked_name(answer.value("full_name", str)),
+                is_archived=answer.value("archived", bool),
+                stars=answer.value("stargazers_count", int),
+                has_issues=answer.value("has_issues", bool),
+            )
+
+        return self._answer(path, "repo", f"/repos/{quote(path)}", read, missing=f"{path} not found")
 
     def issue_counts(self, repo: ForgeRepo) -> IssueCounts:
         """Three searches at most: `open_issues_count`, in what `repo()` gets, has the pull requests too"""
@@ -204,7 +226,7 @@ class Forge:
     def _count(self, repo: ForgeRepo, question: str, query: str) -> int:
         """By its current name: the search knows no other, it refuses a renamed repo's old one"""
         path = f"/search/issues?{urlencode({'q': f'repo:{repo.name} is:issue {query}', 'per_page': 1})}"
-        return self._value(self._answer(repo.asked_as, question, path, {"total_count": int}), "total_count", int)
+        return self._answer(repo.asked_as, question, path, lambda answer: answer.value("total_count", int))
 
     @classmethod
     def checked_name(cls, path: str) -> str:
@@ -215,22 +237,16 @@ class Forge:
 
         return path
 
-    @staticmethod
-    def _value[T](found: Mapping[str, object], key: str, kind: type[T]) -> T:
-        value = found.get(key)
-        if not isinstance(value, kind):
-            raise ForgeError(f"unexpected answer, no usable '{key}'")
-
-        return value
-
-    def _answer(self, name: str, question: str, path: str, fields: Mapping[str, type], missing: str | None = None) -> dict[str, object]:
-        """The `fields` of what's at `path`: from the cache if it has them, asked to the forge and kept there otherwise, as
+    def _answer[T](self, name: str, question: str, path: str, read: Callable[[Answer], T], missing: str | None = None) -> T:
+        """What `read` makes of the answer at `path`: from the cache if it can, asked to the forge and kept there otherwise, as
         `question` on the repo `name`: the same whenever it's asked, `path` can have a date in it
         """
         cached = self.cache.get(name, question) if self.cache else None
-        if cached is not None and all(isinstance(cached.get(key), kind) for key, kind in fields.items()):
-            LOG.debug("%s/%s: %s already asked", self.host, name, question)
-            return cached
+        if cached is not None:
+            with contextlib.suppress(ForgeError):  # Not usable, another version of mgit can have kept it: asked again
+                result = read(Answer(cached))
+                LOG.debug("%s/%s: %s already asked", self.host, name, question)
+                return result
 
         if self.offline:
             raise NotAsked
@@ -239,13 +255,14 @@ class Forge:
         if found.get("incomplete_results"):
             raise ForgeError("the search for issues timed out there")
 
-        answer: dict[str, object] = {key: self._value(found, key, kind) for key, kind in fields.items()}
+        answer = Answer(found)
+        result = read(answer)
         if self.cache:
-            self.cache.put(name, question, answer)
+            self.cache.put(name, question, answer.used)
 
-        return answer
+        return result
 
-    def _get(self, path: str, missing: str | None = None) -> dict[str, object]:
+    def _get(self, path: str, missing: str | None = None) -> JsonObject:
         """The JSON object at `path`, `missing` says what a 404 means"""
         url = f"{self.api}{path}"
         response = self._send(url)

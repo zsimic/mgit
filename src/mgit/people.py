@@ -24,6 +24,7 @@ from mgit.model import one_line
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from mgit.git import JsonObject
     from mgit.model import Checkout
 
 DAY = 24 * 60 * 60
@@ -222,7 +223,7 @@ class Lines:
     def __add__(self, other: Lines) -> Lines:
         return Lines(self.added + other.added, self.removed + other.removed)
 
-    def as_json(self, prefix="") -> dict[str, object]:
+    def as_json(self, prefix="") -> JsonObject:
         return {f"{prefix}lines_added": self.added, f"{prefix}lines_removed": self.removed}
 
 
@@ -247,7 +248,7 @@ class CommitStats:
         trend = self.trend + other.trend if self.trend and other.trend else self.trend or other.trend
         return CommitStats(self.commits + other.commits, max(self.last_commit, other.last_commit), lines, trend)
 
-    def counted_json(self, prefix="") -> dict[str, object]:
+    def counted_json(self, prefix="") -> JsonObject:
         """What was asked for (`--lines`, `--trend`)"""
         return (self.lines.as_json(prefix) if self.lines else {}) | (self.trend.as_json(prefix) if self.trend else {})
 
@@ -275,11 +276,11 @@ class AgentUse:
         """Those with the most commits first"""
         return sorted(self.by_agent.items(), key=lambda item: (-item[1].commits, item[0]))
 
-    def as_json(self, people: Counter[str] | None = None) -> dict[str, object]:
+    def as_json(self, people: Counter[str] | None = None) -> JsonObject:
         """`people`: how many use each"""
-        agents: list[dict[str, object]] = []
+        agents: list[JsonObject] = []
         for name, signed in self.ranked:
-            agent: dict[str, object] = {"name": name, "commits": signed.commits, "last_commit": iso_date(signed.last_commit)}
+            agent: JsonObject = {"name": name, "commits": signed.commits, "last_commit": iso_date(signed.last_commit)}
             agent |= signed.counted_json()
             if people is not None:
                 agent["people"] = people[name]
@@ -361,7 +362,7 @@ class Trend:
     def __add__(self, other: Trend) -> Trend:
         return Trend(tuple(a + b for a, b in zip_longest(self.counts, other.counts, fillvalue=0)))
 
-    def as_json(self, prefix="") -> dict[str, object]:
+    def as_json(self, prefix="") -> JsonObject:
         return {f"{prefix}trend": list(self.counts)}
 
 
@@ -471,9 +472,9 @@ class Contributor:
     def __repr__(self):
         return f"Contributor({self.name}, {self.commits} commits)"
 
-    def as_json(self, with_emails=False) -> dict[str, object]:
+    def as_json(self, with_emails=False) -> JsonObject:
         """For `--json`: no address in it, only how many, unless `with_emails`: also the way to see why they were linked"""
-        result: dict[str, object] = {
+        result: JsonObject = {
             "id": self.id,
             "name": self.name,
             "commits": self.commits,
@@ -832,10 +833,10 @@ class Contributors:
 
         return found
 
-    def as_json(self, with_emails=False) -> dict[str, object]:
+    def as_json(self, with_emails=False) -> JsonObject:
         """For `--json`: everyone, bots included, nothing cut"""
         lines = self.lines.as_json() | self.bot_lines.as_json("bot_") if self.lines and self.bot_lines else {}
-        trends: dict[str, object] = {}
+        trends: JsonObject = {}
         if self.periods and self.trend and self.bot_trend:
             starts = [iso_date(start) for start in self.periods.starts]
             trends = {"trend_starts": starts} | self.trend.as_json() | self.bot_trend.as_json("bot_")

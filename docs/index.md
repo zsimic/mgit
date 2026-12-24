@@ -1,81 +1,61 @@
 # mgit internal docs
 
-The *inside view* of the mgit repo, for people (and coding agents) working **on** it. Users want
-the [README](../README.md), which also says what each command does, and the user
-[guide](../guide/index.md) (`guide/`, published to <https://zsimic.github.io/mgit/>, see `zensical.toml`).
+For maintainers. See the [README](../README.md) for a first run, the [guide](../guide/index.md)
+for usage and the [changelog](../CHANGELOG.md) for release history.
 
-mgit is an argparse CLI with `rich` as its only runtime dependency. All of it lives in `src/mgit/`,
-in layers, each importing only from the ones before it (a group of classes gets its own module when
-it forms a layer, not to cap a file's length):
+## Follow a command
 
-- `git.py` — `Git` runs git, never letting it prompt, see [running git](./running-git.md).
-- `model.py` — what mgit knows about a checkout, see the [object model](./model.md) and the
-  [git reads](./git-reads.md) feeding it. The one exception to the layering: its
-  `layout_checkouts()` imports `clone.py` inside the function, reading the config for a workspace
-  (the checkouts along the rules' folders under it).
-- `clone.py` — from a pasted link (or a short name) to the folder its repo goes in, per the config
-  file, see [clone](./clone.md), and how far a folder of checkouts is from that, see
-  [audit](./audit.md).
-- `people.py` — who wrote the commits of a checkout, see [contributors](./contributors.md) and
-  [who is who](./who-is-who.md).
-- `forge.py` — `Forge`, GitHub's API: mgit's one HTTP client, and the one place with a secret, see
-  [health](./health.md#the-token-goes-to-its-host-only).
-- `health.py` — a repo's health: people behind it, pace, license, see [health](./health.md).
-- `ignored.py` — what git ignores, and why, see [ignored](./ignored.md).
-- `render.py` — turns the model into `rich` output, see [output](./output.md).
-- `cli.py` — the commands. Each one is a `CliCommand` subclass registered with `@cli_command`: its
-  name comes from the class name, `short_name` is its alias, the docstring's first line its help.
-  Start reading at `main()`: `normalized_cli_args()` is why a bare `mgit`, or `mgit <folder>`,
-  means `status`; `find_target()` picks one checkout or a workspace: the checkouts directly in a
-  folder, else along the clone rules' folders under it. A command parses arguments, asks the
-  model, prints. Most are a `FolderTargetCommand` overriding `act()`: what to
-  do to a checkout before its status is shown, run in the worker threads on a workspace. A
-  `CommandGroup` (`clone`, `report`) has subcommands instead, and maybe a default one.
+Start at `main()` in `src/mgit/cli.py`. `normalized_cli_args()` inserts `status` for a bare
+`mgit` or a folder, and `get` for `clone <link>`. Top-level `CliCommand` subclasses register
+with `@cli_command`. Groups own their subcommands. See [reports](./report.md) for an example.
 
-## What drives the design
+`FolderTargetCommand` asks `find_target()` for one checkout or a workspace. The common path
+runs `act()` before showing status. Commands with different output override `run_single()`
+and, unless `single_only`, `run_multi()`. In a workspace, read the lazy model **in the worker**.
+Leaving reads to the main thread serializes Git calls.
 
-- **One checkout first**: its output and speed come first. A workspace overview
-  (`mgit ~/projects`) is rarer: it runs the same model in parallel, never at the expense of the
-  single checkout.
-- **One owner per concept**: a class holds what was parsed from git and answers questions about
-  it; callers ask it rather than reach into its fields.
-- **The model knows nothing about colors or symbols**: they all live in `render.Style`.
-- **One snapshot of a checkout at a time**, dropped whole by any change made to the checkout.
-- **git never prompts**: a run that would ask for anything fails at once.
-- **mgit never changes what git does**: `tune` adds only speed-ups git uses on its own, see
-  [tune](./tune.md).
-- **`--json` where mgit adds something other tools can use**: what it worked out beyond git's own
-  answers (who is who and who is a bot, a repo's health, what's ignored by mistake, in `mgit report`). Not for what's mgit's own
-  view, or what git tells just as well (`status`, `fetch`, where checkouts go). See
-  [how it's done](./contributors.md#--json).
+## Where changes belong
 
-Not in scope: a git library (GitPython, pygit2, ...), caching what git says between runs (only what's asked to
-GitHub, or to a placeholder's command, is), remotes other than
-`origin`.
+The main dependencies run down the diagram. Imports may skip layers. Keep the
+single-checkout path cheap and put each decision on the object holding its evidence.
 
-Tests drive the CLI end to end (the `cli` fixture) against throwaway git repos (the `git` one), see
-`tests/conftest.py`, counting git calls from the `-vv` output. Model tests (`tests/test_model.py`)
-cover answers the CLI output is too coarse for. `tox.ini` is the hub: every check is a tox
-environment, and the GitHub workflows only call them.
+```text
+                cli
+                 │
+               render
+       ┌─────────┼─────────┐
+     health   ignored    clone
+   ┌───┴──┐      │         │
+people  forge    │         │
+   └──────┴────model───────┘
+                 │
+               config
+                 │
+                git
+```
 
-## Pages
+- **Presentation** — `cli.py` parses and orchestrates. `render.py` owns Rich, terminal safety,
+  colors and layout. See [output](./output.md).
+- **Features** — [clone and info](./clone.md), [audit and repair](./audit.md),
+  [ignored files](./ignored.md), [health](./health.md) (including the GitHub client in
+  `forge.py`) and [contributors](./contributors.md) with [identity rules](./who-is-who.md).
+- **Checkouts** — the [object model](./model.md), [Git reads](./git-reads.md),
+  [pull and groom](./safety.md), [tune](./tune.md) and [parallelism](./speed.md).
+- **Configuration** — [config](./config.md) sits below the model because workspace discovery
+  uses the same layouts as cloning.
+- **Git** — [running Git](./running-git.md) covers prompts, errors, interruption and tracing.
+  `git.py` imports no other mgit module.
 
-- [Contributing](./contributing.md) — local setup, running tests and checks.
-- [Object model](./model.md) — the classes, what each one owns, how they collaborate.
-- [Git reads](./git-reads.md) — which git command feeds which class, laziness, invalidation.
-- [Running git](./running-git.md) — no prompts ever, Ctrl-C, error summaries, `-v`.
-- [Pull and groom](./safety.md) — the guarantees of the commands that change a checkout.
-- [Output](./output.md) — what the renderer draws, and why it looks that way.
-- [Speed](./speed.md) — checkouts in parallel, few and cheap git calls.
-- [Tune](./tune.md) — what `mgit tune` may change in a checkout (nothing of what git does), and why.
-- [Clone](./clone.md) — `mgit clone <link>`: from any pasted link to a checkout in the right
-  folder, and `mgit info`: where a repo goes.
-- [Audit and repair](./audit.md) — `mgit clone audit` and `repair`: how far a folder of checkouts is
-  from what the rules would clone, and fixing `origin` URLs.
-- [Config](./config.md) — the config file, and the clone rules in it.
-- [Report](./report.md) — the `mgit report` group: what belongs in it, how to add one.
-- [Contributors](./contributors.md) — `mgit report contributors`: reading the log, shares, `--lines`, `--json`.
-- [Health](./health.md) — `mgit report health`: its rows, fetching first, GitHub's API and its token.
-- [Ignored](./ignored.md) — `mgit report ignored`: reading the rules, which files are worth a hint.
-- [Who is who](./who-is-who.md) — which authors are one person, which are bots, and how to change these rules.
-- [Proposed](./proposed/index.md) — designs for what isn't written yet.
+## Decisions
+
+- **mgit never changes what Git does.** See [tune](./tune.md) before writing to a checkout.
+- It runs plain `git` commands, with no Git library (GitPython, pygit2).
+- It caches nothing Git says between runs, only answers from GitHub and
+  [placeholder commands](./config.md#placeholders).
+- The default branch, cleanup and clone rules look at `origin` only.
+- `--json` is for what mgit works out itself, in [reports](./report.md). Status commands
+  have none, as Git tells that just as well.
+
+Start with [contributing](./contributing.md) for tests and checks. The CLI fixtures use
+throwaway repos. Keep experiments that change checkouts there too.
+See [TODO](./todo.md) for known gaps and [proposals](./proposed/index.md) for design drafts.

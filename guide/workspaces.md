@@ -1,19 +1,19 @@
 # Folders of checkouts
 
-Most commands take a folder: `mgit ~/projects`, `mgit groom ~/projects`. With none, they work on
-the checkout you're in, or on the current folder when you're not in one.
+`mgit ~/projects` checks repos in parallel and prints one line per checkout. Use
+`mgit pending ~/projects` to list changes, stashes and unpushed commits across repos.
+
+The unpushed count covers `HEAD` and all local branches, compared with all remote-tracking
+branches. mgit lists up to 30 of the newest such commits per checkout.
 
 ## Where mgit looks
 
-mgit doesn't search your disk: it expects checkouts where you'd keep them, in a known layout.
-
-1. **A checkout**: the folder is a repo (or you're anywhere inside one): that one.
-2. **A folder of checkouts**: the checkouts directly in it, one level down. Hidden folders are
-   skipped, worktrees count.
-3. **Along your clone rules' layout**: when your [config](config.md) has a rule like
-   `~/src/{owner}/{name}`, mgit follows that layout too: `mgit ~/src` shows `psf/requests`,
-   `astral-sh/uv`..., each named by its path in the folder. It works partway down too: `mgit
-   ~/src/astral-sh`.
+- **No path** — mgit uses the checkout you're in, even from a subfolder. Outside a checkout,
+    it looks in the current folder.
+- **An explicit path** — give the checkout root or a folder containing checkouts. mgit looks
+    directly inside that folder, skipping hidden folders. Linked worktrees count.
+- **With [clone rules](config.md)** — mgit also follows the configured layout. With
+    `~/src/{owner}/{name}`, you can run `mgit ~/src` or narrow it to `mgit ~/src/astral-sh`.
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit ~/src
 astral-sh/ruff         <span class="default">main</span>
@@ -21,14 +21,13 @@ astral-sh/ruff         <span class="default">main</span>
   psf/requests  <span class="mod">Δ1</span>     <span class="local">fix-retry</span>
 </code></pre>
 
-That's all: checkouts deeper than that, or off the layout, aren't looked for. Walking a whole tree
-would be slow (think of a `node_modules`), and would turn up checkouts that don't belong in the
-list (vendored copies, submodules of other checkouts).
+mgit stops at a checkout and only descends through folders that fit a configured layout.
+If a folder has the same name as a command, use a path like `mgit ./groom`.
+Typing `mgit groom` runs the cleanup command.
 
 ## Repos at mixed depths
 
-Your own repos directly in `~/workspace`, the ones of a project tucked in a folder of their own?
-Say so with clone rules, and mgit follows that layout:
+These rules put your repos directly in `~/workspace` and two organizations' repos under `ha/`.
 
 ```toml
 [clone]
@@ -42,22 +41,18 @@ ha/matterjs-server        <span class="default">main</span>
            my-repo  <span class="mod">Δ1</span>    <span class="default">main</span>
 </code></pre>
 
-The same rules tell `mgit clone` where new repos go.
+## Update a folder
 
-## One line each
+`fetch`, `pull`, `groom` and `tune` work across a folder. Check the scope with plain `mgit` first,
+especially before [deleting branches](groom.md). `mgit main` takes a single checkout.
 
-On a folder, each checkout gets one row, checked in parallel (8 at a time), the markers lined up in
-columns: the same symbols as for [one checkout](status.md), without the file list. `mgit pending`
-lists, for each checkout, what it holds that exists nowhere else.
-
-Every command that changes something (`fetch`, `pull`, `groom`, `main`, `tune`) runs on each
-checkout of the folder, and says what it did on its row, or what stopped it: one checkout failing
-doesn't stop the others.
+Most errors affect only one checkout. If Git tries to prompt for credentials, mgit can stop
+the whole run. Changes already made remain in place.
 
 ## Hundreds of checkouts
 
-One line each gets long. `mgit overview` recaps instead, a row per folder in it (a `{group}`), the
-ones with the most pending first: where's work you may have forgotten about?
+`mgit overview` groups checkouts by the first folder in their path. Groups with the most
+pending work come first. The remaining groups can share a summary row.
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit overview ~/projects
 <b>~/projects</b>  <span class="dim">604 checkouts in 186 folders</span>
@@ -73,12 +68,10 @@ ones with the most pending first: where's work you may have forgotten about?
   <b>total</b>             604      <span class="mod">146</span>        <span class="local">13</span>         <span class="groom">23</span>       <span class="local">19</span>          <span class="old">277</span>
 </code></pre>
 
-- **changes**: checkouts with uncommitted changes, untracked files included
-- **unpushed**: checkouts with commits on no remote branch
-- **groomable**: branches `mgit groom` would delete (`†`)
-- **stashes**: stashes, all checkouts added up
-- **stale fetch**: checkouts last fetched more than 4 weeks ago
+- **Changes** and **unpushed** count checkouts with pending files (including untracked files)
+    and unpushed commits, respectively.
+- **Groomable** counts branches marked `†`. **Stashes** counts individual stashes.
+- **Stale fetch** counts checkouts with an upstream and a known fetch age over four weeks.
 
-It reads only what's local, like plain `mgit`: nothing fetched, nothing changed. With no folder,
-it recaps every folder your [clone rules](config.md) place checkouts in. Then `mgit ~/projects/team`
-shows that folder's checkouts one line each, `mgit pending ~/projects/team` what they hold.
+With no path, `overview` uses your configured clone roots, or the current folder if there are
+no rules. It doesn't fetch. Use `mgit pending ~/projects/team` to inspect a group.

@@ -8,10 +8,14 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from mgit.people import Agents, Author, Bots, Contributors, Identities, Since
+
+if TYPE_CHECKING:
+    from mgit.git import JsonObject
 
 DAY = 24 * 60 * 60
 
@@ -39,7 +43,7 @@ def people(*commits: tuple[int, str, str]) -> list[set[tuple[str, str]]]:
         [("acme77", "a@example.net"), ("acme77", "b@example.net")],
     ],
 )
-def test_same_person(same):
+def test_same_person(same: list[tuple[str, str]]):
     assert people(*((1, *author) for author in same)) == [set(same)]
 
 
@@ -61,7 +65,7 @@ def test_same_person(same):
         [("Jane", "a@example.net"), ("Jane", "b@example.net"), ("JD", "c@example.net"), ("JD", "d@example.net")],
     ],
 )
-def test_different_people(apart):
+def test_different_people(apart: list[tuple[str, str]]):
     assert len(people(*((1, *author) for author in apart))) == len(apart)
 
 
@@ -97,7 +101,7 @@ def test_wrong_links():
     assert len(people((9, "Jane Doe", team), (6, "Jane Roe", team), (3, "J. Roe-Poe", team), (1, "Kim Poe", team))) == 1
 
 
-def report(*commits: tuple[int, str, str]) -> list[dict]:
+def report(*commits: tuple[int, str, str]) -> list[JsonObject]:
     """Everyone in the JSON for `(commits, name, address)`, bots last"""
     found = Contributors((f"{name}{address}{i}\t0\t{address}\t{name}" for count, name, address in commits for i in range(count)), Bots())
     return [who.as_json() for who in (*found.people, *found.bots)]
@@ -506,7 +510,7 @@ def test_lines(cli, git):
     """`--lines`: what people write, not what tools do, nor files only moved"""
     repo = git.init("work", include_readme=False)
 
-    def commit_files(author: str, **files: str | bytes):
+    def commit_files(author: str, files: dict[str, str | bytes]):
         for name, contents in files.items():
             path = repo.cwd / name.replace("__", "/")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -519,10 +523,10 @@ def test_lines(cli, git):
     ten = "".join(f"line {i}\n" for i in range(10))
     attributes = "made.txt linguist-generated\nlib/** linguist-vendored=true\nthird_party/** -linguist-vendored\n"
     commit_files(
-        jane, **{".gitattributes": attributes, "made.txt": ten, "lib__a.c": ten, "vendor__b.c": ten, "uv.lock": ten, 'é "q.txt': ten}
+        jane, {".gitattributes": attributes, "made.txt": ten, "lib__a.c": ten, "vendor__b.c": ten, "uv.lock": ten, 'é "q.txt': ten}
     )
-    commit_files(robin, **{"third_party__own.c": "1\n2\n", "x.bin": b"\0\1", "web__package-lock.json": ten, "app.min.js": ten})
-    commit_files("acme[bot] <acme@example.net>", **{"uv.lock": "changed\n", "vendoring.md": "1\n2\n3\n4\n5\n"})
+    commit_files(robin, {"third_party__own.c": "1\n2\n", "x.bin": b"\0\1", "web__package-lock.json": ten, "app.min.js": ten})
+    commit_files("acme[bot] <acme@example.net>", {"uv.lock": "changed\n", "vendoring.md": "1\n2\n3\n4\n5\n"})
     os.mkdir(repo.cwd / "docs")
     repo.run_git("mv", 'é "q.txt', "docs/moved.txt")
     (repo.cwd / "docs/moved.txt").write_text(ten.replace("line 3", "changed"))
@@ -591,7 +595,7 @@ def test_contributors_setup(cli, git, project):
     for text, problem in (
         ("[report]\nbots = 1", "[report] bots: a list of regexes"),
         ("[report]\nx = 1", "[report] takes `bots`, nothing else"),
-        ('report = "x"', "[report] takes `bots`, nothing else"),
+        ('report = "x"', "[report] must be a table"),
         ('[report]\nbots = ["(x"]', "[report] bots: '(x': missing )"),
     ):
         config.write_text(text)

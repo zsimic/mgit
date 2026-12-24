@@ -33,7 +33,7 @@ GIT_CONFIG = """
 
 
 class TempGitRepo:
-    _templates: ClassVar[dict[tuple, tuple[Path, float]]] = {}  # Key -> (folder, when it was built)
+    _templates: ClassVar[dict[tuple[object, ...], tuple[Path, float]]] = {}  # Key -> (folder, when it was built)
     template_root: ClassVar[Path]  # Set by the `_git_templates` fixture
 
     def __init__(self, relative_path: str):
@@ -65,7 +65,7 @@ class TempGitRepo:
         return cls(relative_path)
 
     @classmethod
-    def template(cls, key: tuple, build) -> Path:
+    def template(cls, key: tuple[object, ...], build) -> Path:
         """Folder with the repos `build(folder)` makes: built once, then copied by each test, much faster than git"""
         built = cls._templates.get(key)
         if built is None or time.time() - built[1] > TEMPLATE_MAX_AGE:
@@ -187,6 +187,13 @@ def _git_templates(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_user_config(monkeypatch, tmp_path_factory):
+    """No test sees the user's config file, nor their global git ignores (git looks for them there too)"""
+    monkeypatch.delenv("MGIT_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("no-config")))
+
+
+@pytest.fixture(autouse=True)
 def _no_forge(monkeypatch, tmp_path_factory):
     """No test asks the real one, nor sees the user's token, nor what it answered them (`mgit`'s caches)"""
 
@@ -213,11 +220,12 @@ def _reset_logging():
 
 
 class Logged:
-    """What one `cli.run()` printed"""
+    """What came of one `cli.run()`: what it printed, and its exit code"""
 
-    def __init__(self, stdout: str, stderr: str):
+    def __init__(self, stdout: str, stderr: str, exit_code: int):
         self.stdout = stdout
         self.stderr = stderr
+        self.exit_code = exit_code
 
     def __repr__(self):
         return f"stdout: {self.stdout}\nstderr: {self.stderr}"
@@ -229,26 +237,35 @@ class Logged:
 class CliRunner:
     """Runs `mgit` in this process, as its command line would: an exception `main()` lets through fails the test"""
 
-    exit_code: int
-    logged: Logged  # Output of the last run
+    _logged: Logged | None = None
 
     def run(self, *args: str):
         """Run with `args`, or with the words of a single string"""
         if len(args) == 1:
             args = tuple(args[0].split())
 
-        stdout, stderr = io.StringIO(), io.StringIO()
-        self.exit_code = 0
+        self._logged = None
+        stdout, stderr, exit_code = io.StringIO(), io.StringIO(), 0
         with pytest.MonkeyPatch.context() as m, contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             m.setattr(sys, "argv", ["mgit", *args])
             try:
                 main()
 
             except SystemExit as e:
-                self.exit_code = 1 if isinstance(e.code, str) else e.code or 0
+                exit_code = 1 if isinstance(e.code, str) else e.code or 0
 
-        self.logged = Logged(stdout.getvalue(), stderr.getvalue())
-        print(f"mgit {' '.join(args)}: exit {self.exit_code}\n{self.logged}")
+        self._logged = Logged(stdout.getvalue(), stderr.getvalue(), exit_code)
+        print(f"mgit {' '.join(args)}: exit {exit_code}\n{self._logged}")
+
+    @property
+    def logged(self) -> Logged:
+        """The last run"""
+        assert self._logged, "no `cli.run()` to check yet"
+        return self._logged
+
+    @property
+    def exit_code(self) -> int:
+        return self.logged.exit_code
 
     @property
     def succeeded(self) -> bool:
@@ -267,7 +284,7 @@ def cli(tmp_path, monkeypatch) -> CliRunner:
 
 
 @pytest.fixture
-def git():
+def git() -> type[TempGitRepo]:
     return TempGitRepo
 
 

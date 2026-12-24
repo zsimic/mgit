@@ -2,8 +2,8 @@
 
 # Pick up where you left off
 
-<p class="mgit-tagline">mgit is a small command-line tool that shows where all your git checkouts stand:
-unpushed commits, forgotten edits, stale fetches. Then it sweeps up the branches you're done with.</p>
+<p class="mgit-tagline">mgit is a command-line tool that shows uncommitted files,
+unpushed commits and merged branches in one Git checkout or a whole folder of them.</p>
 
 [Get started](start.md){ .md-button .md-button--primary }
 [All commands](commands.md){ .md-button }
@@ -18,16 +18,15 @@ unpushed commits, forgotten edits, stale fetches. Then it sweeps up the branches
 website            <span class="pushed">↓3</span> <span class="default">main</span> <span class="dim">+1</span><span class="groom">†</span>
 </code></pre>
 
-One line per repo, quiet when there's nothing to say:
+- `cli` has one commit to push (`↑1`), two modified files and one untracked file.
+- `docs` is on a branch marked for cleanup (`†`).
+- `legacy` last tried to fetch 11 weeks ago. `website` is three commits behind (`↓3`).
 
-- `cli` has a commit to push (`↑1`), and edits not committed yet
-- `docs` is on a branch that got merged (`†`): it can go
-- `legacy` wasn't fetched in 11 weeks, `website` is 3 commits behind (`↓3`)
+Plain `mgit` uses local Git data and leaves your branches and working files alone.
+With [uv](https://docs.astral.sh/uv/), try it inside a repo.
 
-Try it inside any repo, with [uv](https://docs.astral.sh/uv/), there's nothing to install or set up:
-
-```console
-$ uvx mgit
+```sh
+uvx mgit
 ```
 
 ## What it can do
@@ -38,15 +37,15 @@ $ uvx mgit
 
     ---
 
-    The fix you never pushed, the file you meant to commit: one `mgit`, not five git commands.
+    Read the branch, file counts and fetch age in a single line.
 
     [:octicons-arrow-right-24: Read the status](status.md)
 
--   :material-folder-multiple-outline:{ .lg .middle } **Look at all your repos at once**
+-   :material-folder-multiple-outline:{ .lg .middle } **Check a folder of repos**
 
     ---
 
-    `mgit ~/projects` checks them in parallel, and shows which ones need you.
+    Check direct subfolders and the deeper layouts in your clone rules.
 
     [:octicons-arrow-right-24: Folders of checkouts](workspaces.md)
 
@@ -54,25 +53,23 @@ $ uvx mgit
 
     ---
 
-    Squash-merged ones too, which `git branch -d` doesn't recognize. `mgit groom` does, carefully.
+    Review candidates before `mgit groom` deletes branches locally and on `origin`.
 
     [:octicons-arrow-right-24: Sweep up branches](groom.md)
 
--   :material-link-variant:{ .lg .middle } **Clone from any link**
+-   :material-link-variant:{ .lg .middle } **Clone from a link**
 
     ---
 
-    A file, a pull request, a code search result: `mgit clone <link>` finds the repo, and puts it in
-    the right folder.
+    Set a folder rule, then give `mgit clone` a file or pull request link.
 
-    [:octicons-arrow-right-24: Clone from any link](clone.md)
+    [:octicons-arrow-right-24: Clone from a link](clone.md)
 
 -   :material-heart-pulse:{ .lg .middle } **Size up a project**
 
     ---
 
-    Before you adopt it, `mgit report` shows what you sign up for: the people behind it, its pace, its
-    license.
+    Check the people, pace and license of a project with `mgit report health`.
 
     [:octicons-arrow-right-24: Repo health report](health.md) · [Who wrote it](contributors.md)
 
@@ -80,13 +77,8 @@ $ uvx mgit
 
     ---
 
-    Which rule hides that file, and what's missing from your `.gitignore`.
+    Find the rule hiding a file with `mgit report ignored`.
 
     [:octicons-arrow-right-24: What's ignored, and why](ignored.md)
 
 </div>
-
-## What it isn't
-
-Not a git replacement: it reads what git already knows, and runs plain git commands when you ask it to
-change something. Plain `mgit` never fetches, never writes, and your checkouts stay ordinary git checkouts.

@@ -12,6 +12,7 @@ from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
+from mgit.config import MgitConfig
 from mgit.git import Git, GitPrompted, in_parallel, LOG, MgitError, short_path
 
 if TYPE_CHECKING:
@@ -1194,7 +1195,7 @@ class Workspace:
         children = sorted(path.iterdir(), key=lambda x: x.name)
         direct = [child for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
         try:
-            laid_out = layout_checkouts(path)
+            laid_out = MgitConfig.load_if_any().layout_checkouts(path)
 
         except MgitError as e:
             if not direct:
@@ -1305,13 +1306,6 @@ class Overview:
     def ranked(self) -> list[tuple[str, Tally]]:
         """The groups, the ones with the most pending first, then the biggest"""
         return sorted(self.groups.items(), key=lambda item: (-item[1].pending, -item[1].checkouts, item[0]))
-
-
-def layout_checkouts(path: Path) -> list[Path]:
-    """The checkouts along the clone rules' folders under `path`, when there is a config file, see docs/config.md"""
-    from mgit.clone import CloneConfig, config_path  # Not at the top: `clone.py` builds on this module
-
-    return CloneConfig.load().layout_checkouts(path) if config_path().is_file() else []
 
 
 def find_target(folder: Path | None) -> Checkout | Workspace:
@@ -1482,11 +1476,10 @@ class TuneCall:
     def __repr__(self):
         return f"TuneCall({self.checkout.name}: git {' '.join(self.args)})"
 
-    def run(self) -> GitRun:
+    def run(self):
         checkout = self.checkout
         probe = self.action is TuneAction.PROBE_MTIMES  # Changes nothing: creates then removes a folder in the worktree
         self.result = checkout.git.run(*self.args) if probe else checkout.optimize(*self.args)
-        return self.result
 
     @property
     def ok(self) -> bool:

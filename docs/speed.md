@@ -7,17 +7,18 @@ plain `mgit` from 3.8 s to 0.8 s, and `mgit f` from ~60 s (nearly all network wa
 ## Checkouts in parallel
 
 `Workspace.completed(fn, workers)` applies `fn` to each checkout in a thread pool, yielding
-`(index, result)` as each one finishes, for the [live table](./output.md); `Workspace.run(fn)`
-yields the same results in name order. Threads suffice (the work is subprocesses), and checkouts
-share nothing. An `MgitError` stops only its checkout, yielded in place of the result;
-`GitPrompted` or Ctrl-C stops them all and interrupts every git still running.
+`(index, result)` as each one finishes, for the [live table](./output.md).
+`Workspace.run(fn)` yields the same results in name order. Threads spend most of their time
+waiting for subprocesses. Snapshots are separate, but [linked worktrees](./model.md) can share
+refs and contend for locks. An `MgitError` becomes a result for one checkout. `GitPrompted`
+or Ctrl-C cancels queued work and interrupts active Git processes.
 
-Each command says how many at once (`FolderTargetCommand.workers`):
+`FolderTargetCommand.workers` sets the default concurrency.
 
 - 16 for `fetch` and `pull`, mostly network wait: with every checkout fetching from one host,
   going from 8 to 16 saved 2 s out of 5.
 - 8 otherwise, `groom` included: it deletes remote branches with `git push`, possibly over ssh,
-  where sshd's default `MaxStartups 10:30:100` drops connections past 10 being set up at once.
+  where `MaxStartups 10:30:100` can drop connections once ten are awaiting authentication.
 
 `fn` must **read the snapshot in the worker**: parts are read on first access, so a main thread
 rendering untouched snapshots would run every `for-each-ref` and `status` itself, one checkout

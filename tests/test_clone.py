@@ -8,7 +8,8 @@ import pytest
 from rich.console import Console
 
 from mgit import render
-from mgit.clone import CloneConfig
+from mgit.clone import Cloner
+from mgit.config import MgitConfig
 from mgit.git import Git
 
 CONFIG = """
@@ -288,11 +289,22 @@ def test_info_errors(cli, config, monkeypatch):
         ('"~/a" = 1', "a pattern, or a list of patterns"),
         ("[placeholders.x]\nfolders = false", "needs `folders = true`, a `command`, or both"),
         ('[hosts."a.com"]\ncanonical.fetch = "https://a.com/x"', "canonical: URLs using {path}"),
+        ('[hosts."a.com"]\ncanonical.fetch = 1', '[hosts."a.com".canonical] fetch: a string'),
+        ("[hosts.x]\naliases = 1", "[hosts.x] aliases: a list of strings"),
+        ("[placeholders.x]\nfolder = true", "[placeholders.x] takes `folders`, `command` and `cached`, nothing else"),
+        ("[placeholders.x]\ncached = 1", "[placeholders.x] cached: true or false"),
+        ("[placeholders]\nx = 1", "[placeholders.x] must be a table"),
     ):
         config.write_text(f"[clone]\n{rules}\n")
         cli.run("info", "a.com/b-c-d")
         assert cli.failed
         assert problem in cli.logged
+
+    for table in ("clone", "hosts", "placeholders"):
+        config.write_text(f'{table} = "a.com"\n')
+        cli.run("config")
+        assert cli.failed
+        assert f"[{table}] must be a table" in cli.logged.stderr
 
     monkeypatch.setenv("MGIT_CONFIG", "no-such-file.toml")  # A first rule suggested, for the host of the link given
     cli.run("clone", "-n", "https://gitlab.com/group/repo/-/blob/main/x.py")
@@ -450,7 +462,7 @@ def test_layout_workspace(cli, git, config, monkeypatch):
 
 
 def test_audit_progress(config):
-    audit = CloneConfig.load(config).audits(Path("projects"))[0]
+    audit = Cloner(MgitConfig.load(config)).audits(Path("projects"))[0]
     buffer = io.StringIO()
     console = Console(file=buffer, width=300, color_system=None)
     progress = render.AuditProgress(console, audit)
@@ -661,3 +673,27 @@ def test_clone_repair(cli, git, monkeypatch):
     cli.run("clone", "repair", "local/tool")
     assert cli.succeeded
     assert "nothing to repair" in cli.logged
+
+
+@pytest.mark.usefixtures("config")
+def test_origin_past_a_rule(cli, git, monkeypatch):
+    """A rule matching only the start of an `origin` (a GitLab subgroup's repo) says nothing of it, even when that start is a repo"""
+    local_ssh(monkeypatch, git, "acme/kit", "acme/kit/nested")
+    nested = git.init("local/nested", include_readme=False)
+    nested.remote("add", "origin", "local.example.com:acme/kit/nested.git")
+    cli.run("clone", "audit", "--list", "local")
+    assert cli.failed
+    assert "nested  origin matches no rule local.example.com/acme/kit/nested" in cli.logged
+
+    cli.run("clone", "repair", "--dry-run", "local")
+    assert "nothing to repair" in cli.logged
+    cli.run("clone", "repair", "local")
+    assert "nothing to repair" in cli.logged
+    assert nested.remote("get-url", "origin") == "local.example.com:acme/kit/nested.git"
+
+    cli.run("clone", "nested")  # A short name finding that checkout: not `acme/kit` either
+    assert cli.failed
+    assert " matches local.example.com/acme/kit/nested" in cli.logged.stderr
+    assert not Path("local/kit").exists()
+
+    assert shown(cli, "https://local.example.com/acme/kit/pull/12")["repo"] == "local.example.com/acme/kit"  # A link can go on

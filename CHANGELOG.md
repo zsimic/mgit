@@ -1,6 +1,11 @@
 # Changelog
 
-The highlights of each version, the [guide](https://zsimic.github.io/mgit/) has the details.
+## 2.5.1
+
+- Clearer errors on config mistakes
+- Fixed `mgit clone repair` setting `origin` to another repo, when a clone rule matched only the start
+  of its URL (repos in GitLab subgroups)
+- Internal redesign
 
 ## 2.5.0
 

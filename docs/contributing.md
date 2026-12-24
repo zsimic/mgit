@@ -1,37 +1,46 @@
 # Contributing
 
-Contributions are welcome. [tox](https://github.com/tox-dev/tox) drives the full test run,
-packaging metadata lives in `pyproject.toml`, and versions come from git tags via `setuptools-scm`.
+Contributions are welcome. Versions come from Git tags via `setuptools-scm`.
+In a checkout, run the following to install mgit in editable mode and try it.
 
-## Get going locally
-
-```shell
-git clone https://github.com/zsimic/mgit.git  # or your own fork
-cd mgit
-uv sync  # creates ./.venv, with mgit installed in editable mode
+```sh
+uv sync
 .venv/bin/mgit --help
+.venv/bin/pytest -n 8 tests
 ```
 
-## Running the tests
+## Testing changes
 
-`.venv/bin/pytest` for quick iterations (`-n 8` runs tests in parallel, as `tox` does), `tox` for
-the whole thing (CI calls its environments). Its `envlist` tests on the Python tox runs on (`py`):
-with `uvx --with tox-uv tox`, the one uv picks, newest first; `uvx --python 3.13 ...` or
-`tox -e py313` for another one. `tox -l` lists every environment, and `tox.ini` is the authority on
-what each one does.
+Prefer the `cli` and `git` fixtures in `tests/conftest.py`. They isolate configuration and
+use throwaway checkouts. Leave pytest's temporary directory outside the mgit checkout so
+the fixtures can verify their location and discovery tests don't find an enclosing repo.
+If color assertions fail, check whether the shell exports `NO_COLOR`.
 
-For coverage, run `tox -e py,coverage` (or several versions: `tox -e py313,py315,coverage`), then
-open `.tox/test-reports/htmlcov/index.html`.
-
-`tox -e slowtrace` reports the tests that wait the longest, and the line each one waits on most, with
-[pytest-slowtrace](https://github.com/thatch/pytest-slowtrace). Most of the suite's time goes to
-running git: what's worth fixing is a wait for a timeout, or repos set up with more git calls than needed.
+[Main command tests](../tests/test_cli.py) count Git calls using `-vv`.
+`tests/test_model.py` covers distinctions that don't show in the CLI.
+`tox -e slowtrace` helps separate timeout waits from unnecessary Git setup.
 
 ## Before you open a PR
 
-Plain `tox` must pass: its `envlist` is what both workflows run, so to make a check gate, or stop
-gating, edit `envlist` only. `tox -e reformat` applies the mechanical fixes for `style`. Type
-checkers left out of `envlist` are a second opinion (`tox -e <typechecker>`).
+Run `tox` for tests, coverage and linters. `tox list` shows additional environments too.
+See `tox.ini` for commands and `.tox/test-reports/htmlcov/index.html` for local coverage.
 
-Ruff rules are listed with `select`, not `extend-select`: that one adds to ruff's default rules,
-which grow across ruff releases, and once failed `style` on a rule nobody had added.
+- `tox -e all-linters` skips tests. Add mandatory linters there and reflect new required
+  environments in CI. `basedpyright` runs separately as a second opinion.
+- `tox -e reformat` applies Ruff and rumdl fixes. Markdown wraps at 104 characters outside
+  tables and code. Defaults change over time, so check new warnings before disabling rules.
+- `tox -e guide` builds the [guide](../guide/index.md) strictly. Append `-- serve` to preview.
+- `tox -e links -- --offline` checks local links, including README links to the built guide.
+  Drop `-- --offline` to check external sites too, especially before releases.
+
+## Let type checkers nudge the design
+
+Before silencing a checker, look for what the code could express more clearly.
+
+- Repeated dictionary checks suggest a class that validates its inputs, like `ConfigTable`
+  and `Answer`. Type external input as `object` so the checker demands that validation.
+  `Any` could mask crashes such as `hosts = "x"` in the config.
+- Group attributes that are always set together, like `Logged` in `tests/conftest.py`.
+  Give recurring types a searchable name such as `JsonObject`.
+- Annotate a returning fixture once at its definition. Zuban infers test arguments from it.
+  Leave yielding fixtures unannotated because it treats those as iterators.

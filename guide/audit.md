@@ -1,12 +1,11 @@
 # Tidy up old clones
 
-You can skip this page until you have lots of clones made by hand or by another tool, some misplaced, some
-from repos that moved since. `mgit clone audit` shows how far they are from what `mgit clone` would have
-done. It changes nothing.
+`mgit clone audit` compares existing checkouts with your [clone rules](config.md).
+It leaves checkouts in place and keeps their URLs unchanged.
 
 ```console
 $ mgit clone audit ~/projects
-~/projects  7 checkouts, 2 ok
+~/projects  5 checkouts, 2 ok
   rule git.example.com/acme/{group}-{name} -> ~/projects/{group}/{name}
   no origin               1  web/none
   origin matches no rule  1  old/plato
@@ -14,50 +13,38 @@ $ mgit clone audit ~/projects
   same history            2  web/kit, web/kit-fork
 ```
 
-With no folder, it audits every folder your rules place checkouts in. `--list` gives one line per
-checkout that isn't ok, with what's wrong. The exit code is 1 when anything isn't ok.
+Omit the folder to check all configured roots. Add `--list` for details on flagged entries.
+The exit code is 1 if anything fails the audit. `same history` alone is a hint about possible
+forks or copies and doesn't affect the exit code.
 
 ## Verdicts
 
-| Verdict                 | Means                                                                  |
-|-------------------------|------------------------------------------------------------------------|
-| no origin               | a checkout with no `origin` remote                                     |
-| origin matches no rule  | no rule says where its `origin` goes                                   |
-| not placeable           | a rule matches, but can't tell the folder (see [more rules](rules.md#folders-not-in-the-link)) |
-| misplaced               | its `origin` belongs in another folder                                 |
-| duplicate               | a second checkout of the same repo                                     |
-| unexpected file         | a file where only checkouts should be                                  |
-| folder not a checkout   | a folder where a checkout should be                                    |
-| origin not canonical    | the right repo, through another URL than your [host's](rules.md#the-url-in-origin) (ssh instead of https, an old name...) |
-| ok                      | where its `origin` says it goes                                        |
+| Verdict | Means |
+| --- | --- |
+| `no origin` | There's no remote named `origin` |
+| `origin matches no rule` | No rule covers its host and full repo path (GitLab subgroups need [their own rule](config.md#more-hosts)) |
+| `not placeable` | Two rules tie, or a [placeholder](rules.md#folders-not-in-the-link) has no clear value |
+| `misplaced` | Your rules put this repo in another folder |
+| `duplicate` | Another checkout has the same repo |
+| `unexpected file` or `folder not a checkout` | It doesn't fit the layout your rules describe |
+| `origin not canonical` | The fetch or push URL differs from your [host settings](rules.md#the-url-in-origin) |
 
-`same history` is a hint, not a verdict: different repos sharing their first commit, like forks or
-copies.
-
-## Move, or clone again?
-
-mgit moves and deletes nothing: moving a checkout breaks what holds its path (a `.venv`, worktrees,
-IDE settings). Cloning it again in the right place is safe, unless it holds work found nowhere else,
-so `audit` says which, for each misplaced or duplicate checkout:
-
-- `nothing local: safe to re-clone` (or `safe to remove`)
-- `local work:` uncommitted changes, stashes, unpushed commits, other worktrees
-
-## Renamed repos
-
-Forges keep serving a renamed repo under its old name, so an old checkout's `origin` may name it by
-a path no rule matches anymore. When the folder tells what the repo should be called, and that repo
-serves the very same branches and tags, `audit` knows it's the same repo with an outdated `origin`,
-and `repair` sets the new name.
+Before removing a clone, check for local work. `--list` can flag changes, stashes, unpushed
+commits and other worktrees. Even `nothing local` excludes ignored files such as `.env` and
+relies on your last fetch for remote branches.
 
 ## Repair
 
-```console
-$ mgit clone repair -n ~/github
-mgit   $ git remote set-url origin https://github.com/zsimic/mgit.git  was git@github.com:zsimic/mgit.git
-1 to repair; left as is: 1 misplaced (see `mgit clone audit --list`)
+Preview the proposed URL changes first.
+
+```sh
+mgit clone repair -n ~/projects
 ```
 
-`mgit clone repair <folder>` fixes the one verdict that has a fix: an `origin` that isn't the
-canonical URL. It checks the new URL answers before setting it, and shows the old one, to revert by
-hand. `-n` shows what it would do. Nothing else changes: a misplaced checkout stays where it is.
+Check that each new URL names the right repo.
+
+Audit and preview can contact remotes to infer a rename when the old URL matches no rule.
+Identical refs can also mean a copy.
+
+Run `mgit clone repair ~/projects` to apply the changes. It checks that new URLs answer first.
+It can update `origin` even for misplaced checkouts. It never moves or deletes them.

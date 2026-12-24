@@ -1,8 +1,7 @@
 # `mgit clone -`
 
-`mgit clone -` reads links from stdin, one per line, and clones each repo where the rules put it. A
-convenience on top of [clone](../clone.md), for a handful of repos some other tool lists, not a mass
-cloner:
+**Proposal.** `mgit clone -` would read one link per line from stdin and [clone](../clone.md)
+each repo where the rules put it.
 
 ```console
 $ gh repo list zsimic --source --limit 10 --json url --jq '.[].url' | mgit clone -
@@ -17,8 +16,9 @@ $ gh repo list zsimic --source --limit 10 --json url --jq '.[].url' | mgit clone
 - The repos a code search finds, to try a change on all of them (a new Python version, say) before
   asking anyone to make it. That list can be long, and works the same.
 
-`... | xargs -n1 mgit clone` does the job today, one repo at a time. What `-` adds: the whole list is
-checked before anything is cloned, clones run side by side, one summary. Nice to have: it comes last.
+For simple repo URLs, `... | xargs -n1 mgit clone` works today, one repo at a time. What `-` adds: the
+whole list is checked before anything is cloned, clones run side by side, one summary. Nice to have: it
+comes last.
 
 ## One argument, still
 
@@ -43,7 +43,7 @@ isn't an owner and a name to mgit but [a folder](../clone.md#short-names): with 
 `git.example.com/acme/web-kit`, and only the network can tell. Tools that list repos can all give
 links. Accepting `owner/name` later would break nothing, the other way around would.
 
-So a line goes to `link_segments()` then `CloneConfig.place()`, not through `resolve()`, which also
+So a line goes to `link_segments()` then `MgitConfig.place()`, not through `resolve()`, which also
 takes short names and folders.
 
 ## All clear, or nothing cloned
