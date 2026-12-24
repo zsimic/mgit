@@ -13,9 +13,10 @@ $ mgit clone audit ~/projects
   same history            2  web/kit, web/kit-fork
 ```
 
-Omit the folder to check all configured roots. Add `--list` for details on flagged entries.
-The exit code is 1 if anything fails the audit. `same history` alone is a hint about possible
-forks or copies and doesn't affect the exit code.
+Without a folder, it audits the checkout you're in, or else the current folder. Use `--all`
+to audit every folder your rules place checkouts in. Add `--list` for details
+on flagged entries. The exit code is 1 if anything fails the audit. `same history` alone is a hint about
+possible forks or copies and doesn't affect the exit code.
 
 ## Verdicts
 

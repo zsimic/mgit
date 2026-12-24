@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from mgit.config import CloneRule, Host, Layout, link_segments, MgitConfig, NoKnownValue, Placement, RE_SHORT_NAME, Repo
 from mgit.git import CulpritError, Git, GitPrompted, GitRun, LOG, MgitError, short_path
-from mgit.model import LocalWork
+from mgit.model import Checkout, LocalWork, target_folder
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -171,18 +171,19 @@ class Cloner:
     def target(self, placement: Placement) -> CloneTarget:
         return CloneTarget(self.config, placement, self.config.host(placement.repo.host).fetch_url(placement.repo))
 
-    def audits(self, folder: Path | None) -> list[FolderAudit]:
-        """`mgit clone audit`: `folder`, or every folder the rules place checkouts in, each holding the rules it audits"""
-        if folder is not None:
-            folder = folder.absolute()  # `~` expanded by the CLI already
-            checkout = folder if (folder / ".git").exists() else None  # One checkout: judged within its folder
-            folder = folder.parent if checkout else folder
-            rules = self.config.covering(folder)
-            if not rules:
-                raise CulpritError(f"No rule in {short_path(self.config.path)} places checkouts in ", folder)
+    def audit(self, folder: Path | None) -> FolderAudit:
+        """`mgit clone audit`: a checkout, or a folder of them, see `target_folder()` for the default"""
+        folder = target_folder(folder)
+        checkout = folder if Checkout.is_checkout(folder) else None  # One checkout: judged within its folder
+        folder = folder.parent if checkout else folder
+        rules = self.config.covering(folder)
+        if not rules:
+            raise CulpritError(f"No rule in {short_path(self.config.path)} places checkouts in ", folder)
 
-            return [FolderAudit(self.config, folder, rules, only=checkout)]
+        return FolderAudit(self.config, folder, rules, only=checkout)
 
+    def audit_all(self) -> list[FolderAudit]:
+        """`mgit clone audit --all`: every folder the rules place checkouts in, each with the rules it's audited against"""
         return [FolderAudit(self.config, root, self.config.covering(root)) for root in self.config.roots()]
 
 
@@ -339,7 +340,7 @@ class AuditEntry:
 
 
 class FolderAudit:
-    """`mgit clone audit <folder>`: how far what's in `folder` is from what the rules would clone there
+    """`mgit clone audit`: how far what's in `folder` is from what the rules would clone there
 
     Walks the levels of the rules' folders: a checkout anywhere is judged by its origin, a file or a folder that can't be
     a level of the layout is reported, and looked into once (for checkouts in it), never deeper.

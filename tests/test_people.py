@@ -409,13 +409,16 @@ def test_contributors(cli, git, project):
     assert output(cli)[1:] == [
         "author           commits  share  last commit",
         "Jane Doe               6    67%           1w",
-        "⋯ 2 more people, --all to see them",
+        "⋯ 2 more people, --top all to see them",
         "",
         "1 more commit by 1 bot, 10% of all",
         "dependabot[bot]        1   100%           2d",  # Of the bots' commits
     ]
 
     everything = cli.logged.stdout
+    cli.run("r c --top all project")
+    assert "Jane Doe" in cli.logged.stdout
+    assert "more people" not in cli.logged.stdout
     cli.run("report contributors --bots --top 1 --since start project")
     assert cli.logged.stdout == everything
 
@@ -423,7 +426,7 @@ def test_contributors(cli, git, project):
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 15 * DAY))
     cli.run("r c --since 15d project")
     assert output(cli)[0] == f"3 commits by 2 people since {day}, 1 wrote half of them"
-    cli.run(f"r c --since {day} --all project")
+    cli.run(f"r c --since {day} --top all project")
     assert output(cli)[0] == f"3 commits by 2 people since {day}, 1 wrote half of them"
     reflog = project / ".git/logs/HEAD"
     cloned, _, rest = reflog.read_text().partition("\n")
@@ -445,7 +448,7 @@ def test_contributors(cli, git, project):
         "dependabot[bot]        1   100%           2d",
     ]
 
-    for refused in ("--since 90days", "--since 0d", "--top 0", "--top x", "--top 3 --all"):
+    for refused in ("--since 90days", "--since 0d", "--top 0", "--top x", "--all"):
         cli.run(f"r c {refused} project")
         assert cli.exit_code == 2
 

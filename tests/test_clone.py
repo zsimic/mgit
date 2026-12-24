@@ -403,8 +403,17 @@ def test_clone_audit(cli, git, monkeypatch):
     cli.run("clone", "audit", "--list", "projects")
     assert "web/fork        ok, same history as web/oldie\n" in cli.logged.stdout
 
-    cli.run("clone", "audit")  # Every folder of the rules
+    cli.run("clone", "audit", "github")  # A rule's folder, not created yet
     assert "github  not there yet" in cli.logged
+
+    monkeypatch.chdir("projects")  # The current folder by default
+    cli.run("clone", "audit")
+    assert "/projects  " in cli.logged.stdout.splitlines()[0]
+    assert "github" not in cli.logged.stdout
+    cli.run("clone", "audit", "--all")  # Every folder of the rules, wherever we are
+    assert "/projects  " in cli.logged.stdout
+    assert "github  not there yet" in cli.logged.stdout
+    monkeypatch.chdir(root)
 
     cli.run("clone", "audit", "elsewhere")
     assert cli.failed
@@ -433,7 +442,19 @@ def test_layout_workspace(cli, git, config, monkeypatch):
         ["web-ui", "1", "·", "·", "·", "·", "·"],
         ["total", "2", "1", "·", "·", "·", "·"],
     ]
-    cli.run("overview")  # Every folder the rules place checkouts in
+    root = Path.cwd()
+    monkeypatch.chdir("projects")
+    cli.run("overview")  # The current folder
+    assert cli.logged.stdout.replace(str(root), "<root>").splitlines() == lines
+    monkeypatch.chdir("web/kit/.git")
+    cli.run("overview")  # In a checkout: not a folder of them
+    assert cli.failed
+    assert "web/kit is a checkout: " in cli.logged.stderr
+    monkeypatch.chdir(root)
+    cli.run("overview --all projects")
+    assert cli.failed
+    assert "not allowed with argument" in cli.logged.stderr
+    cli.run("overview --all")  # Every folder the rules place checkouts in
     assert "<root>/projects  2 checkouts" in cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert "github  not there yet" in cli.logged.stdout
     cli.run("overview projects/web/kit")
@@ -447,6 +468,14 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     cli.run("status projects")
     assert cli.failed
     assert f"No git checkouts in {short_path(Path('projects').absolute())}\n" in cli.logged
+    cli.run("overview --all")
+    assert cli.failed
+    assert "No config file" in cli.logged.stderr
+    Path("empty.toml").write_text("")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "empty.toml"))
+    cli.run("overview --all")
+    assert cli.failed
+    assert "No clone rules in" in cli.logged.stderr
 
     git.init("projects/solo", include_readme=False)  # Mixed depths: directly inside, and along the layout
     cli.run("status projects")
@@ -462,7 +491,7 @@ def test_layout_workspace(cli, git, config, monkeypatch):
 
 
 def test_audit_progress(config):
-    audit = Cloner(MgitConfig.load(config)).audits(Path("projects"))[0]
+    audit = Cloner(MgitConfig.load(config)).audit(Path("projects"))
     buffer = io.StringIO()
     console = Console(file=buffer, width=300, color_system=None)
     progress = render.AuditProgress(console, audit)
@@ -673,6 +702,13 @@ def test_clone_repair(cli, git, monkeypatch):
     cli.run("clone", "repair", "local/tool")
     assert cli.succeeded
     assert "nothing to repair" in cli.logged
+
+    tool.remote("set-url", "origin", "https://local.example.com/acme/tool.git")
+    monkeypatch.chdir("local/tool/.git")  # The checkout we're in by default, not those next to it
+    cli.run("clone", "repair")
+    assert cli.succeeded
+    assert "1 repaired" in cli.logged
+    assert "gone" not in cli.logged
 
 
 @pytest.mark.usefixtures("config")

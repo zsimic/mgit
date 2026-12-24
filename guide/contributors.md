@@ -10,14 +10,14 @@ author    commits  share  last commit
 Jane Doe      512    43%           2d
 Alex Roe      201    17%           3w
 Sam Lee        98     8%          21w
-⋯ 34 more people, --all to see them
+⋯ 34 more people, --top all to see them
 312 more commits by 3 bots, 21% of all, --bots to see them
 ```
 
 Here Jane and Alex together wrote at least half of the 1,204 commits by people. Merge commits
 are excluded. A squashed pull request counts once for its author. Bot shares are separate.
 
-By default you see the top ten people over the available history. Use `--all` to see everyone
+By default you see the top ten people over the available history. Use `--top all` to see everyone
 and `--bots` to list bots. In a fork, the report follows `origin`, even if you have an
 `upstream` remote for the original project.
 
@@ -30,7 +30,7 @@ author    commits  share         trend  last commit
 Alex Roe      120    39%  ▂▄▆█▆▅▃▂▁▁▁·           5w
 Jane Doe       94    30%  ▅▆▄▅▇▅▆█▅▆▅▆           2d
 Kim Poe        31    10%  ········▁▂▅█           4d
-⋯ 9 more people, --all to see them
+⋯ 9 more people, --top all to see them
 41 more commits by 3 bots, 12% of all, --bots to see them
 ```
 

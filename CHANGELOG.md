@@ -1,7 +1,13 @@
 # Changelog
 
-## 2.5.1
+## 2.6.0
 
+- New `mgit commands`: all commands at a glance, with what each accepts
+- Help tells apart what commands take: `CHECKOUT`, `WORKSPACE`, `FOLDER` (either one) or `REPO`
+- `mgit overview`, `mgit clone audit` and `mgit clone repair` apply to where you are by default, as
+  other commands do. For every folder of your clone rules, as `overview` and `audit` did: use `--all`.
+- `mgit report contributors --all` is now `--top all`: `--all` means every folder of your clone rules
+- `--color` and `--no-color` apply to `--help` too
 - Clearer errors on config mistakes, and on checkouts git can't read: a folder's rows now say why
 - Fixed a crash on folders where git can't read any of the checkouts
 - Fixed `mgit clone repair` setting `origin` to another repo, when a clone rule matched only the start

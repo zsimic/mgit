@@ -73,5 +73,6 @@ pending work come first. The remaining groups can share a summary row.
 - **Groomable** counts branches marked `†`. **Stashes** counts individual stashes.
 - **Stale fetch** counts checkouts with an upstream and a known fetch age over four weeks.
 
-With no path, `overview` uses your configured clone roots, or the current folder if there are
-no rules. It doesn't fetch. Use `mgit pending ~/projects/team` to inspect a group.
+With no path, `overview` uses the current folder. Use `--all` for every folder your
+[clone rules](config.md) place checkouts in. It doesn't fetch. Use `mgit pending ~/projects/team` to
+inspect a group.

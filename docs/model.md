@@ -16,8 +16,8 @@ Workspace → Checkout ┬→ Git → GitRun
 
 ## From a folder to a snapshot
 
-- Without a folder, `find_target()` first walks up to the innermost checkout. With an explicit
-  path it checks that exact directory, then tries `Workspace.scan()`. Scanning combines
+- Without a folder, `target_folder()` first walks up to the innermost checkout. With an explicit
+  path `find_target()` checks that exact directory, then tries `Workspace.scan()`. Scanning combines
   direct children **and** [configured layouts](./config.md#clone-rules), skipping hidden paths.
 - A `.git` file can identify a linked worktree or submodule. Operation markers and index
   belong to the individual checkout. Linked worktrees share refs, objects and stashes.

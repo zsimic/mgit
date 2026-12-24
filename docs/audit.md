@@ -1,8 +1,9 @@
 # Audit and repair
 
 Read the [guide](../guide/audit.md) for verdicts and [config](./config.md) for the layout.
-`Cloner.audits()` in `src/mgit/clone.py` scopes each `FolderAudit` to a configured root, a
-covered folder or one checkout in a covered folder. `info` uses that last path too.
+`Cloner.audit()` in `src/mgit/clone.py` scopes a `FolderAudit` to a folder the rules cover, or to
+one checkout in such a folder. `info` uses that last path too. `audit_all()` (`--all`) takes each
+of `MgitConfig.roots()`.
 
 ## What the scan can tell
 

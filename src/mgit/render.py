@@ -14,11 +14,13 @@ import time
 from collections import Counter
 from typing import ClassVar, TYPE_CHECKING
 
+from rich.color import ColorSystem
 from rich.console import Console, Group
 from rich.live import Live
 from rich.padding import Padding
 from rich.progress_bar import ProgressBar
 from rich.segment import Segment
+from rich.style import Style as RichStyle
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -31,6 +33,7 @@ from mgit.ignored import HintKind, readable
 from mgit.model import Change, Deleted, Freshness, one_line, plural, Pulled, Rewrite, Stage, Tally, TuneAction
 
 if TYPE_CHECKING:
+    import argparse
     from collections.abc import Callable, Collection, Generator, Iterable, Sequence
     from pathlib import Path
 
@@ -97,6 +100,14 @@ class Style:
     problem = "red"
     log_levels: ClassVar[dict[int, str]] = {logging.DEBUG: "dim", logging.WARNING: "dark_orange", logging.ERROR: "red"}
     severities: ClassVar[dict[str, str]] = {"problem": "red", "manual": "dark_orange", "fixable": "yellow", "ok": "green"}
+    # `mgit commands`, and `mgit --help` for commands (see `CommandHelpFormatter`): what else it shows has `argparse`'s own
+    # colors, the same as these (in Python's `_colorize.py`)
+    command = "bold green"
+    argument = "green"
+    short_flag = "green"  # `-n`
+    long_flag = "cyan"  # `--dry-run`
+    flag_value = "yellow"  # The `WHEN` of `--since WHEN`
+    short_command = "blue"  # The shortest way to type a command: not in `argparse`'s
     git_command = "cyan"  # `-v` summary: a git subcommand
     slow = "dark_orange"  # `-v` summary: a second or more spent in git
     # Fetch or commit age: slightly dim, a notch above `dim` (terminals have one dim level: fixed colors instead)
@@ -171,6 +182,11 @@ def console(color: bool | None = None, width: int | None = None, stderr: bool = 
     # Live displays only on a real terminal: not on a pipe colored with `--color always` (or `FORCE_COLOR`)
     result.is_interactive = result.is_interactive and (sys.stderr if stderr else sys.stdout).isatty()
     return result
+
+
+def ansi(text: str, style: str) -> str:
+    """`text` with the escape sequences of `style`, for what `rich` doesn't print: `argparse`'s help"""
+    return RichStyle.parse(style).render(text, color_system=ColorSystem.STANDARD)
 
 
 class LogHandler(logging.Handler):
@@ -832,6 +848,103 @@ def git_summary(stats: GitStats) -> Group:
     return Group(*lines)
 
 
+class CommandRecap:
+    """`mgit commands`: a row per command, with what it accepts as its `argparse` parser has it (nothing to keep in sync)"""
+
+    def __init__(self, global_flags: argparse.ArgumentParser, with_summaries: bool = False):
+        self.global_flags = global_flags
+        self.with_summaries = with_summaries
+        self.sections: list[list[tuple[Text, Text, Text, Text]]] = [[]]  # Rows: shortest way to type it, name, arguments, summary
+
+    def start_section(self):
+        """What's added next is set apart by an empty line"""
+        if self.sections[-1]:
+            self.sections.append([])
+
+    def add(self, name: str, shortest: str, parser: argparse.ArgumentParser, summary: str, default: bool = False):
+        """`default`: the last word of `name` can be left out, `clone [get]`"""
+        *group, last = name.split()
+        full = Text(" ").join([*(Text(word, style=Style.command) for word in group), self.word(Text(last, style=Style.command), default)])
+        short = Text("" if shortest == name else shortest, style=Style.short_command)
+        self.sections[-1].append((short, full, self.accepted(parser), Text(summary, style=Style.note)))
+
+    def parts(self) -> Group:
+        """The flags any command takes, then the commands"""
+        flags = Table.grid(padding=(0, 1))
+        flags.add_column(no_wrap=True)
+        flags.add_row(Text("global flags:", style=Style.note), self.accepted(self.global_flags))
+        width = max(name.cell_len for rows in self.sections for _, name, _, _ in rows)
+        table = Table.grid(padding=(0, 2))
+        table.add_column(no_wrap=True)
+        for rows in self.sections:
+            if rows and table.row_count:
+                table.add_row()
+
+            for short, name, accepted, summary in rows:
+                line = Table.grid(padding=(0, 2))
+                line.add_column(no_wrap=True, min_width=width)
+                line.add_column()  # Wraps in its column when the terminal is narrow
+                line.add_row(name, accepted)
+                table.add_row(short, Group(line, summary) if self.with_summaries else line)  # The summary starts under the name
+
+        return Group(flags, "", table)
+
+    @staticmethod
+    def word(text: Text, optional: bool) -> Text:
+        return Text.assemble(("[", Style.note), text, ("]", Style.note)) if optional else text
+
+    @staticmethod
+    def separator(text: str) -> Text:
+        """To `join()` with: dim as a span, a style on the whole `Text` would dim what's joined too"""
+        return Text().append(text, style=Style.note)
+
+    @classmethod
+    def accepted(cls, parser: argparse.ArgumentParser) -> Text:
+        """`[FOLDER|--all] [--since WHEN --json]`: positional arguments (and what can replace them), then all options in one
+        pair of brackets
+        """
+        exclusive = {action: group._group_actions for group in parser._mutually_exclusive_groups for action in group._group_actions}
+        parts = []
+        options = []
+        for action in parser._actions:
+            alternatives = exclusive.get(action, [action])
+            if action is not alternatives[0]:
+                continue  # Shown with the first
+
+            text = cls.separator("|").join(cls.argument(alternative) for alternative in alternatives)
+            if all(alternative.option_strings for alternative in alternatives):
+                options.append(text)
+
+            else:
+                parts.append(cls.word(text, optional=len(alternatives) > 1 or action.nargs in ("?", "*")))
+
+        if options:
+            parts.append(cls.word(Text(" ").join(options), optional=True))
+
+        return Text(" ").join(parts)
+
+    @classmethod
+    def argument(cls, action: argparse.Action) -> Text:
+        """`FOLDER`, `-n/--dry-run`, `--since WHEN`"""
+        if not action.option_strings:
+            return Text(cls.value_name(action), style=Style.argument)
+
+        flags = ((flag, Style.long_flag if flag.startswith("--") else Style.short_flag) for flag in action.option_strings)
+        text = cls.separator("/").join(Text(flag, style=style) for flag, style in flags)
+        return text if action.nargs == 0 else Text(" ").join([text, Text(cls.value_name(action), style=Style.flag_value)])
+
+    @staticmethod
+    def value_name(action: argparse.Action) -> str:
+        """As `--help` names it"""
+        if isinstance(action.metavar, str):
+            return action.metavar
+
+        if action.choices:
+            return f"{{{','.join(map(str, action.choices))}}}"
+
+        return action.dest.upper() if action.option_strings else action.dest
+
+
 def tune_hint(name: str, tuning: Tuning) -> Text:
     """`-v`, for a checkout showing `⎈`: what `mgit tune` would add, and why"""
     text = Text(f"{Style.tunable_symbol} ", style=Style.tunable).append("mgit tune", style=Style.git_command)
@@ -1037,7 +1150,7 @@ class ContributorsReport:
             parts.append(self.table(self.people))
 
         if more := len(self.found.people) - len(self.listed):
-            parts.append(Text(f"⋯ {more:,} more people, --all to see them", style=Style.note))
+            parts.append(Text(f"⋯ {more:,} more people, --top all to see them", style=Style.note))
 
         if self.found.agents and self.found.people:
             parts.append(self.agents_heading(self.found.agents))

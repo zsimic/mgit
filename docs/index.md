@@ -5,9 +5,9 @@ for usage and the [changelog](../CHANGELOG.md) for release history.
 
 ## Follow a command
 
-Start at `main()` in `src/mgit/cli.py`. `normalized_cli_args()` inserts `status` for a bare
-`mgit` or a folder, and `get` for `clone <link>`. Top-level `CliCommand` subclasses register
-with `@cli_command`. Groups own their subcommands. See [reports](./report.md) for an example.
+Start at `main()` in `src/mgit/cli.py`. `normalized_cli_args()` inserts `status` for a bare `mgit` or a
+folder, and `get` for `clone <link>`. Top-level `CliCommand` subclasses are listed in `COMMANDS`, in the
+order the help shows them. Groups own their subcommands. See [reports](./report.md) for an example.
 
 `FolderTargetCommand` asks `find_target()` for one checkout or a workspace. The common path
 runs `act()` before showing status. Commands with different output override `run_single()`

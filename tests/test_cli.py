@@ -64,7 +64,60 @@ def test_command_help(cli):
     assert cli.succeeded
     assert "usage: mgit status" in cli.logged
     assert "Show repo or workspace status." in cli.logged
-    assert "folder" in cli.logged
+    assert "[FOLDER]" in cli.logged
+
+
+def test_commands(cli):
+    cli.run("commands")
+    assert cli.succeeded
+    recap = " ".join(cli.logged.stdout.split())  # However it's aligned and wrapped
+    assert "s [status] [FOLDER]" in recap  # A checkout or a workspace
+    assert "c clone [get] REPO [-n/--dry-run --print-folder]" in recap  # Groups expanded, `get` can be left out
+    assert "c repair clone repair [FOLDER] [-n/--dry-run]" in recap
+    assert "r h report health [CHECKOUT] [--since WHEN --offline --trend --json]" in recap
+    assert "overview [WORKSPACE|--all]" in recap  # No short name
+    assert "[CHECKOUT] [--since WHEN --top N|all --bots " in recap
+    assert "Fetch remotes" not in cli.logged
+
+    lines = stdout_lines(cli)
+    index = next(i for i, line in enumerate(lines) if "clone [get]" in line)
+    assert not lines[index - 1]  # Groups are set apart
+    assert lines[index + 1].startswith("c audit ")
+
+    cli.run("commands --long")
+    assert cli.succeeded
+    lines = stdout_lines(cli)
+    assert lines[0].startswith("global flags: [-h/--help -v/--verbose ")
+    index = lines.index("          Fetch remotes, then show status.")  # Under the command's name
+    assert lines[index - 1] == "f         fetch                [FOLDER]"
+
+
+def test_help_color(cli, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    cli.run("--help")
+    colored = cli.logged.stdout  # Not with Python 3.13: its `argparse` has no colors
+    for args in ("--no-color --help", "--help --color never", "clone audit --help --no-color"):
+        cli.run(args)
+        assert cli.succeeded
+        assert "usage: mgit" in cli.logged.stdout
+        assert "\x1b" not in cli.logged.stdout
+
+    cli.run("--no-color status --nope")
+    assert cli.failed
+    assert "\x1b" not in cli.logged.stderr
+    assert "PYTHON_COLORS" not in os.environ
+
+    monkeypatch.delenv("FORCE_COLOR")
+    cli.run("--color always --help")
+    assert cli.logged.stdout == colored
+
+
+def test_help_beyond_summary(cli):
+    cli.run("report --help")
+    assert "Fetches first" not in cli.logged
+    cli.run("report health --help")
+    assert "Fetches first when the last fetch is old." in " ".join(cli.logged.stdout.split())
 
 
 def test_cli_arg_normalization():

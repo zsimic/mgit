@@ -1308,17 +1308,19 @@ class Overview:
         return sorted(self.groups.items(), key=lambda item: (-item[1].pending, -item[1].checkouts, item[0]))
 
 
-def find_target(folder: Path | None) -> Checkout | Workspace:
-    """What a command applies to: the checkout we're in when no folder is given, else `folder` as a checkout or workspace"""
+def target_folder(folder: Path | None) -> Path:
+    """`folder`, when none is given the checkout we're in, else the current folder"""
     if folder is None:
         cwd = Path.cwd()
         checkout = Checkout.containing(cwd)
-        if checkout:
-            return checkout
+        return checkout.path if checkout else cwd
 
-        folder = cwd
+    return folder.absolute()  # `~` expanded by the CLI already, see `cli.user_path()`
 
-    folder = folder.absolute()  # `~` expanded by the CLI already, see `cli.user_path()`
+
+def find_target(folder: Path | None) -> Checkout | Workspace:
+    """What a command applies to: `target_folder()`, as a checkout or a workspace"""
+    folder = target_folder(folder)
     if not folder.is_dir():
         raise CulpritError("No folder ", folder)
 

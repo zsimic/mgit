@@ -14,7 +14,7 @@ file fails. [Bot patterns](./who-is-who.md#bots) accumulate.
 `clone` and `info` require a file. `NoConfigError` carries a suggested rule for the supplied
 host. `config` displays the source texts before full validation. `load_if_any()` treats an
 absent file as empty. A broken one normally fails, but `Workspace.scan()` warns and keeps
-direct checkouts if there are any. `overview` without a folder needs a valid config if present.
+direct checkouts if there are any. `--all` (`overview`, `clone audit`) needs a valid file with rules.
 
 ## Hosts
 

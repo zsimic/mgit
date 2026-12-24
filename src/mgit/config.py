@@ -946,7 +946,10 @@ class MgitConfig:
         return self.hosts.get(name) or Host(name, [])
 
     def roots(self) -> list[Path]:
-        """Every folder the rules place checkouts in, sorted: the topmost ones (`~/a` covers `~/a/b`)"""
+        """Every folder the rules place checkouts in, sorted: the topmost ones (`~/a` covers `~/a/b`), an error if none"""
+        if not self.rules:
+            raise CulpritError("No clone rules in ", self.path)
+
         roots = sorted({rule.root for rule in self.rules})
         return [root for root in roots if not any(other in root.parents for other in roots)]
 
