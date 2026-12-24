@@ -51,9 +51,17 @@ Add lines under the same `[clone]` heading. Use absolute paths or start with `~`
 ```
 
 Patterns match the **start** of a link so mgit can skip `/pull/12` or `/blob/main/...`.
-The GitLab rule above expects exactly one subgroup under `team`. For other depths, use
-separate rules and check the `repo` line in `mgit info`: without the right rule, a link to
-`group/sub/repo` can be taken for `group/sub`.
+The GitLab rule above expects exactly one subgroup under `team`. To mirror a whole GitLab server,
+use one rule per depth:
+
+```toml
+"~/gitlab/{group}/{name}" = "gitlab.com/{group}/{name}"
+"~/gitlab/{group}/{sub}/{name}" = "gitlab.com/{group}/{sub}/{name}"
+```
+
+Then `mgit ~/gitlab` shows everything, `mgit ~/gitlab/team` one group, and `mgit ~/gitlab/team/sub`
+one subgroup. Add a rule for each deeper level, and check the `repo` line in `mgit info`: without the
+right rule, a link to `group/sub/repo` can be taken for `group/sub`.
 
 See [more rules](rules.md) for includes, aliases, SSH push URLs and custom placeholders.
 Use [audit](audit.md) to check existing clones.
