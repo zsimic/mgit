@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
 from mgit.git import CulpritError, Git, LOG, MgitError, required, short_path
+from mgit.repo_arg import clipped, Link
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -29,18 +30,10 @@ BUILTIN_ALIASES = {  # Well-known other names of public hosts, on top of the con
     "gitlab.com": ["sourcegraph.com/gitlab.com", "sourcegraph.com/r/gitlab.com"],
 }
 RE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
-RE_SHORT_NAME = re.compile(r"~?\w[\w-]*(/[\w.~-]+)*/?|\w[\w.~-]*/?")  # `web/kit` (a dot in `web` makes it a host), `runez`, `my.site`
-RE_SCP_LIKE = re.compile(r"^(?:[^@/]+@)?([^:/]+):(.*)$")  # `git@host:owner/repo`, how ssh clone URLs are often written
 COMMAND_TIMEOUT = 10  # Seconds a placeholder's command has to answer for one repo
 GIVE_UP_AFTER = 3  # A placeholder's command failing that many times first, never working: it's broken
 NAME_MAX = 255  # Characters a folder's name can have, on all usual disks
 RE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # A value a placeholder's command may give: a plain folder name
-
-
-def clipped(text: str, width=40) -> str:
-    """`text` on one line, short enough to be shown in an error: anything can be pasted"""
-    text = " ".join(text.split())
-    return text if len(text) <= width else f"{text[: width - 1]}…"
 
 
 def is_too_long(path: Path) -> bool:
@@ -63,13 +56,9 @@ def part_regex(part: str) -> re.Pattern[str]:
     return re.compile(".+".join(re.escape(literal) for literal in RE_PLACEHOLDER.split(part)[::2]))
 
 
-def starter_config(link: str | None) -> str:
-    """A first `[clone]` rule, for the host of `link` when it has one (github.com otherwise): shown when there's no config"""
-    host = "github.com"
-    if link and not RE_SHORT_NAME.fullmatch(link.strip()):
-        with contextlib.suppress(MgitError):
-            host = clipped(link_segments(link)[0], 100)
-
+def starter_config(link: Link | None) -> str:
+    """A first `[clone]` rule, for the host of `link` (github.com without one): shown when there's no config"""
+    host = clipped(link.segments[0], 100) if link else "github.com"
     return f'[clone]\n"~/src/{{owner}}/{{name}}" = "{host}/{{owner}}/{{name}}"'
 
 
@@ -81,30 +70,6 @@ class NoConfigError(MgitError):
         self.starter = starter
         example = "\n".join(f"  {line}" for line in starter.splitlines())
         super().__init__(f"No config file {short_path(path)}: it says where repos go, for example:\n\n{example}\n\nMore in {CONFIG_DOCS}")
-
-
-def link_segments(text: str) -> list[str]:
-    """`text` (a web link, a clone URL) as `[host, *path]`: no scheme, user, port, query, fragment, nor `.git` suffix
-    Cut at `/-/`, where GitLab and code search web paths go past the repo, and `@rev` (code search links at a revision:
-    `psf/requests@v2.31.0`) dropped, `@` being in no owner or repo name.
-    """
-    given, text = text, re.split(r"[?#]", text.strip(), maxsplit=1)[0]
-    if "://" in text:
-        authority, _, path = text.partition("://")[2].partition("/")
-        host = authority.rpartition("@")[2].partition(":")[0]
-
-    elif m := RE_SCP_LIKE.match(text):
-        host, path = m.group(1), m.group(2)
-
-    else:
-        host, _, path = text.partition("/")
-
-    if "." not in host:
-        raise CulpritError("Can't resolve a repo URL from ", f"'{clipped(given)}'")
-
-    path = path.partition("/-/")[0].strip("/")
-    segments = [name for segment in path.split("/") if (name := segment.partition("@")[0])]
-    return [host.lower(), *segments[:-1], *(name.removesuffix(".git") for name in segments[-1:])]
 
 
 class Repo:
@@ -162,7 +127,7 @@ class Host:
         prefixes = []
         for alias in aliases:
             try:
-                prefixes.append(link_segments(alias))
+                prefixes.append(Link.with_host(alias).segments)
 
             except MgitError:
                 raise table.problem(f"aliases: '{alias}' doesn't start with a host") from None
@@ -558,16 +523,16 @@ class CloneRule:
 
         return RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.pattern).strip("/").split("/")
 
-    def repo_named(self, word: str) -> Repo | None:
-        """The repo this rule gives for a single word, if that's all it needs (`github.com/zsimic/{name}`), or if it's the name of
+    def repo_named(self, name: str) -> Repo | None:
+        """The repo this rule gives for a base name, if that's all it needs (`github.com/zsimic/{name}`), or if it's the name of
         the one repo it's for
         """
         placeholders = RE_PLACEHOLDER.findall(self.pattern)
         if len(placeholders) > 1 or RE_PLACEHOLDER.search(self.segments[0]):
             return None
 
-        host, *path = RE_PLACEHOLDER.sub(lambda _: word, self.pattern).strip("/").split("/")
-        return Repo(host, path) if placeholders or path[-1].casefold() == word.casefold() else None
+        host, *path = RE_PLACEHOLDER.sub(lambda _: name, self.pattern).strip("/").split("/")
+        return Repo(host, path) if placeholders or path[-1].casefold() == name.casefold() else None
 
     def checkouts_named(self, parts: list[str]) -> list[Path]:
         """The checkouts already in this rule's folders ending with `parts`, the levels above them found by looking:
@@ -936,12 +901,12 @@ class MgitConfig:
         self._remote_urls: dict[tuple[Path, str], str | None] = {}  # By checkout and remote, see `remote_url()`
         claimed = {tuple(alias) for host in hosts for alias in host.aliases}
         for name, aliases in BUILTIN_ALIASES.items():  # Added to the config's, which wins for a prefix it claims
-            builtin = [segments for segments in map(link_segments, aliases) if tuple(segments) not in claimed]
+            builtin = [segments for alias in aliases if tuple(segments := Link.with_host(alias).segments) not in claimed]
             if builtin:
                 self.hosts.setdefault(name, Host(name, [])).aliases.extend(builtin)
 
     @classmethod
-    def load(cls, path: Path | None = None, link: str | None = None) -> MgitConfig:
+    def load(cls, path: Path | None = None, link: Link | None = None) -> MgitConfig:
         """The config file at `path` (`ConfigFile.default_path()` by default), with the files its `include` names that are there, a
         missing one an error suggesting a first rule for the host of `link` (what the command was given), if any
 
@@ -1088,5 +1053,5 @@ class MgitConfig:
 
     def origin_repo(self, url: str) -> Repo:
         """The repo an `origin` URL points to: all of its path, a clone URL has nothing past the repo"""
-        segments = self.unaliased(link_segments(url))
+        segments = self.unaliased(Link.with_host(url).segments)
         return Repo(segments[0], segments[1:])

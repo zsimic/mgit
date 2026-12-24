@@ -61,7 +61,8 @@ use one rule per depth:
 
 Then `mgit ~/gitlab` shows everything, `mgit ~/gitlab/team` one group, and `mgit ~/gitlab/team/sub`
 one subgroup. Add a rule for each deeper level, and check the `repo` line in `mgit info`: without the
-right rule, a link to `group/sub/repo` can be taken for `group/sub`.
+right rule, a web link to `group/sub/repo` can be taken for `group/sub`. A clone URL, like
+`https://gitlab.com/group/sub/repo.git`, never is: mgit says that no rule matches it.
 
 See [more rules](rules.md) for includes, aliases, SSH push URLs and custom placeholders.
 Use [audit](audit.md) to check existing clones.

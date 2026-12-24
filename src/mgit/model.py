@@ -12,8 +12,9 @@ from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.config import clipped, is_too_long, MgitConfig
+from mgit.config import is_too_long, MgitConfig
 from mgit.git import CulpritError, Git, GitPrompted, in_parallel, LOG, MgitError, short_path
+from mgit.repo_arg import clipped
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1316,17 +1317,23 @@ def target_folder(folder: Path | None) -> Path:
         return checkout.path if checkout else cwd
 
     if is_too_long(folder.absolute()):
-        raise CulpritError("No folder ", clipped(str(folder)))
+        raise CulpritError("Folder ", clipped(str(folder)), " does not exist")
 
     return folder.absolute()  # `~` expanded by the CLI already, see `cli.user_path()`
 
 
-def find_target(folder: Path | None) -> Checkout | Workspace:
-    """What a command applies to: `target_folder()`, as a checkout or a workspace"""
+def existing_folder(folder: Path | None) -> Path:
+    """`target_folder()`, an error when it's not there"""
     folder = target_folder(folder)
-    if not folder.is_dir():
-        raise CulpritError("No folder ", folder)
+    if folder.is_dir():
+        return folder
 
+    raise CulpritError("", folder, " is not a folder") if folder.exists() else CulpritError("Folder ", folder, " does not exist")
+
+
+def find_target(folder: Path | None) -> Checkout | Workspace:
+    """What a command applies to: `existing_folder()`, as a checkout or a workspace"""
+    folder = existing_folder(folder)
     if Checkout.is_checkout(folder):
         return Checkout(folder)
 

@@ -101,7 +101,8 @@ class GitRun:
     """Outcome of one git command"""
 
     # What git and ssh say when they can't ask: credentials over https, confirming an unknown (or changed) host key
-    prompt_markers = ("terminal prompts disabled", "Host key verification failed")
+    no_login = "terminal prompts disabled"
+    prompt_markers = (no_login, "Host key verification failed")
 
     # Lines that only say something failed, when another line says why (push header, git's generic remote failures)
     noise = (
@@ -177,6 +178,11 @@ class GitRun:
         A key needing a passphrase isn't recognizable: ssh skips it, and fails like for any denied access.
         """
         return not self.ok and any(marker in self.stderr for marker in self.prompt_markers)
+
+    @property
+    def wants_credentials(self) -> bool:
+        """Failed for lack of a login over https: what a private repo gives, and one that isn't there"""
+        return not self.ok and self.no_login in self.stderr
 
     def checked(self) -> GitRun:
         """This run, raising `MgitError` if it failed: why on the first line, all that a workspace row shows

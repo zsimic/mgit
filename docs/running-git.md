@@ -18,9 +18,10 @@ stdin closed to user input and interactive authentication disabled. Keep `GIT_AS
 to the empty string to suppress configured helpers such as IDE askpass. SSH agents and Git
 credential helpers can still supply credentials.
 
-Recognized prompt failures raise `GitPrompted`. That interrupts a workspace, but clone
-discovery probes can treat it as an unanswered URL. An unavailable encrypted key can look like
-ordinary permission denial. `test_fetch` uses a local server requiring credentials.
+Recognized prompt failures raise `GitPrompted`. That interrupts a workspace, but clone discovery probes
+can treat it as an unanswered URL, and [a list of clones](./clone-many.md) as one failure. An
+unavailable encrypted key can look like ordinary permission denial. `test_fetch` uses a local server
+requiring credentials.
 
 ## Ctrl-C
 

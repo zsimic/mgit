@@ -25,7 +25,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from mgit.clone import ShortNameError, Verdict
+from mgit.clone import RefusedLinks, ShortNameError, Verdict
 from mgit.config import CONFIG_DOCS, NoConfigError
 from mgit.git import CulpritError, short_path
 from mgit.health import State
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
     from rich.console import ConsoleOptions, RenderableType, RenderResult
 
-    from mgit.clone import AuditEntry, CheckoutsFolder, CloneTarget, FolderAudit, OriginRepair
+    from mgit.clone import AuditEntry, CheckoutsFolder, CloneList, CloneTarget, FolderAudit, ListedRepo, OriginRepair
     from mgit.config import CloneRule, MgitConfig
     from mgit.git import GitRun, GitStats, MgitError
     from mgit.health import ProjectHealth
@@ -645,6 +645,37 @@ class OverviewProgress:
     @contextlib.contextmanager
     def shown(self, live: bool) -> Generator[None]:
         """Redraw the view in place while in this context, when `live`: erased at the end, for the overview"""
+        if not live:
+            yield
+            return
+
+        with Live(console=self.console, transient=True, refresh_per_second=10, get_renderable=self.view):
+            yield
+
+
+class CloneListProgress:
+    """`mgit clone -` while repos are cloned: how many are done, the failures so far, and the clones running"""
+
+    def __init__(self, console: Console, links: CloneList):
+        self.console = console
+        self.links = links
+
+    def view(self) -> Group:
+        repos = self.links.repos
+        done = sum(repo.is_done for repo in repos)
+        frame = WorkspaceProgress.spinner[int(self.console.get_time() * 10) % len(WorkspaceProgress.spinner)]
+        count = Text(f"{done:,}/{len(repos):,} repos", style=Style.note)
+        if failed := len(self.links.failed):
+            count.append(", ").append(f"{failed:,} failed", style=Style.problem)
+
+        head = Table.grid(padding=(0, 2))
+        head.add_row(Text(f"{frame} cloning", style=Style.note), ProgressBar(total=len(repos) or 1, completed=done, width=30), count)
+        running = [short_path(repo.target.folder) for repo in repos if repo.running]
+        return Group(head, *(Text(f"  {folder}", style=Style.note, no_wrap=True, overflow="ellipsis") for folder in running))
+
+    @contextlib.contextmanager
+    def shown(self, live: bool) -> Generator[None]:
+        """Redraw the view in place while in this context, when `live`: erased at the end, for the table"""
         if not live:
             yield
             return
@@ -1452,6 +1483,48 @@ def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False)
     return clone_details(target, state=state, after=after)
 
 
+def clone_list(links: CloneList, dry_run=False) -> Group:
+    """`mgit clone -`: what came of each repo, by folder, git's whole message for each failure, then the totals. Interrupted
+    (Ctrl-C): those not cloned are only counted.
+    """
+    repos = sorted(links.repos, key=lambda repo: repo.target.folder)
+    listed = [repo for repo in repos if repo.is_done or dry_run]
+    width = max((len(short_path(repo.target.folder)) for repo in listed), default=0)
+    counts: Counter[str] = Counter()
+    lines = []
+    for repo in repos:
+        count, state = clone_state(repo, dry_run)
+        counts[count] += 1
+        if repo.is_done or dry_run:
+            lines.append(Text().append(f"{short_path(repo.target.folder):<{width}}", style=Style.heading).append("  ").append_text(state))
+
+    for repo in listed:
+        if repo.failure:
+            lines += [Text(), Text(short_path(repo.target.folder), style=Style.heading), Text(repo.failure.detail)]
+
+    if links.failed:
+        lines.append(Text())
+
+    order = ("cloned", "would be cloned", "already cloned", "failed", "not cloned")
+    totals = ", ".join(f"{counts[count]:,} {count}" for count in order if counts[count])
+    return Group(*lines, Text(f"{plural(len(repos), 'repo')}: {totals}", style=Style.note))
+
+
+def clone_state(repo: ListedRepo, dry_run: bool) -> tuple[str, Text]:
+    """What `repo`, of a list, counts as in the totals, and what its row says"""
+    if repo.failure:
+        return "failed", Text(f"not cloned: {repo.failure.why}", style=Style.problem)
+
+    if repo.was_there:
+        return "already cloned", Text("already cloned", style=Style.note)
+
+    if repo.target.cloned:
+        return "cloned", Text("cloned", style=Style.tuned)
+
+    state = "would be cloned" if dry_run else "not cloned"
+    return state, Text(state, style=Style.note)
+
+
 @contextlib.contextmanager
 def spinner(console: Console, what: str, live: bool) -> Generator[Callable[[str], None]]:
     """A spinner saying `what` is being done, while git runs with its output captured (a clone, a fetch...). Gives a function
@@ -1550,14 +1623,19 @@ class TomlText:
                 yield Text(" " * self.indent).append_text(part) if part.plain else part
 
 
-def problem(error: MgitError) -> RenderableType:
-    """What stopped a command, as `main()` shows it on stderr: in red, or only its culprit when it has one, what a short name
-    can mean as a list to pick from, a missing config file with a first rule to paste
-    """
+def problem_text(error: MgitError) -> Text:
+    """The message of `error`: in red, or only its culprit when it has one"""
     if isinstance(error, CulpritError):
         style = Style.problem if error.is_folder else Style.unclear
         return Text(error.before).append(error.culprit, style=style).append(error.after)
 
+    return Text(error.message, style=Style.problem)
+
+
+def problem(error: MgitError) -> RenderableType:
+    """What stopped a command, as `main()` shows it on stderr: its `problem_text()`, but what a short name can mean as a list
+    to pick from, a list's problems one per line, a missing config file with a first rule to paste
+    """
     if isinstance(error, ShortNameError):
         text = Text().append(error.found, style=Style.problem).append(" found for ")
         text.append(f"'{error.name}'", style=Style.unclear).append(f", {error.hint}:")
@@ -1569,8 +1647,12 @@ def problem(error: MgitError) -> RenderableType:
 
         return text
 
+    if isinstance(error, RefusedLinks):
+        lines = [Text().append(f"{where}: ", style=Style.note).append_text(problem_text(what)) for where, what in error.problems]
+        return Group(*lines, Text(error.hint))
+
     if not isinstance(error, NoConfigError):
-        return Text(error.message, style=Style.problem)
+        return problem_text(error)
 
     header = Text().append("No config file", style=Style.problem).append(" ")
     header.append(short_path(error.path), style=Style.config_file).append(": it says where repos go, for example:")

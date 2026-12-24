@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.7.0
+
+- New `mgit clone -`: clones the repos of a list of links, one per line on stdin, side by side. The
+  whole list is checked first. `--workers N` sets how many are cloned at once (default: 8).
+- A clone URL is never taken for another repo: with a rule for `gitlab.com/{owner}/{name}` only,
+  `gitlab.com/group/sub/repo.git` was cloned as `group/sub`. Now no rule matches it, nor its SSH URL,
+  nor links with `/-/`.
+- `mgit info` and `mgit clone` take `src/other` for a repo, never for a folder: that's `./src/other`
+- `mgit info` and `mgit clone` say what's wrong with what they can't read, and with a folder that isn't
+  there. Text before a URL (`see https://...`) is refused, not ignored.
+- `mgit info` and `mgit clone` ask hosts for names of 2 letters too (`uv`), it took 4. A repo's name
+  must start (after a dot or not: `.github`) and end with a letter or digit, without `--`: else, give
+  its full URL.
+- Fixed `mgit info ../other`
+- `mgit clone` refuses to put a checkout inside another repo's, and says so when a file is in the way
+
 ## 2.6.0
 
 - New `mgit commands`: all commands at a glance, by category, with what each accepts
@@ -8,16 +24,10 @@
     - `mgit clone repair` is now `mgit upkeep fix-origin`
     - `mgit tune` is now `mgit upkeep speed-up`
 - `mgit clone` only clones: no more `mgit clone get`
-- `mgit clone --print-folder` is now `--cd-to=checkout` or `--cd-to=any`: update your `ccd` shell
-  function
 - `mgit clone` and `mgit info` find a checkout by part of its name (`ccd pickl` goes to `pickley`), or
   else by part of the name of a folder above it. With any local match, they ask no remote.
 - A short name is only taken for a repo when all the hosts that could have it answered: `mgit clone` and
   `mgit info` stop if one can't be reached. They ask for words of 4 to 29 characters only.
-- `mgit clone --cd-to=checkout` never gives a folder of checkouts, but the one checkout in it.
-  `--cd-to=any` gives the best match, a checkout or a folder of them.
-- `mgit clone` and `--cd-to` always go where your rules place a repo: they warn about a misplaced
-  checkout of it, and clone it in its place
 - `mgit status --short` and `mgit fetch --short`: one line for a checkout, without its files
 - Fixed short names with a dot (`mgit info my.site`), and `owner/name` of repos that a more specific
   rule places elsewhere: they were not found

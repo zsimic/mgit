@@ -3,8 +3,9 @@
 `mgit --help` shows these same categories in your terminal. `mgit commands` adds the `report` and
 `upkeep` subcommands, and the options each command accepts.
 
-A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of
-checkouts, `FOLDER` for either, and `REPO` for a link or a [short name](clone.md).
+A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of checkouts,
+`FOLDER` for either, and `REPO` for a link, a [short name](clone.md#short-names), or a path starting
+with `./`, `../`, `~/` or `/`.
 
 ## Day to day
 
@@ -32,7 +33,7 @@ repos, `mgit m` saves you from looking up which name each one uses.
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit clone REPO` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name |
+| `mgit clone REPO` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name, or `-` for [a list of links](clone.md#clone-a-list) |
 | `mgit info [REPO]` | `i` | Locate a repo by link, short name or path. Defaults to the current checkout |
 | `mgit overview [WORKSPACE]` or `--all` | | [Summarize work](workspaces.md#hundreds-of-checkouts) by folder |
 

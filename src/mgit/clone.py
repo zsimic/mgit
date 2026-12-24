@@ -8,28 +8,25 @@ from __future__ import annotations
 
 import contextlib
 import enum
-import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mgit.config import (
-    clipped,
     CloneRule,
     Host,
-    is_too_long,
     Layout,
-    link_segments,
     MgitConfig,
     NoKnownValue,
     Placement,
-    RE_SHORT_NAME,
     Repo,
 )
-from mgit.git import CulpritError, Git, GitPrompted, GitRun, LOG, MgitError, short_path
-from mgit.model import Checkout, LocalWork, target_folder
+from mgit.git import CulpritError, Git, GitPrompted, GitRun, in_parallel, LOG, MgitError, short_path
+from mgit.model import Checkout, existing_folder, LocalWork, plural, target_folder
+from mgit.repo_arg import BaseName, clipped, Link, LocalPath, RepoArg, ShortName
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator, Sequence
@@ -40,7 +37,6 @@ RE_NO_REPO = re.compile(
     r"terminal prompts disabled|(repository|project)\b.* not found|could not be found|does not exist|does not appear to be a git repo",
     re.IGNORECASE,
 )
-RE_REMOTE_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{3,28}")  # A word worth asking hosts for: not a typo, nor a paste gone wrong
 
 
 def is_there(git: Git, url: str) -> tuple[bool, str | None]:
@@ -99,16 +95,10 @@ def ambiguous(what: str, name: str, found: Collection[Path | str]) -> ShortNameE
     return ShortNameError(f"{len(found)} {what}", name, "pick one", sorted(found, key=str))
 
 
-def as_short_name(text: str) -> str | None:
-    """The short name `text` is (`web/kit`, `runez`), as a repo's path is written: no `.git`, no `/` at the end. None for a link"""
-    text = text.strip()
-    return text.strip("/").removesuffix(".git") if RE_SHORT_NAME.fullmatch(text) else None
-
-
-def with_name(word: str, paths: Iterable[Path], exact: bool) -> list[Path]:
-    """Those of `paths` named `word` (`exact`), or with `word` in their name, ignoring case"""
-    word = word.casefold()
-    return [path for path in paths if (path.name.casefold() == word if exact else word in path.name.casefold())]
+def with_name(name: str, paths: Iterable[Path], exact: bool) -> list[Path]:
+    """Those of `paths` named `name` (`exact`), or with `name` in their name, ignoring case"""
+    name = name.casefold()
+    return [path for path in paths if (path.name.casefold() == name if exact else name in path.name.casefold())]
 
 
 def topmost(folders: list[Path]) -> list[Path]:
@@ -122,79 +112,88 @@ class Cloner:
     def __init__(self, config: MgitConfig):
         self.config = config
 
-    def find(self, text: str, checkouts_only=False, offline=False) -> Path | CheckoutsFolder | CloneTarget:
-        """What `text` means: the checkout, or the folder of checkouts, that a short name finds (`web/kit`, `runez`), or else
+    def find(self, arg: RepoArg, checkouts_only=False, offline=False) -> Path | CheckoutsFolder | CloneTarget:
+        """What `arg` means: the checkout, or the folder of checkouts, that a path or a name finds (`web/kit`, `runez`), or else
         where its repo, or a link's, goes. `checkouts_only`: a folder stands for the one checkout in it. `offline`: the rules
         must do, no remote is asked.
-
-        A single word is looked for locally first (see `loose_match()`): any match, and no remote is asked.
         """
-        name = as_short_name(text)
-        is_word = name is not None and "/" not in name
+        if isinstance(arg, Link):
+            return self.linked(arg)
+
+        if isinstance(arg, LocalPath):
+            return self.at_path(arg.path, checkouts_only)
+
+        if isinstance(arg, (BaseName, ShortName)):
+            return self.by_name(arg, checkouts_only, offline)
+
+        raise NotImplementedError(f"a REPO given as {arg.kind}")
+
+    def by_name(self, arg: BaseName | ShortName, checkouts_only: bool, offline: bool) -> Path | CheckoutsFolder | CloneTarget:
+        """What a name means, see `find()`. A base name is looked for locally first (see `loose_match()`): any match, and no
+        remote is asked.
+        """
         candidates: dict[Repo, Path | None] = {}
         checkouts: dict[Path, Repo] = {}
-        if name and is_word:
-            if found := self.loose_match(name, checkouts_only):
+        if isinstance(arg, BaseName):
+            if found := self.loose_match(arg.name, checkouts_only):
                 return found
 
-        elif name:
-            candidates, checkouts = self._short_name_lookup(name)
+        else:
+            candidates, checkouts = self._short_name_lookup(arg)
             if len(checkouts) == 1:
                 return next(iter(checkouts))
 
-        if not checkouts and (folder := self.named_folder(text.strip())):
-            return self.checkout_in([folder], text) if checkouts_only else CheckoutsFolder(self.config, folder)
+        if not checkouts and (folder := self.named_folder(arg)):
+            return self.checkout_in([folder], arg.name) if checkouts_only else CheckoutsFolder(self.config, folder)
 
-        if name is None and re.search("[/:]", text):
-            return self.placed(self.config.unaliased(link_segments(text)))
+        if isinstance(arg, BaseName):
+            if not arg.is_worth_asking:
+                why = ", and it's too short, or long, to ask hosts for: try `owner/name`, or its full URL"
+                raise CulpritError("No local match for ", f"'{clipped(arg.name)}'", why)
 
-        if name is None or is_word:
-            word = name or text.strip()
-            if not RE_REMOTE_WORD.fullmatch(word):
-                raise CulpritError(
-                    "No local match for ", f"'{clipped(word)}'", ", and it's not usable as a remote repo's name: try its full URL"
-                )
+            candidates = {repo: self.folder_of(repo) for rule in self.config.rules if (repo := rule.repo_named(arg.name))}
 
-            candidates = {repo: self.folder_of(repo) for rule in self.config.rules if (repo := rule.repo_named(word))}
-
-        segments = self.short_name(name or text, candidates, checkouts, offline)
+        segments = self.short_name(arg.name, candidates, checkouts, offline)
         return self.placed(self.config.unaliased(segments), checkouts, whole=True)
 
-    def named_folder(self, text: str) -> Path | None:
-        """The folder of checkouts `text` names, when it's there: a level of a rule's folder above its checkouts, as a
-        short name (`astral-sh`: `~/src/astral-sh` with `~/src/{owner}/{name}`) or a path. Several: an error listing them.
-        An `<owner>/<name>` that the rules know a repo for is that repo, not a folder.
-        """
-        path = Path(os.path.expanduser(text)).absolute()
-        if is_too_long(path):
-            return None
+    def at_path(self, path: Path, checkouts_only=False) -> Path | CheckoutsFolder:
+        """The checkout at `path`, or the folder of checkouts, a level of a rule's folder above them"""
+        folder = self.config.on_disk(existing_folder(path))
+        if Checkout.is_checkout(folder):
+            return folder
 
-        folders = {self.config.on_disk(path)}
-        if (name := as_short_name(text)) and not ("/" in name and self.spelled(name.split("/"))):
-            folders.update(rule.on_disk(rule.root.joinpath(*name.split("/"))) for rule in self.config.rules)
+        if not self.config.covering(folder):
+            raise CulpritError("", folder, f" is not a checkout, and no rule in {short_path(self.config.path)} places any in it")
+
+        return self.checkout_in([folder], short_path(folder)) if checkouts_only else CheckoutsFolder(self.config, folder)
+
+    def named_folder(self, arg: BaseName | ShortName) -> Path | None:
+        """The folder of checkouts `arg` names, when it's there: a level of a rule's folder above its checkouts (`astral-sh`:
+        `~/src/astral-sh` with `~/src/{owner}/{name}`). Several: an error listing them. An `<owner>/<name>` that the rules know a
+        repo for is that repo, not a folder.
+        """
+        if isinstance(arg, ShortName) and self.spelled(arg.parts):
+            return None
 
         found = sorted(
             folder
-            for folder in folders
+            for folder in {rule.on_disk(rule.root.joinpath(*arg.parts)) for rule in self.config.rules}
             if folder.is_dir() and not (folder / ".git").exists() and any(rule.covers(folder) for rule in self.config.rules)
         )
         if len(found) > 1:
-            raise ambiguous("folders", text, found)
+            raise ambiguous("folders", arg.name, found)
 
         return found[0] if found else None
 
-    def _short_name_lookup(self, name: str) -> tuple[dict[Repo, Path | None], dict[Path, Repo]]:
-        """Each repo that `name` (`<owner>/<name>`, not a single word) can stand for, with the folder it would go to, and the
+    def _short_name_lookup(self, arg: ShortName) -> tuple[dict[Repo, Path | None], dict[Path, Repo]]:
+        """Each repo that `arg` (`<owner>/<name>`) can stand for, with the folder it would go to, and the
         checkouts of them that are there, by their origin (several repos: an error listing them).
 
         The rules' patterns come first: `psf/requests` spells a repo in full, and a rule for that very owner settles it.
         Else it can also be a folder, that the rules put a repo at (`web/kit`: `acme/web-kit`). A checkout in such a folder
         only counts if it's of a repo the rules put there.
         """
-        parts = name.split("/")
-        if any(part in (".", "..") for part in parts) or is_too_long(Path(name).absolute()):
-            raise CulpritError(f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{clipped(name)}'")
-
+        parts = arg.parts
         spelled = self.spelled(parts)
         named = [repo for repo in spelled if self.owner_named(repo)]  # `github.com/zsimic/{name}` beats `gitlab.com/{owner}/{name}`
         placed = {repo: self.folder_of(repo) for repo in named or spelled}
@@ -217,15 +216,15 @@ class Cloner:
                 checkouts[place] = there
 
         if len(set(checkouts.values())) > 1:
-            raise ambiguous("checkouts", name, checkouts)
+            raise ambiguous("checkouts", arg.name, checkouts)
 
         if not named:
             placed.update((repo, folder) for repo, folder in candidates.items() if repo not in placed)
 
         return placed, checkouts
 
-    def loose_match(self, word: str, checkouts_only=False) -> Path | CheckoutsFolder | None:
-        """What `word` names, in all the rules' folders: a checkout (`pickl`: `~/src/me/pickley`), or a folder above checkouts
+    def loose_match(self, name: str, checkouts_only=False) -> Path | CheckoutsFolder | None:
+        """What `name` names, in all the rules' folders: a checkout (`pickl`: `~/src/me/pickley`), or a folder above checkouts
         (`astral`: `~/src/astral-sh`). An exact name beats a partial one, then a checkout beats a folder. `checkouts_only`:
         any checkout beats a folder, and a folder stands for the one checkout in it. Several: an error listing them.
         """
@@ -233,23 +232,23 @@ class Cloner:
         checkouts = {path: root for root in roots for path in self.config.layout_checkouts(root)}
         folders = {folder for path, root in checkouts.items() for folder in path.parents if root in folder.parents}
         for exact in (True, False):
-            named = with_name(word, checkouts, exact)
+            named = with_name(name, checkouts, exact)
             if exact:
-                named.extend(path for path in self.of_one_repo(word) if path in checkouts and path not in named)
+                named.extend(path for path in self.of_one_repo(name) if path in checkouts and path not in named)
 
             if found := self.without_copies(named):
                 if len(found) > 1:
-                    raise ambiguous("checkouts", word, found)
+                    raise ambiguous("checkouts", name, found)
 
                 return found[0]
 
-            if not checkouts_only and (folder := self.folder_named(word, folders, exact)):
+            if not checkouts_only and (folder := self.folder_named(name, folders, exact)):
                 return CheckoutsFolder(self.config, folder)
 
         if checkouts_only:
             for exact in (True, False):
-                if found := topmost(with_name(word, folders, exact)):
-                    return self.checkout_in(found, word)
+                if found := topmost(with_name(name, folders, exact)):
+                    return self.checkout_in(found, name)
 
         return None
 
@@ -260,11 +259,11 @@ class Cloner:
         return [folder for folder, repo in folders if self.repo_there(folder) == repo]
 
     @staticmethod
-    def folder_named(word: str, folders: Iterable[Path], exact: bool) -> Path | None:
-        """The one of `folders` that `word` names. Several: an error listing them"""
-        found = topmost(with_name(word, folders, exact))
+    def folder_named(name: str, folders: Iterable[Path], exact: bool) -> Path | None:
+        """The one of `folders` that `name` names. Several: an error listing them"""
+        found = topmost(with_name(name, folders, exact))
         if len(found) > 1:
-            raise ambiguous("folders", word, found)
+            raise ambiguous("folders", name, found)
 
         return found[0] if found else None
 
@@ -378,6 +377,10 @@ class Cloner:
 
         raise ShortNameError("No repo", name, "none of these answer", urls)
 
+    def linked(self, link: Link) -> CloneTarget:
+        """Where the repo of `link` goes. When it says where the repo ends, a rule matching only its start won't do"""
+        return self.placed(self.config.unaliased(link.segments), whole=link.is_whole)
+
     def placed(self, segments: list[str], checkouts: Iterable[Path] = (), whole=False) -> CloneTarget:
         """Where the rules place `segments`, see `MgitConfig.place()`. There under several spellings: an error listing them"""
         placement = self.config.place(segments, whole)
@@ -391,6 +394,27 @@ class Cloner:
         """`checkouts`: those of that repo already known, wherever they are"""
         target = CloneTarget(self.config, placement, self.config.host(placement.repo.host).fetch_url(placement.repo))
         target.misplaced = [path for path in checkouts if path != target.folder]
+        return target
+
+    def listed(self, text: str) -> CloneTarget:
+        """Where the repo of a line of `mgit clone -` goes: a link's only, and only when nothing had to be picked for it, as
+        nobody looks at each line of a list
+        """
+        if len(text.split()) > 1:
+            raise CulpritError("One link per line, not ", f"'{clipped(text, 80)}'")
+
+        link = RepoArg.parse(text)
+        if not isinstance(link, Link):
+            raise CulpritError(f"A list takes only links, not {link.kind}: ", f"'{clipped(text)}'")
+
+        target = self.linked(link)
+        placement = target.placement
+        if placement.arbitrary and placement.rule.declared:
+            raise MgitError(f"{target.repo}: {placement.rule.declared.name} can be {', '.join(placement.arbitrary)}")
+
+        if target.problem:
+            raise MgitError(f"{target.repo}: {short_path(target.folder)}  {target.problem}")
+
         return target
 
     def audit(self, folder: Path | None) -> FolderAudit:
@@ -443,6 +467,7 @@ class CloneTarget:
 
     def _inspect(self):
         if not self.folder.exists():
+            self.problem = self._blocked()
             return
 
         if not (self.folder / ".git").exists():
@@ -468,6 +493,20 @@ class CloneTarget:
         else:
             self.problem = f"already there, a checkout of {origin or url}"
 
+    def _blocked(self) -> str | None:
+        """Why `folder`, not there, can't be created: a file is in the way, or it would be inside another repo's checkout
+        (`~/ws/ha`, with `~/ws/{name}` and `~/ws/ha/{name}`). Only below the rules' roots: those can be in a checkout.
+        """
+        roots = self.config.roots()
+        for parent in self.folder.parents:
+            if parent.is_file():
+                return f"can't be created, {short_path(parent)} is a file"
+
+            if (parent / ".git").exists() and any(root in parent.parents for root in roots):
+                return f"would be inside {short_path(parent)}, a checkout"
+
+        return None
+
     @property
     def clone_args(self) -> tuple[str, ...]:
         """The `git clone` that `clone()` runs, from the parent folder (shown by `mgit clone --dry-run`)"""
@@ -484,7 +523,13 @@ class CloneTarget:
         set as `mgit upkeep fix-origin` would, so that `audit-clones` finds the new checkout ok.
         """
         created = [path for path in reversed(self.folder.parents) if not path.exists()]  # Outermost first
-        self.folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.folder.parent.mkdir(parents=True, exist_ok=True)
+
+        except OSError as e:
+            remove_empty(created)
+            raise MgitError(f"Can't create {short_path(self.folder.parent)}: {e.strerror}") from None
+
         try:
             run = Git(self.folder.parent).run(*self.clone_args)
 
@@ -503,6 +548,178 @@ class CloneTarget:
             LOG.warning("%s: cloned, but its push URL isn't set: %s", short_path(self.folder), why)
 
         return run
+
+
+class RefusedLinks(MgitError):
+    """What's wrong with the lines of `mgit clone -`, nothing cloned then: each problem, with the numbers of its lines"""
+
+    shown = 5  # Line numbers at most, for one problem: a code search gives a link per file
+
+    def __init__(self, problems: list[tuple[MgitError, list[int]]]):
+        ordered = sorted(((sorted(lines), problem) for problem, lines in problems), key=lambda item: (item[0], item[1].message))
+        self.problems = [(self.where(lines), problem) for lines, problem in ordered]
+        self.hint = f"{plural(len(ordered), 'problem')}, nothing cloned"
+        super().__init__("\n".join([*(f"{where}: {problem}" for where, problem in self.problems), self.hint]))
+
+    @classmethod
+    def where(cls, lines: list[int]) -> str:
+        """`line 3`, `lines 3, 7`"""
+        more = f" + {len(lines) - cls.shown} more" if len(lines) > cls.shown else ""
+        return f"line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines[: cls.shown]))}{more}"
+
+
+@dataclass(frozen=True)
+class CloneFailure:
+    """Why a repo of a list wasn't cloned"""
+
+    why: str  # In a few words, for its row
+    detail: str  # git's whole message
+
+    def __str__(self):
+        return self.why if self.why == self.detail else f"{self.why}\n{self.detail}"
+
+
+class ListedRepo:
+    """A repo of a `CloneList`: the lines with a link to it, where it goes, and what came of it"""
+
+    def __init__(self, target: CloneTarget):
+        self.target = target
+        self.lines: list[int] = []
+        self.was_there = target.cloned
+        self.running = False
+        self.failure: CloneFailure | None = None
+
+    def __repr__(self):
+        return f"ListedRepo({self.target.repo})"
+
+    @property
+    def is_done(self) -> bool:
+        return self.target.cloned or self.failure is not None
+
+    def clone(self) -> CloneFailure | None:
+        """Runs in a worker thread. git wanting to ask something is a failure like any other: that's what a private repo, or
+        one that isn't there, gives over https
+        """
+        self.running = True
+        try:
+            run = self.target.clone()
+
+        except GitPrompted as e:
+            run = e.run
+
+        except MgitError as e:
+            return CloneFailure(e.message, e.message)
+
+        finally:
+            self.running = False
+
+        if run.ok:
+            return None
+
+        why = "needs credentials: private, or not there" if run.wants_credentials else run.error
+        return CloneFailure(why or "", run.detail or "")
+
+
+class CloneList:
+    """`mgit clone -`: the repos that links, one per line, point to. All checked first (`check()`), then cloned side by side
+    (`clone()`), see docs/clone-many.md
+    """
+
+    def __init__(self, cloner: Cloner, text: str):
+        self.cloner = cloner
+        lines = ((number, line.strip()) for number, line in enumerate(text.split("\n"), start=1))
+        self.links = [(number, line) for number, line in lines if line and not line.startswith("#")]
+        self.repos: list[ListedRepo] = []  # Once checked, in the order given, each once
+        self._spellings: dict[str, Path] = {}  # By folder with its case ignored, see `_spelled()`
+
+    def __repr__(self):
+        return f"CloneList({len(self.links)} links)"
+
+    @property
+    def failed(self) -> list[ListedRepo]:
+        return [repo for repo in self.repos if repo.failure]
+
+    @property
+    def missing(self) -> list[ListedRepo]:
+        """Those still to clone"""
+        return [repo for repo in self.repos if not repo.is_done]
+
+    def check(self, workers=8):
+        """Find where each repo goes, `workers` at a time: a placeholder's command can be slow. Anything wrong with any line
+        raises `RefusedLinks`, telling all of it.
+        """
+
+        def look_at(link: tuple[int, str]) -> CloneTarget | MgitError:
+            try:
+                return self.cloner.listed(link[1])
+
+            except MgitError as e:
+                return e
+
+        found = dict(in_parallel(look_at, self.links, workers))
+        refused: dict[str, tuple[MgitError, list[int]]] = {}  # By message: the same problem is told once, with all its lines
+        repos: dict[Repo, ListedRepo] = {}
+        for index, (number, _) in enumerate(self.links):
+            result = found[index]
+            if isinstance(result, MgitError):
+                refused.setdefault(result.message, (result, []))[1].append(number)
+
+            else:
+                repos.setdefault(result.repo, ListedRepo(result)).lines.append(number)
+
+        self.repos = list(repos.values())
+        problems = [*refused.values(), *self._collisions()]
+        if problems:
+            raise RefusedLinks(problems)
+
+    def _spelled(self, folder: Path, root: Path) -> Path:
+        """`folder`, under `root`, its levels as the first repo going there spells them: one folder per owner, whatever the
+        case, as when cloning one by one (see `CloneRule.on_disk()`)
+        """
+        if folder == root:
+            return folder
+
+        folder = self._spelled(folder.parent, root) / folder.name
+        return self._spellings.setdefault(str(folder).casefold(), folder)
+
+    def _collisions(self) -> list[tuple[MgitError, list[int]]]:
+        """Repos to clone in the same folder, or in one another: each problem, with its lines. Case is ignored, as macOS does"""
+        problems: list[tuple[MgitError, list[int]]] = []
+        folders: dict[tuple[str, ...], ListedRepo] = {}
+        for repo in self.missing:
+            target = repo.target
+            target.folder = self._spelled(target.folder, target.rule.root)
+            other = folders.setdefault(tuple(part.casefold() for part in target.folder.parts), repo)
+            if other is not repo:
+                both = f"{other.target.repo} and {target.repo} would both go to {short_path(target.folder)}"
+                problems.append((MgitError(both), other.lines + repo.lines))
+
+        for parts, repo in folders.items():
+            for depth in range(1, len(parts)):
+                if outer := folders.get(parts[:depth]):
+                    where = f"{short_path(repo.target.folder)}, inside {outer.target.repo}'s {short_path(outer.target.folder)}"
+                    problems.append((MgitError(f"{repo.target.repo} would go to {where}"), outer.lines + repo.lines))
+
+        return problems
+
+    def clone(self, workers: int):
+        """Clone those `missing`, `workers` at a time, a failure stopping none of the others (Ctrl-C stops them all)
+
+        The parent folders are all created first, those left empty removed at the end: a clone failing would else remove one
+        that another is about to use.
+        """
+        missing = self.missing
+        created = sorted({folder for repo in missing for folder in repo.target.folder.parents if not folder.exists()})  # Outermost first
+        try:
+            for folder in created:
+                with contextlib.suppress(OSError):  # `CloneTarget.clone()` tries again, and says why
+                    folder.mkdir(exist_ok=True)
+
+            for index, failure in in_parallel(ListedRepo.clone, missing, workers):
+                missing[index].failure = failure
+
+        finally:
+            remove_empty(created)
 
 
 def rename_note(answers: bool | None, same: list[Repo]) -> str:
@@ -707,7 +924,7 @@ class FolderAudit:
             return AuditEntry(path, Verdict.NO_ORIGIN, checkout=True)
 
         try:
-            segments = self.config.unaliased(link_segments(url))
+            segments = self.config.unaliased(Link.with_host(url).segments)
 
         except MgitError:
             entry = AuditEntry(path, Verdict.NO_RULE, url, checkout=True)

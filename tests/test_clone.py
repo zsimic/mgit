@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
 from rich.console import Console
 
 from mgit import render
-from mgit.clone import Cloner
+from mgit.clone import Cloner, CloneTarget
 from mgit.config import MgitConfig
-from mgit.git import Git, short_path
+from mgit.git import Git, MgitError, short_path
+from mgit.repo_arg import RepoArg
 
 CONFIG = """
 [hosts."git.example.com"]
@@ -96,6 +98,11 @@ LINKS = {  # Each form of link a forge (or code search) shows, and the repo it p
         "github.com/psf/requests",
         "https://sourcegraph.com/github.com/psf/requests/-/blob/pyproject.toml",  # Built-in alias, no config needed
         "https://sourcegraph.com/r/github.com/psf/requests@v2.31.0/-/blob/pyproject.toml",  # At a revision
+        "https://sourcegraph.com/github.com/psf/requests@feature/x/-/blob/pyproject.toml",
+        "git+https://github.com/psf/requests.git@feature/x",
+        "git+https://github.com/psf/requests@feature/x",
+        "https://github.com/psf/requests.git/info/refs",
+        "https://github.com/psf/requests/tree/main/tests/testrepo.git",  # A folder of the repo, not a repo
     ],
     "gitlab.com/group/repo": [
         "https://gitlab.com/group/repo/-/blob/main/x.py",
@@ -111,6 +118,78 @@ LINKS = {  # Each form of link a forge (or code search) shows, and the repo it p
 }
 
 
+ARGS = {  # What a `REPO` is taken for, from its text only
+    "BaseName requests": ["requests", "requests/", "requests.git", " requests "],
+    "BaseName my.site": ["my.site"],
+    "BaseName 2048": ["2048"],
+    "BaseName .github": [".github"],
+    "BaseName a-b_c-2.x": ["a-b_c-2.x"],
+    "ShortName psf/requests": ["psf/requests", "psf/requests.git", "psf/requests/"],
+    "ShortName group/sub/tool": ["group/sub/tool"],
+    "ShortName ~me/tool": ["~me/tool"],  # sr.ht
+    "ShortName joe_acme/.github": ["joe_acme/.github"],
+    "Link github.com/psf/requests": [
+        "HTTPS://github.com/psf/requests",
+        "github.com/psf/requests/?x=https://y",
+        "git@github.com:psf/requests",
+    ],
+    "LocalPath /src/web": ["/src/web", "/src/web/", "/src/other/../web", "/src/./web"],
+    "it's empty": ["", " "],
+    "it has spaces": ["see https://github.com/psf/requests", "https://github.com/psf/requests python", "some words"],
+    "a URL starts with": ["foo-https://github.com/psf/requests", "://github.com/psf/requests", "ftp://github.com/psf/requests"],
+    "only a host": ["https://github.com", "github.com/"],
+    "Can't resolve a repo URL": ["https://localhost/a/b", "foo:bar", "https://github.com/../a", ".github/a"],
+    "letters, digits": ["caf\u00e9s", "me/tool!", "me/tool@v1", "...?"],
+    "and end with a letter or digit": ["_x", "-x", "..x", ".-x", "a--b", "a-", "a.", "a_", "me/..", "me/-x", "me/a--b", "me/a-.git"],
+    "can't be an owner's name": ["a--b/c", "-a/c", "a-/c", "x" * 40 + "/c", "@types/node", "a//c", "a/../c"],
+    "too long, 100": ["x" * 101],
+    "too long, 255": ["a/" * 200 + "b"],
+    "too long, 4,096": ["./" + "x" * 5000, "https://github.com/psf/" + "x" * 5000],
+}
+
+
+def test_repo_arg(monkeypatch, tmp_path):
+    def taken_for(text: str) -> str:
+        try:
+            arg = RepoArg.parse(text)
+            return f"{type(arg).__name__} {arg}"
+
+        except MgitError as e:
+            return next((why for why in ARGS if why in e.message), e.message)
+
+    seen = {text: taken_for(text) for texts in ARGS.values() for text in texts}
+    assert seen == {text: what for what, texts in ARGS.items() for text in texts}
+
+    monkeypatch.chdir(tmp_path)
+    paths = {"./a/b": "a/b", "../x": "../x", ".": "", "~/x": str(Path.home() / "x"), "./~x": "~x"}
+    assert {text: str(RepoArg.parse(text)) for text in paths} == {text: os.path.normpath(tmp_path / path) for text, path in paths.items()}
+
+
+def test_repo_or_path(cli, git, config, monkeypatch):
+    """`src/me/kit` is a repo, `./src/me/kit` a folder, whatever is there"""
+    git.init("src/me/kit", include_readme=False).remote("add", "origin", "https://github.com/me/kit.git")
+    Path("elsewhere").mkdir()
+    Path("notes.txt").touch()
+    for path, problem in (
+        ("./a/b", f"Folder {config.parent}/a/b does not exist\n"),
+        ("./notes.txt", f"{config.parent}/notes.txt is not a folder\n"),
+        ("./elsewhere", f"{config.parent}/elsewhere is not a checkout, and no rule in "),
+    ):
+        for command in ("info", "clone"):
+            cli.run(command, path)
+            assert cli.failed
+            assert cli.logged.stderr.startswith(problem)
+
+    assert shown(cli, "./src/me/kit")["repo"] == "github.com/me/kit"
+    cli.run("info", "src/me/kit")
+    assert cli.failed
+    assert " places a checkout at 'src/me/kit'" in cli.logged.stderr
+    monkeypatch.chdir("elsewhere")
+    assert "/src/me/kit" in shown(cli, "../src/me/kit")["folder"]
+    cli.run("clone", "--print=any", "../src/me")
+    assert cli.logged.stdout == f"{config.parent}/src/me\n"
+
+
 def test_link_forms(cli, config):
     seen = {link: shown(cli, link)["repo"] for links in LINKS.values() for link in links}
     assert seen == {link: repo for repo, links in LINKS.items() for link in links}
@@ -121,6 +200,27 @@ def test_link_forms(cli, config):
     cli.run("info", "https://sourcegraph.com/r/github.com/b/c")  # The other built-in one stays: per prefix
     assert "No rule in " in cli.logged.stderr
     assert " matches github.com/b/c" in cli.logged.stderr
+
+
+@pytest.mark.usefixtures("config")
+def test_link_past_a_rule(cli, monkeypatch):
+    """A link telling where its repo ends is never taken for the repo that a shorter rule sees at its start"""
+    links = [
+        "https://gitlab.com/group/sub/a.git",
+        "https://github.com/group/sub/a.git",
+        "git@gitlab.com:group/sub/a",
+        "ssh://git@gitlab.com/group/sub/a",
+        "https://gitlab.com/group/sub/a/-/issues/3",
+    ]
+    for link in links:
+        cli.run("clone", "-n", link)
+        assert cli.failed
+        assert not cli.logged.stdout
+        assert f" matches git{'hub' if 'github' in link else 'lab'}.com/group/sub/a\n" in cli.logged.stderr
+
+    run_list(cli, monkeypatch, links=links)
+    assert "lines 1, 3, 4, 5: No rule in " in cli.logged.stderr
+    assert "\n2 problems, nothing cloned\n" in cli.logged.stderr
 
 
 @pytest.mark.usefixtures("config")
@@ -338,7 +438,7 @@ def test_audit_clones(cli, git, monkeypatch):
     assert "acme/zz-tool    misplaced -> <root>/projects/zz/tool (group zz from command), nothing local" in stdout
     assert "web/ui-kit      misplaced -> <root>/projects/web-ui/kit (group web-ui from folder), local work: 1 uncommitted" in stdout
 
-    lines = [line.rstrip() for line in shown_raw(cli, "projects/web/ui-kit").replace(str(Path.cwd()), "<root>").splitlines()]
+    lines = [line.rstrip() for line in shown_raw(cli, "./projects/web/ui-kit").replace(str(Path.cwd()), "<root>").splitlines()]
     assert lines[:3] == [  # A checkout: where it should be, and what `audit-clones` makes of it
         "<root>/projects/web-ui/kit  not cloned",
         "https://git.example.com/acme/web-ui-kit.git",
@@ -350,14 +450,14 @@ def test_audit_clones(cli, git, monkeypatch):
     assert cli.succeeded
     assert cli.logged.stdout.replace(str(root), "<root>").startswith("<root>/projects/web/kit\nhttps://")
     monkeypatch.chdir(root)
-    cli.run("info", "projects/web/kit2")
+    cli.run("info", "./projects/web/kit2")
     assert cli.failed
     assert "  origin  git@github.example.com:acme/web-kit2  not canonical" in cli.logged.stdout
-    cli.run("info", "projects/web/none")
+    cli.run("info", "./projects/web/none")
     assert cli.failed
     assert "no folder: the rules can't tell where it goes\n  checkout  " in cli.logged.stdout
     assert "projects/web/none  no origin\n" in cli.logged.stdout  # No URL line: no origin to show
-    cli.run("info", "projects/old/plato")
+    cli.run("info", "./projects/old/plato")
     assert cli.failed
     assert "\nhttps://elsewhere.example.com/plato.git\n" in cli.logged.stdout  # What's known is shown, laid out the same
     assert "projects/old/plato  origin matches no rule, nothing local: safe to remove" in cli.logged.stdout
@@ -375,7 +475,7 @@ def test_audit_clones(cli, git, monkeypatch):
     Path("projects/web/oldie/README.md").write_text("changed")
     git.run_git_command("-C", "projects/web/oldie", "stash", "-q")
     git.run_git_command("-C", "projects/web/oldie", "worktree", "add", "-q", "../oldie-wt")
-    assert "misplaced, local work: 1 stash, 1 unpushed commit, 1 other worktree" in shown_raw(cli, "projects/web/oldie")
+    assert "misplaced, local work: 1 stash, 1 unpushed commit, 1 other worktree" in shown_raw(cli, "./projects/web/oldie")
     git.init("projects/web/fork").remote("add", "origin", "https://git.example.com/acme/web-fork.git")  # Same first commit
     cli.run("upkeep", "audit-clones", "projects")
     assert "  same history            2  web/fork, web/oldie\n" in cli.logged.stdout  # Its worktree isn't a duplicate
@@ -551,7 +651,7 @@ command = "'{root}/kind.sh' {{path}}"
     cli.run("info", "web")
     assert cli.succeeded
     assert cli.logged.stdout.replace(str(root), "<root>") == "<root>/apps/web  1 checkout\n  kit  local.example.com/acme/web-kit\n"
-    cli.run("clone", "--cd-to=any", "web")  # Nothing to clone: the folder, to `cd` into
+    cli.run("clone", "--print=any", "web")  # Nothing to clone: the folder, to `cd` into
     assert cli.logged.stdout == f"{root}/apps/web\n"
 
     git.init("src/other/bare", include_readme=False)
@@ -561,7 +661,7 @@ command = "'{root}/kind.sh' {{path}}"
     assert "2 folders found for 'other', pick one:\n  <root>/apps/other\n  <root>/src/other\n" in cli.logged.stderr.replace(
         str(root), "<root>"
     )
-    cli.run("info", "src/other")
+    cli.run("info", "./src/other")
     assert cli.succeeded
     assert "src/other  2 checkouts\n  bare  no valid origin\n  kit   local.example.com/other/kit\n" in cli.logged.stdout
 
@@ -590,8 +690,8 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
     git.init("mine/scratch", include_readme=False)  # No origin: still somewhere to go
     git.init("mine/moved", include_readme=False).remote("add", "origin", "local.example.com:pypa/moved.git")
 
-    def goes_to(name: str, cd_to="any") -> str:
-        cli.run("clone", f"--cd-to={cd_to}", name)
+    def goes_to(name: str, what="any") -> str:
+        cli.run("clone", f"--print={what}", name)
         assert cli.succeeded, cli.logged
         return cli.logged.stdout.strip().replace(str(root), "<root>")
 
@@ -608,14 +708,14 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
     assert goes_to("lone") == "<root>/src/lone"  # The exact name of a folder beats part of a checkout's
     assert goes_to("lone", "checkout") == goes_to("lonel") == "<root>/src/lone/lonely"  # Unless a checkout is wanted
     for name in ("pypa", str(root / "src/pypa")):
-        cli.run("clone", "--cd-to=checkout", name)
+        cli.run("clone", "--print=checkout", name)
         assert cli.failed
         assert not cli.logged.stdout
         stderr = cli.logged.stderr.replace(str(root), "<root>")
         assert "2 checkouts found for '" in stderr
         assert "', pick one:\n  <root>/src/pypa/pip\n  <root>/src/pypa/pipx\n" in stderr
 
-    assert goes_to("my.site") == "<root>/mine/my.site"  # One word with a dot: no host
+    assert goes_to("my.site") == "<root>/mine/my.site"  # A dot, but no `/`: no host
     assert goes_to("scratch") == "<root>/mine/scratch"
 
     # Misplaced: its repo is what counts, cloned where it should be. The other one is left alone, and ignored from then on.
@@ -632,20 +732,20 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
     git.run_git_command("-C", "mine/Pickley", "worktree", "add", "-q", str(root / "mine/wt"))
     assert goes_to("wt") == "<root>/mine/wt"  # A worktree isn't misplaced, though its repo goes elsewhere
 
-    cli.run("clone", "--cd-to=any", "ip")  # Checkouts match: `pip-utils/` isn't considered
+    cli.run("clone", "--print=any", "ip")  # Checkouts match: `pip-utils/` isn't considered
     assert cli.failed
     assert not cli.logged.stdout
     listed = "3 checkouts found for 'ip', pick one:\n  <root>/src/pip-utils/pipfile\n  <root>/src/pypa/pip\n  <root>/src/pypa/pipx\n"
     assert listed in cli.logged.stderr.replace(str(root), "<root>")
 
     git.init("src/pypy/one", include_readme=False)
-    cli.run("clone", "--cd-to=any", "pyp")
+    cli.run("clone", "--print=any", "pyp")
     assert cli.failed
     assert "2 folders found for 'pyp', pick one:\n  <root>/src/pypa\n  <root>/src/pypy\n" in cli.logged.stderr.replace(str(root), "<root>")
-    cli.run("clone", "--cd-to=checkout", "pyp")  # The checkouts of both
+    cli.run("clone", "--print=checkout", "pyp")  # The checkouts of both
     assert "4 checkouts found for 'pyp', pick one:\n" in cli.logged.stderr
 
-    cli.run("-vv", "clone", "--cd-to=any", "i")  # Many: the first ones, and no git call for each
+    cli.run("-vv", "clone", "--print=any", "i")  # Many: the first ones, and no git call for each
     stderr = cli.logged.stderr.replace(str(root), "<root>")
     assert "6 checkouts found for 'i', pick one:\n" in stderr
     assert stderr.count("\n  <root>/") == 5
@@ -672,7 +772,7 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
     assert f"none of these answer:{listed}" in cli.logged.stderr
 
     # A dry run asks no remote: the rules say, or can't tell
-    cli.run("-vv", "clone", "-n", "--cd-to=checkout", "me/nope")
+    cli.run("-vv", "clone", "-n", "--print=checkout", "me/nope")
     assert cli.succeeded
     assert cli.logged.stdout == f"{root}/mine/nope\n"
     assert not git_calls()
@@ -718,7 +818,7 @@ canonical.fetch = "local.example.com:flat/{{path}}.git"
 
     git.init("lab/me/tool", include_readme=False).remote("add", "origin", "https://lab.example.com/me/tool.git")
     assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool  not cloned"  # Another repo, there or not
-    cli.run("clone", "--cd-to=checkout", "me/tool")
+    cli.run("clone", "--print=checkout", "me/tool")
     assert cli.logged.stdout == f"{root}/mine/tool\n"
     assert Path("mine/tool/.git").is_dir()
     assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool"
@@ -771,7 +871,7 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
 
     checkout("deep/g/s/k", None)  # Nor does it mean a folder of checkouts, there's a repo to clone
     assert output("clone", "g/s").startswith("<root>/src/g/s  cloned\n")
-    assert output("clone", "--cd-to=any", "g/s") == "<root>/src/g/s\n"
+    assert output("clone", "--print=any", "g/s") == "<root>/src/g/s\n"
 
     # On two hosts: both asked, though the most specific rule isn't the one that `foo/ha-z` looks like a folder of
     assert "2 repos found for 'foo/ha-z', pick one:\n" in output("info", "foo/ha-z")
@@ -779,12 +879,12 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
     checkout("mine/dup", None)
     checkout("src/a/dup", "a/dup")
     for name in ("dup", "du"):  # With no `origin`, it's still a checkout of that name
-        assert "2 checkouts found for 'dup', pick one:\n"[:18] in output("clone", "--cd-to=checkout", name)
+        assert "2 checkouts found for 'dup', pick one:\n"[:18] in output("clone", "--print=checkout", name)
 
     checkout("mine/one", "x/z")
     checkout("src/z/one", "x/z")
     for name in ("one", "on"):  # Both of the same repo, misplaced: one place to go
-        assert output("clone", "-n", "--cd-to=checkout", name).startswith("<root>/src/x/z\n")
+        assert output("clone", "-n", "--print=checkout", name).startswith("<root>/src/x/z\n")
 
 
 def test_clone_ignores_case(cli, git, monkeypatch):
@@ -815,7 +915,7 @@ folders = true
         assert details["folder"] == f"<root>/{there[name]}"
         assert details["repo"] == f"github.com/{repos[name]}"  # As cloned
         assert "misplaced" not in cli.logged
-        cli.run("clone", "--cd-to=checkout", text)
+        cli.run("clone", "--print=checkout", text)
         assert cli.logged.stdout == f"{root}/{there[name]}\n"
 
     for text, folder, repo in (
@@ -829,25 +929,25 @@ folders = true
         assert details["repo"] == f"github.com/{repo}"
 
     if Path("SRC").exists():  # macOS: a path opens whatever its case
-        cli.run("info", "SRC/nixos/Nix")
+        cli.run("info", "./SRC/nixos/Nix")
         assert cli.succeeded
         assert "misplaced" not in cli.logged
         return
 
     git.init("src/nixos/nix", include_readme=False).remote("add", "origin", "https://github.com/NixOS/nix.git")
     for text in ("nix", "nixos/nix", "NixOS/nix", "https://github.com/nixos/Nix"):
-        cli.run("clone", "--cd-to=checkout", text)
+        cli.run("clone", "--print=checkout", text)
         assert cli.failed
         assert "pick one:\n" in cli.logged.stderr
         assert f"{root}/src/NixOS/nix\n" in cli.logged.stderr
         assert f"{root}/src/nixos/nix\n" in cli.logged.stderr
 
-    cli.run("info", "src/nixos/nix")  # A path says which: the copy that isn't spelled as its origin
+    cli.run("info", "./src/nixos/nix")  # A path says which: the copy that isn't spelled as its origin
     assert f"checkout  {root}/src/nixos/nix  misplaced" in cli.logged.stdout
 
 
 def test_clone_only_when_sure(cli, git, monkeypatch):
-    """A name is a repo only if every host that could have it answered, and a word is worth asking them for"""
+    """A name is a repo only if every host that could have it answered, and it's worth asking them for"""
     root = Path.cwd()
     Path("mgit.toml").write_text(f"""
 [clone]
@@ -869,10 +969,10 @@ canonical.fetch = "down.example.com:{{path}}.git"
     assert "There's https://local.example.com/foo/bar, give that URL if it's the one\n" in cli.logged.stderr
     assert not Path("src").exists()
 
-    cli.run("clone", "--cd-to=checkout", "me/tool")  # No need for it: the rule for `me` tells which host
+    cli.run("clone", "--print=checkout", "me/tool")  # No need for it: the rule for `me` tells which host
     assert cli.logged.stdout == f"{root}/mine/tool\n"
     for word in ("tool", "too", "o"):  # A local match: no remote asked, for any command
-        for args in (("info",), ("clone",), ("clone", "--cd-to=any")):
+        for args in (("info",), ("clone",), ("clone", "--print=any")):
             cli.run("-vv", *args, word)
             assert cli.succeeded
             assert f"{root}/mine/tool" in cli.logged.stdout
@@ -881,14 +981,17 @@ canonical.fetch = "down.example.com:{{path}}.git"
     assert shown(cli, "dotfiles")["folder"] == "<root>/dots  not cloned"  # The one repo of a rule, by its name
     cli.run("clone", "me/dotfiles")
     git.init("src/foo/dotfiles-old", include_readme=False)
-    cli.run("-vv", "clone", "--cd-to=checkout", "DotFiles")  # Local too, though its folder has another name
+    cli.run("-vv", "clone", "--print=checkout", "DotFiles")  # Local too, though its folder has another name
     assert cli.logged.stdout == f"{root}/dots\n"
     assert "ls-remote" not in cli.logged.stderr
-    for word in ("abc", "x" * 30, "y" * 5000, "some words, pasted", "caf\u00e9s"):
+    cli.run("-vv", "clone", "uv")  # Short, but worth asking for
+    assert cli.failed
+    assert "No repo found for 'uv'" in cli.logged.stderr
+    assert "ls-remote" in cli.logged.stderr
+    for word in ("v", "x" * 30):
         cli.run("-vv", "clone", word)
         assert cli.failed
         assert "No local match for '" in cli.logged.stderr
-        assert "not usable as a remote repo's name: try its full URL\n" in cli.logged.stderr
         assert "ls-remote" not in cli.logged.stderr
         assert len(cli.logged.stderr) < 250
 
@@ -898,12 +1001,14 @@ def test_huge_paste(cli):
     """Too long to be a folder or a repo: an error like any other, that doesn't repeat it all"""
     huge = "y" * 5000
     for args, problem in (
-        (("status", huge), "No folder yyy"),
-        (("upkeep", "audit-clones", f"/{huge}"), "No folder /yyy"),
-        (("info", f"./{huge}"), " matches ./yyy"),
-        (("info", f"psf/{huge}"), " places a checkout at 'psf/yyy"),
-        (("clone", f"https://github.com/psf/{huge}"), " matches github.com/psf/yyy"),
-        (("clone", "--cd-to=checkout", *["word"] * 1000), "unrecognized arguments: word word"),  # Not quoted
+        (("status", huge), "Folder yyy"),
+        (("upkeep", "audit-clones", f"/{huge}"), "Folder /yyy"),
+        (("info", f"./{huge}"), "too long, 4,096"),
+        (("info", f"./{huge[:300]}"), " does not exist"),  # Only too long for a folder's name
+        (("info", f"psf/{huge}"), "Not a repo: 'psf/yyy"),
+        (("clone", f"https://github.com/psf/{huge}"), "too long, 4,096"),
+        (("clone", f"https://github.com/psf/{huge[:300]}"), " matches github.com/psf/yyy"),
+        (("clone", "--print=checkout", *["word"] * 1000), "unrecognized arguments: word word"),  # Not quoted
     ):
         cli.run(*args)
         assert cli.failed
@@ -954,10 +1059,10 @@ def test_clone_get(cli, git, monkeypatch):
     assert cli.succeeded
     assert "local/tool  already cloned" in cli.logged.stdout
 
-    # `--cd-to`: the absolute folder alone on stdout, for a shell function to `cd` into, errors on stderr only
+    # `--print`: the absolute folder alone on stdout, for a shell function to `cd` into, errors on stderr only
     root = Path.cwd()
     for args in (["local.example.com/acme/tool"], ["tool"], ["-n", "local.example.com/acme/other"]):
-        cli.run("clone", "--cd-to=any", *args)
+        cli.run("clone", "--print=any", *args)
         assert cli.succeeded
         assert cli.logged.stdout == f"{root}/local/{args[-1].split('/')[-1]}\n"
 
@@ -966,9 +1071,170 @@ def test_clone_get(cli, git, monkeypatch):
         ("local.example.com/acme/nope", "already there, and not a git checkout"),
         ("local.example.com/acme/x", "not cloned: "),
     ):
-        cli.run("clone", "--cd-to=any", link)
+        cli.run("clone", "--print=any", link)
         assert cli.failed
         assert not cli.logged.stdout
+        assert problem in cli.logged.stderr
+
+
+def run_list(cli, monkeypatch, *args: str, links: list[str]):
+    """`mgit clone <args> -`, `links` piped in"""
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO("\n".join(links).encode())))
+    cli.run("clone", *args, "-")
+
+
+def test_clone_list(cli, git, monkeypatch, auth_url):
+    root = Path.cwd()
+    Path("mgit.toml").write_text(f"""
+[clone]
+"{root}/src/{{owner}}/{{name}}" = ["local.example.com/{{owner}}/{{name}}", "auth.example.com/{{owner}}/{{name}}"]
+
+[hosts."local.example.com"]
+canonical.fetch = "local.example.com:{{path}}.git"
+[hosts."auth.example.com"]
+canonical.fetch = "{auth_url.removesuffix("/repo.git")}/{{path}}.git"
+""")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    local_ssh(monkeypatch, git, "me/tool", "me/kit", "Pal/app", "pal/lib")
+    git.init("src/me/kit", include_readme=False).remote("add", "origin", "local.example.com:me/kit.git")
+    links = [
+        "# Tools",
+        "https://local.example.com/pal/nope",
+        "  https://local.example.com/me/tool/blob/main/x.py#L3  ",
+        "",
+        "local.example.com:me/tool.git",  # The same repo
+        "local.example.com/Pal/app",  # In the folder of `pal/nope`, whatever the case
+        "local.example.com/pal/lib",
+        "https://auth.example.com/you/secret",
+        "local.example.com/me/kit",
+    ]
+    run_list(cli, monkeypatch, "-n", links=links)
+    assert cli.succeeded
+    assert "/src/me/tool     would be cloned\n" in cli.logged.stdout
+    assert cli.logged.stdout.endswith("\n6 repos: 5 would be cloned, 1 already cloned\n")
+    assert not Path("src/pal").exists()
+
+    run_list(cli, monkeypatch, links=links)
+    assert cli.failed
+    lines = cli.logged.stdout.replace(str(root), "<root>").splitlines()
+    assert lines[:6] == [  # A failure stops none of the others, those in the same new folder included
+        "<root>/src/me/kit      already cloned",
+        "<root>/src/me/tool     cloned",
+        "<root>/src/pal/app     cloned",
+        "<root>/src/pal/lib     cloned",
+        "<root>/src/pal/nope    not cloned: 'pal/nope.git' does not appear to be a git repository",
+        "<root>/src/you/secret  not cloned: needs credentials: private, or not there",
+    ]
+    assert "fatal: 'pal/nope.git' does not appear to be a git repository" in lines  # git's own words
+    assert any("terminal prompts disabled" in line for line in lines)
+    assert lines[-1] == "6 repos: 3 cloned, 1 already cloned, 2 failed"
+    assert [path.name for path in Path("src").iterdir() if path.name in ("pal", "Pal", "you")] == ["pal"]  # `you` is gone, empty
+
+    # In the order given, for a script: failures on stderr
+    run_list(cli, monkeypatch, "--print=checkout", links=links)
+    assert cli.failed
+    assert cli.logged.stdout.splitlines() == [f"{root}/src/{name}" for name in ("me/tool", "pal/app", "pal/lib", "me/kit")]
+    assert "src/pal/nope  not cloned: 'pal/nope.git' does not" in cli.logged.stderr
+
+
+def test_clone_list_interrupted(cli, git, monkeypatch, config):
+    """Ctrl-C: what got cloned is still listed, and no folder is left behind"""
+    local_ssh(monkeypatch, git, "acme/tool")
+    clone = CloneTarget.clone
+
+    def interrupted(target):
+        if target.repo.path == "acme/tool":
+            return clone(target)
+
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(CloneTarget, "clone", interrupted)
+    run_list(cli, monkeypatch, "--workers", "1", links=["local.example.com/acme/tool", "github.com/a/b", "github.com/a/c"])
+    assert cli.exit_code == 130
+    assert cli.logged.stdout == f"{config.parent}/local/tool  cloned\n3 repos: 1 cloned, 2 not cloned\n"
+    assert not Path("src").exists()
+
+
+def test_clone_list_refused(cli, git, monkeypatch, config):
+    """Anything unclear stops it all before the first clone, every problem told"""
+    root = Path.cwd()
+    text = config.read_text().replace(
+        "[clone]\n",
+        f"""[clone]
+"{root}/ws/{{name}}" = ["ws.example.com/me/{{name}}", "ws.example.com/pal/{{name}}"]
+"{root}/ws/ha/{{name}}" = "ws.example.com/ha/{{name}}"
+"{root}/tie/{{name}}" = "tie.example.com/{{name}}/x"
+"{root}/tie/{{owner}}" = "tie.example.com/x/{{owner}}"
+""",
+    )
+    config.write_text(text)
+    Path("github/taken").mkdir(parents=True)
+    Path("src").mkdir()
+    Path("src/file").touch()
+    git.init("ws/top", include_readme=False)
+    run_list(
+        cli,
+        monkeypatch,
+        links=[
+            "https://github.com/psf/requests",  # Fine
+            "runez",
+            "zsimic/runez",
+            "https://github.com/psf/black  python formatter",
+            "https://nope.example.com/a/b",
+            "https://nope.example.com/a/b",
+            "https://tie.example.com/x/x",
+            "https://github.example.com/acme/algo",
+            "https://github.com/zsimic/taken",
+            "https://github.com/file/x",
+            "https://ws.example.com/me/app",
+            "https://ws.example.com/pal/App",
+            "https://ws.example.com/ha/core",
+            "https://ws.example.com/me/HA",
+        ],
+    )
+    assert cli.failed
+    assert not cli.logged.stdout
+    lines = cli.logged.stderr.replace(str(root), "<root>").splitlines()
+    assert lines == [
+        "line 2: A list takes only links, not a name: 'runez'",
+        "line 3: A list takes only links, not a short name: 'zsimic/runez'",
+        "line 4: One link per line, not 'https://github.com/psf/black python formatter'",
+        "lines 5, 6: No rule in <root>/mgit.toml matches nope.example.com/a/b",
+        "line 7: tie.example.com/x/x matches 'tie.example.com/{name}/x' and 'tie.example.com/x/{owner}' equally",
+        "line 8: git.example.com/acme/algo: group can be web, web-ui",
+        "line 9: github.com/zsimic/taken: <root>/github/taken  already there, and not a git checkout",
+        "line 10: github.com/file/x: <root>/src/file/x  can't be created, <root>/src/file is a file",
+        "lines 11, 12: ws.example.com/me/app and ws.example.com/pal/App would both go to <root>/ws/app",
+        "lines 13, 14: ws.example.com/ha/core would go to <root>/ws/ha/core, inside ws.example.com/me/HA's <root>/ws/HA",
+        "10 problems, nothing cloned",
+    ]
+    assert not Path("src/psf").exists()
+
+    # One link at a time: a checkout inside another is refused too
+    git.init("ws/ha", include_readme=False).remote("add", "origin", "https://ws.example.com/me/ha.git")
+    cli.run("clone", "https://ws.example.com/ha/core")
+    assert cli.failed
+    assert "/ws/ha/core  would be inside " in cli.logged.stdout
+
+    Path("locked").mkdir(mode=0o555)
+    config.write_text(config.read_text().replace(f"{root}/tie/{{owner}}", f"{root}/locked/{{owner}}/x"))
+    run_list(cli, monkeypatch, "--print=any", links=["https://tie.example.com/x/y"])
+    assert cli.failed
+    assert cli.logged.stderr.count("Can't create ") == 1
+
+    run_list(cli, monkeypatch, links=["# Nothing", ""])
+    assert cli.failed
+    assert "No links on stdin" in cli.logged.stderr
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    for args, problem in (
+        (("-",), "reads links from stdin, one per line: pipe them in"),  # No prompt
+        (("--workers=2", "github.com/psf/black"), "--workers goes with `-`"),
+        (("--workers=0", "-"), "'0' isn't a count, 1 or more"),
+        (("https://github.com/psf/black", "black"), "unrecognized arguments: black"),  # A git habit
+    ):
+        cli.run("clone", *args)
+        assert cli.failed
         assert problem in cli.logged.stderr
 
 
@@ -991,7 +1257,7 @@ def test_fix_origin(cli, git, monkeypatch):
     assert "other  origin matches no rule local.example.com/oldie/other (still answers, under a name its folder doesn't give)" in cli.logged
     assert "tool   origin not canonical https://local.example.com/acme/tool.git push https://local.example.com/acme/tool.git" in cli.logged
     assert "kit    origin not canonical (renamed local.example.com/acme/kit) local.example.com:oldie/kit.git" in cli.logged
-    cli.run("info", "local/lost")
+    cli.run("info", "./local/lost")
     assert cli.failed
     assert "local.example.com:oldie/lost.git  doesn't answer\n" in cli.logged.stdout
 

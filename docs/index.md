@@ -33,18 +33,22 @@ people  forge    │         │
                  │
                config
                  │
+             repo_arg
+                 │
                 git
 ```
 
 - **Presentation** — `cli.py` parses and orchestrates. `render.py` owns Rich, terminal safety,
   colors and layout. See [output](./output.md).
-- **Features** — [clone and info](./clone.md), [audit and origin fixes](./audit.md),
+- **Features** — [clone and info](./clone.md), [clone a list](./clone-many.md),
+  [audit and origin fixes](./audit.md),
   [ignored files](./ignored.md), [health](./health.md) (including the GitHub client in
   `forge.py`) and [contributors](./contributors.md) with [identity rules](./who-is-who.md).
 - **Checkouts** — the [object model](./model.md), [Git reads](./git-reads.md),
   [pull and groom](./safety.md), [Git speed-ups](./tune.md) and [parallelism](./speed.md).
 - **Configuration** — [config](./config.md) sits below the model because workspace discovery
-  uses the same layouts as cloning.
+  uses the same layouts as cloning. `repo_arg.py` only reads
+  [what's given for a `REPO`](./clone.md#what-a-repo-can-be).
 - **Git** — [running Git](./running-git.md) covers prompts, errors, interruption and tracing.
   `git.py` imports no other mgit module.
 
@@ -60,4 +64,4 @@ people  forge    │         │
 
 Start with [contributing](./contributing.md) for tests and checks. The CLI fixtures use
 throwaway repos. Keep experiments that change checkouts there too.
-See [TODO](./todo.md) for known gaps and [proposals](./proposed/index.md) for design drafts.
+See [TODO](./todo.md) for known gaps.

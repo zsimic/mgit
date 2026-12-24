@@ -72,7 +72,7 @@ def test_commands(cli):
     assert cli.succeeded
     recap = " ".join(cli.logged.stdout.split())  # However it's aligned and wrapped
     assert "s [status] [FOLDER] [--short]" in recap  # A checkout or a workspace
-    assert "c clone REPO [-n/--dry-run --cd-to checkout|any]" in recap
+    assert "c clone REPO [-n/--dry-run --print checkout|any --workers N]" in recap
     assert " upkeep fix-origin [FOLDER] [-n/--dry-run]" in recap  # Groups expanded
     assert "r h report health [CHECKOUT] [--since WHEN --offline --trend --json]" in recap
     assert "overview [WORKSPACE|--all]" in recap  # No short name
@@ -123,7 +123,7 @@ def test_errors(cli, git):
 
     cli.run("--color never missing")
     assert cli.failed
-    assert f"No folder {short_path(Path('missing').absolute())}\n" in cli.logged.stderr  # Not wrapped
+    assert f"Folder {short_path(Path('missing').absolute())} does not exist\n" in cli.logged.stderr  # Not wrapped
 
     Path("folder").mkdir()
     cli.run("folder")

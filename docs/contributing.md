@@ -18,7 +18,8 @@ If color assertions fail, check whether the shell exports `NO_COLOR`.
 
 [Main command tests](../tests/test_cli.py) count Git calls using `-vv`.
 `tests/test_model.py` covers distinctions that don't show in the CLI.
-`tox -e slowtrace` helps separate timeout waits from unnecessary Git setup.
+`tox -e slowtrace` lists the tests that wait longest, and where: in `tests/conftest.py`, it's mostly
+the Git setup of the test itself, in `src/mgit/`, what mgit runs or a timeout.
 
 ## Before you open a PR
 

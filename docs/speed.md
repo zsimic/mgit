@@ -17,8 +17,10 @@ or Ctrl-C cancels queued work and interrupts active Git processes.
 
 - 16 for `fetch` and `pull`, mostly network wait: with every checkout fetching from one host,
   going from 8 to 16 saved 2 s out of 5.
-- 8 otherwise, `groom` included: it deletes remote branches with `git push`, possibly over ssh,
-  where `MaxStartups 10:30:100` can drop connections once ten are awaiting authentication.
+- 8 otherwise, `groom` included: it deletes remote branches with `git push`, possibly over ssh, where
+  `MaxStartups 10:30:100` can drop connections once ten are awaiting authentication.
+  [`mgit clone -`](./clone-many.md) too, for the same reason: 24 small repos from GitHub over https took
+  21 s one by one, 5 s with 4 workers, 2.8 s with 8, and about 2 s with 16. None failed.
 
 `fn` must **read the snapshot in the worker**: parts are read on first access, so a main thread
 rendering untouched snapshots would run every `for-each-ref` and `status` itself, one checkout
