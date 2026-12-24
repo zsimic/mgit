@@ -12,7 +12,7 @@ from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.config import MgitConfig
+from mgit.config import clipped, is_too_long, MgitConfig
 from mgit.git import CulpritError, Git, GitPrompted, in_parallel, LOG, MgitError, short_path
 
 if TYPE_CHECKING:
@@ -1314,6 +1314,9 @@ def target_folder(folder: Path | None) -> Path:
         cwd = Path.cwd()
         checkout = Checkout.containing(cwd)
         return checkout.path if checkout else cwd
+
+    if is_too_long(folder.absolute()):
+        raise CulpritError("No folder ", clipped(str(folder)))
 
     return folder.absolute()  # `~` expanded by the CLI already, see `cli.user_path()`
 

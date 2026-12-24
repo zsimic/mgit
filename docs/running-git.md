@@ -20,7 +20,7 @@ credential helpers can still supply credentials.
 
 Recognized prompt failures raise `GitPrompted`. That interrupts a workspace, but clone
 discovery probes can treat it as an unanswered URL. An unavailable encrypted key can look like
-ordinary permission denial. `test_git_never_prompts` uses a local server requiring credentials.
+ordinary permission denial. `test_fetch` uses a local server requiring credentials.
 
 ## Ctrl-C
 

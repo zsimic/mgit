@@ -15,6 +15,9 @@ bare host paths. That strips the port, query, fragment, GitLab's `/-/` tail, a t
 and revision suffixes before `MgitConfig.unaliased()` replaces the longest alias prefix.
 Add new link forms to `LINKS` in `tests/test_clone.py`.
 
+Anything can be pasted: check `is_too_long()` before looking on disk for what was given, and show it
+`clipped()` in errors. In a link, only the owner and the repo's name have to fit on disk.
+
 `MgitConfig.place()` matches a **prefix** so file and PR links work. A link needs a dotted
 host and a repo path. `CloneTarget._inspect()` compares the **whole** existing origin via
 `origin_repo()`. A taken destination without a matching origin blocks cloning.

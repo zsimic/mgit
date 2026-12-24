@@ -6,6 +6,7 @@ Below the model: it knows of folders and URLs, and asks git no more than a check
 from __future__ import annotations
 
 import contextlib
+import errno
 import itertools
 import json
 import os
@@ -32,6 +33,7 @@ RE_SHORT_NAME = re.compile(r"~?\w[\w-]*(/[\w.~-]+)*/?|\w[\w.~-]*/?")  # `web/kit
 RE_SCP_LIKE = re.compile(r"^(?:[^@/]+@)?([^:/]+):(.*)$")  # `git@host:owner/repo`, how ssh clone URLs are often written
 COMMAND_TIMEOUT = 10  # Seconds a placeholder's command has to answer for one repo
 GIVE_UP_AFTER = 3  # A placeholder's command failing that many times first, never working: it's broken
+NAME_MAX = 255  # Characters a folder's name can have, on all usual disks
 RE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # A value a placeholder's command may give: a plain folder name
 
 
@@ -39,6 +41,21 @@ def clipped(text: str, width=40) -> str:
     """`text` on one line, short enough to be shown in an error: anything can be pasted"""
     text = " ".join(text.split())
     return text if len(text) <= width else f"{text[: width - 1]}…"
+
+
+def is_too_long(path: Path) -> bool:
+    """Whether `path` is too long to exist: anything can be pasted. To check before looking for what the user gave: up to
+    Python 3.13, `Path.exists()` and the like raise for such a path
+    """
+    if any(len(part) > NAME_MAX for part in path.parts):
+        return True
+
+    try:
+        path.stat()
+        return False
+
+    except OSError as e:  # The whole path can be too long too, or a name once encoded: the OS knows
+        return e.errno == errno.ENAMETOOLONG
 
 
 def part_regex(part: str) -> re.Pattern[str]:
@@ -51,7 +68,7 @@ def starter_config(link: str | None) -> str:
     host = "github.com"
     if link and not RE_SHORT_NAME.fullmatch(link.strip()):
         with contextlib.suppress(MgitError):
-            host = link_segments(link)[0]
+            host = clipped(link_segments(link)[0], 100)
 
     return f'[clone]\n"~/src/{{owner}}/{{name}}" = "{host}/{{owner}}/{{name}}"'
 
@@ -616,7 +633,7 @@ class CloneRule:
         values: dict[str, str] = {}
         for pattern, segment in zip(self.segments, segments, strict=False):
             m = self.segment_regex(pattern, greedy, known).fullmatch(segment)
-            if not m:
+            if not m or len(segment) > NAME_MAX:  # Neither an owner nor a repo: no folder can have that name
                 return None
 
             values.update(m.groupdict())
@@ -996,7 +1013,7 @@ class MgitConfig:
         """
         matching = self.matching(segments, whole)
         if len(matching) > 1 and matching[0].specificity == matching[1].specificity:
-            raise MgitError(f"{'/'.join(segments)} matches '{matching[0].pattern}' and '{matching[1].pattern}' equally")
+            raise MgitError(f"{clipped('/'.join(segments), 80)} matches '{matching[0].pattern}' and '{matching[1].pattern}' equally")
 
         first: NoKnownValue | None = None
         for rule, fallback in itertools.zip_longest(matching, matching[1:]):  # Each rule, and the next one (or `None`)
@@ -1008,7 +1025,7 @@ class MgitConfig:
                 if not (fallback and rule.bound and fallback.declared is rule.declared and not fallback.bound):
                     raise first from None  # The last rule has no fallback: the loop ends here, unless no rule matched
 
-        raise CulpritError(f"No rule in {short_path(self.path)} matches ", "/".join(segments))
+        raise CulpritError(f"No rule in {short_path(self.path)} matches ", clipped("/".join(segments), 80))
 
     def remote_url(self, path: Path, remote: str = "origin") -> str | None:
         """The fetch URL of the checkout at `path`, `None` without that remote. Read once per run: finding a checkout, judging

@@ -15,7 +15,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mgit.config import clipped, CloneRule, Host, Layout, link_segments, MgitConfig, NoKnownValue, Placement, RE_SHORT_NAME, Repo
+from mgit.config import (
+    clipped,
+    CloneRule,
+    Host,
+    is_too_long,
+    Layout,
+    link_segments,
+    MgitConfig,
+    NoKnownValue,
+    Placement,
+    RE_SHORT_NAME,
+    Repo,
+)
 from mgit.git import CulpritError, Git, GitPrompted, GitRun, LOG, MgitError, short_path
 from mgit.model import Checkout, LocalWork, target_folder
 
@@ -153,7 +165,11 @@ class Cloner:
         short name (`astral-sh`: `~/src/astral-sh` with `~/src/{owner}/{name}`) or a path. Several: an error listing them.
         An `<owner>/<name>` that the rules know a repo for is that repo, not a folder.
         """
-        folders = {self.config.on_disk(Path(os.path.expanduser(text)).absolute())}
+        path = Path(os.path.expanduser(text)).absolute()
+        if is_too_long(path):
+            return None
+
+        folders = {self.config.on_disk(path)}
         if (name := as_short_name(text)) and not ("/" in name and self.spelled(name.split("/"))):
             folders.update(rule.on_disk(rule.root.joinpath(*name.split("/"))) for rule in self.config.rules)
 
@@ -176,8 +192,8 @@ class Cloner:
         only counts if it's of a repo the rules put there.
         """
         parts = name.split("/")
-        if any(part in (".", "..") for part in parts):
-            raise CulpritError(f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{name}'")
+        if any(part in (".", "..") for part in parts) or is_too_long(Path(name).absolute()):
+            raise CulpritError(f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{clipped(name)}'")
 
         spelled = self.spelled(parts)
         named = [repo for repo in spelled if self.owner_named(repo)]  # `github.com/zsimic/{name}` beats `gitlab.com/{owner}/{name}`
@@ -322,7 +338,9 @@ class Cloner:
         """
         found = set(checkouts.values())
         if not found and not candidates:
-            raise CulpritError(f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{name}'", ", and no checkout found")
+            raise CulpritError(
+                f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{clipped(name, 80)}'", ", and no checkout found"
+            )
 
         if not found and offline:
             if len(candidates) > 1:

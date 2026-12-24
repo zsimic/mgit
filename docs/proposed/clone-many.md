@@ -36,10 +36,11 @@ A line is a link with its host: `https://github.com/zsimic/runez`, `git@github.c
 
 **No short names**, `runez` nor `zsimic/runez`. For one repo, `mgit clone runez` is forgiving: whoever
 typed it sees at once what it took it for. Nobody looks at each line of a list. And `zsimic/runez`
-isn't an owner and a name to mgit but [a folder](../clone.md#short-names): with rules for
-`~/src/{owner}/{name}` and `~/projects/{group}/{name}`, `web/kit` is `github.com/web/kit` or
-`git.example.com/acme/web-kit`, and only the network can tell. Tools that list repos can all give
-links. Accepting `owner/name` later would break nothing, the other way around would.
+only says which repo it is when [a rule is for that very owner](../clone.md#short-names). Else, with
+rules for `~/src/{owner}/{name}` and `~/projects/{group}/{name}`, `web/kit` is `github.com/web/kit` or
+`git.example.com/acme/web-kit`, and only a checkout already there, or the network, can tell. Tools
+that list repos can all give links. Accepting `owner/name` later would break nothing, the other way
+around would.
 
 So a line goes to `link_segments()` then `MgitConfig.place()`, not through `Cloner.find()`, which also
 takes short names and folders.

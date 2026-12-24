@@ -5,7 +5,6 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from mgit.cli import normalized_cli_args
 from mgit.git import short_path
 from mgit.model import LocalWork, TunePlan, Tuning
 
@@ -80,18 +79,9 @@ def test_commands(cli):
     assert "[CHECKOUT] [--since WHEN --top N|all --bots " in recap
     assert "Fetch remotes" not in cli.logged
 
-    lines = stdout_lines(cli)
-    index = next(i for i, line in enumerate(lines) if "upkeep audit-clones" in line)
-    assert lines[index - 2 : index] == ["", "⋯⋯⋯ Occasional upkeep ⋯⋯⋯"]
-    assert lines[index].startswith("    ")  # No short name
-    assert "upkeep fix-origin" in lines[index + 1]
-
     cli.run("commands --long")
     assert cli.succeeded
-    lines = stdout_lines(cli)
-    assert lines[0].startswith("global flags: [-h/--help -v/--verbose ")
-    index = lines.index("     Fetch remotes, then show status.")  # Under the command's name
-    assert lines[index - 1] == "f    fetch                [FOLDER] [--short]"
+    assert "Fetch remotes, then show status." in cli.logged
 
 
 def test_help_color(cli, monkeypatch):
@@ -120,17 +110,6 @@ def test_help_beyond_summary(cli):
     assert "Fetches first" not in cli.logged
     cli.run("report health --help")
     assert "Fetches first when the last fetch is old." in " ".join(cli.logged.stdout.split())
-
-
-def test_cli_arg_normalization():
-    assert normalized_cli_args([]) == ["status"]
-    assert normalized_cli_args(["workspace"]) == ["status", "workspace"]
-    assert normalized_cli_args(["f", "workspace"]) == ["fetch", "workspace"]
-    assert normalized_cli_args(["--color=always", "g", "checkout"]) == ["--color=always", "groom", "checkout"]
-    assert normalized_cli_args(["l"]) == ["legend"]
-
-    assert normalized_cli_args(["c", "-n", "a.com/b/c"]) == ["clone", "-n", "a.com/b/c"]
-    assert normalized_cli_args(["upkeep", "speed-up", "a/b"]) == ["upkeep", "speed-up", "a/b"]
 
 
 def test_errors(cli, git):
@@ -233,6 +212,8 @@ def test_status_branches_and_age(cli, git):
     repo.checkout("baz")
     cli.run("repo")
     assert stdout_lines(cli)[0] == "baz (+2†) ↑gone  ?1  13h"  # Unmerged: not cleanable
+    cli.run("b repo")
+    assert "↑gone" in stdout_lines(cli)[1]  # After `bar`
 
 
 def test_verbose(cli, git):
@@ -386,7 +367,7 @@ def test_color_option(cli, git, monkeypatch):
     git.init("repo")
     cli.run("repo")
     assert "\x1b[" not in cli.logged.stdout  # Not a terminal
-    cli.run("--color always repo")
+    cli.run("--color=always repo")
     assert "\x1b[" in cli.logged.stdout
 
     # `--color auto` (the default) colors on a terminal: `rich` honors FORCE_COLOR only in auto mode

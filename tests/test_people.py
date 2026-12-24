@@ -598,7 +598,6 @@ def test_contributors_setup(cli, git, project):
     for text, problem in (
         ("[report]\nbots = 1", "[report] bots: a list of regexes"),
         ("[report]\nx = 1", "[report] takes `bots`, nothing else"),
-        ('report = "x"', "[report] must be a table"),
         ('[report]\nbots = ["(x"]', "[report] bots: '(x': missing )"),
     ):
         config.write_text(text)

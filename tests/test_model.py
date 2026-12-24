@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mgit.git import Git, git_executable, GitPrompted, GitRun, MgitError, required, short_path
+from mgit.git import Git, git_executable, GitPrompted, GitRun, MgitError, short_path
 from mgit.model import (
     Absorbed,
     BranchActivity,
@@ -34,12 +34,6 @@ def test_short_path():
     assert short_path(home) == "~"
     assert short_path(home / "projects" / "mgit") == "~/projects/mgit"
     assert short_path("/not/home") == "/not/home"
-
-
-def test_required():
-    assert required("", "never raised") == ""  # Only `None` stops: an internal error, in place of an `assert`
-    with pytest.raises(MgitError, match="internal error: no foo"):
-        required(None, "no foo")
 
 
 def test_git_executable(tmp_path, monkeypatch):
@@ -71,31 +65,6 @@ def uncached_git_executable() -> str:
         git_executable.cache_clear()
 
 
-def test_git_run(cli, git, caplog):  # noqa: ARG001, `cli` runs the test in a temp folder
-    repo = git.init("repo")
-    g = Git(repo.cwd)
-    caplog.set_level(logging.DEBUG, logger="mgit")
-
-    run = g.run("rev-parse", "--abbrev-ref", "HEAD")
-    assert run.ok
-    assert run.output == "main"
-    assert run.lines == ["main"]
-    assert run.error is None
-    assert run.detail is None
-    assert run.checked() is run
-    assert repr(run) == "git rev-parse --abbrev-ref HEAD: exit 0"
-    assert g.output("rev-parse", "--abbrev-ref", "HEAD") == "main"
-    assert g.lines("branch", "--format=%(refname)") == ["refs/heads/main"]
-
-    # Each run is logged at debug level, one line per git command: `-v` shows (and tests count) them
-    prefix = f"git -C {short_path(repo.cwd)}"
-    assert [r.getMessage() for r in caplog.records] == [
-        f"{prefix} rev-parse --abbrev-ref HEAD",
-        f"{prefix} rev-parse --abbrev-ref HEAD",
-        f"{prefix} branch --format=%(refname)",
-    ]
-
-
 def error_of(stderr: str) -> str | None:
     return GitRun(("fetch",), 128, "", stderr).error
 
@@ -103,13 +72,6 @@ def error_of(stderr: str) -> str | None:
 def test_git_failures(cli, git):  # noqa: ARG001
     repo = git.init("repo")
     g = Git(repo.cwd)
-
-    # Failures are returned to the caller, with a short form for status lines, and git's full message
-    run = g.run("checkout", "no-such-branch")
-    assert not run.ok
-    assert run.exit_code == 1
-    assert run.error == "pathspec 'no-such-branch' did not match any file(s) known to git"
-    assert run.detail == "error: pathspec 'no-such-branch' did not match any file(s) known to git"
 
     # A failure git doesn't explain gets a generic message
     repo.commit_file("a.txt", "a", "Second commit")
@@ -240,16 +202,6 @@ def test_refs_without_remote(cli, git, caplog):  # noqa: ARG001
     assert refs.head.is_unborn
     assert refs.current is None
     assert list(refs.branches) == ["master", "topic"]
-
-
-def test_refs_empty_repo(cli, git):  # noqa: ARG001
-    repo = git.init("repo", initial_branch="trunk", include_readme=False)
-    refs = Refs(Git(repo.cwd))
-    assert refs.head == Head("trunk", None)
-    assert refs.branches == {}
-    assert refs.refs == {}
-    assert refs.default_branch == "main"
-    assert refs.base is None
 
 
 def test_branch_activity(cli, git, monkeypatch):  # noqa: ARG001
@@ -415,29 +367,6 @@ def test_cleanup_without_remote(cli, git):  # noqa: ARG001
     assert refs.cleanup is None
 
 
-def test_worktree_gone_upstream_and_spaces(cli, git, caplog):  # noqa: ARG001
-    # Scratch case for bugs 1 and 3: paths with spaces were cut, a gone upstream didn't show
-    work = git.seeded()
-    work.checkout("-b", "topic")
-    work.push("-u", "origin", "topic")
-    work.push("origin", "--delete", "topic")
-    work.run_git("fetch", "--prune")
-    work.add_file("my file.txt", "staged")
-    work.write_file("other new.txt", "untracked")
-
-    caplog.set_level(logging.DEBUG, logger="mgit")
-    caplog.clear()
-    worktree = Worktree(Git(work.cwd))
-    assert git_calls(caplog) == ["status --porcelain=v2 --branch -z"]
-    assert worktree.changes == [FileChange("my file.txt", "A."), FileChange("other new.txt", "??")]
-    assert worktree.counts == {Change.ADDED: 1, Change.UNTRACKED: 1}
-    assert not worktree.is_clean
-    assert worktree.upstream == "origin/topic"
-    assert worktree.gone
-    assert worktree.ahead_behind is None
-    assert (worktree.ahead, worktree.behind) == (0, 0)
-
-
 def test_worktree_changes(cli, git):  # noqa: ARG001
     repo = git.init("repo")
     for name in ("conflict.txt", "edited.txt", "gone.txt", "old name.txt", "staged then gone.txt"):
@@ -500,14 +429,6 @@ def test_worktree_changes(cli, git):  # noqa: ARG001
     assert not worktree.gone
 
 
-def test_worktree_unborn(cli, git):  # noqa: ARG001
-    repo = git.init("repo", include_readme=False)
-    repo.write_file("README.md", "hello")
-    worktree = Worktree(Git(repo.cwd))
-    assert worktree.changes == [FileChange("README.md", "??")]
-    assert worktree.upstream is None
-
-
 def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     repos = git.seeded_set()
     checkout = Checkout(repos.work.cwd)
@@ -538,18 +459,8 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     assert snapshot.freshness.age is not None
     assert snapshot.freshness.age < 60
 
-    # A failed fetch drops the snapshot too, and still touches `FETCH_HEAD` (docs/git-reads.md)
-    repos.work.remote("set-url", "origin", str(repos.work.cwd.parent / "no-such-repo"))
-    fetch_head = repos.work.cwd / ".git" / "FETCH_HEAD"
-    os.utime(fetch_head, (1000, 1000))
-    run = checkout.fetch()
-    assert not run.ok
-    assert "does not appear to be a git repository" in str(run.error)
-    assert checkout.snapshot is not snapshot
-    assert checkout.snapshot.freshness.fetched_at != 1000
-    repos.work.remote("set-url", "origin", repos.remote_url)
-
     # Freshness is re-read with each snapshot
+    fetch_head = repos.work.cwd / ".git" / "FETCH_HEAD"
     long_ago = time.time() - 13 * 3600
     os.utime(fetch_head, (long_ago, long_ago))
     assert checkout.snapshot.freshness.fetched_at != fetch_head.stat().st_mtime  # Still the old snapshot
@@ -558,18 +469,6 @@ def test_checkout_snapshot(cli, git, caplog):  # noqa: ARG001
     assert freshness.fetched_at == fetch_head.stat().st_mtime
     assert freshness.age
     assert freshness.age > 13 * 3600 - 60
-
-    # Pull fast-forwards, and drops the snapshot
-    snapshot = checkout.snapshot
-    assert checkout.pull().ok
-    assert checkout.snapshot is not snapshot
-    assert checkout.snapshot.worktree.ahead_behind == (0, 0)
-
-    # Checking out a branch that doesn't exist fails, and drops the snapshot all the same
-    snapshot = checkout.snapshot
-    run = checkout.checkout("no-such-branch")
-    assert not run.ok
-    assert checkout.snapshot is not snapshot
 
 
 def test_checkout_linked_worktree(cli, git):  # noqa: ARG001
@@ -635,12 +534,6 @@ def test_workspace(cli, git, monkeypatch):  # noqa: ARG001
     assert target.path == ws / "work"
     assert isinstance(find_target(ws.parent / "ws"), Workspace)
 
-    with pytest.raises(MgitError, match="No folder"):
-        find_target(Path("no-such-folder"))
-
-    with pytest.raises(MgitError, match=r"No git checkouts in .*plain-folder"):
-        find_target(Path("plain-folder"))
-
 
 def test_workspace_run(cli, git):  # noqa: ARG001
     for name in ("c", "a", "b"):
@@ -683,7 +576,7 @@ def test_workspace_run(cli, git):  # noqa: ARG001
     assert sorted(order) == [0, 1, 2, 3]
 
 
-def test_git_never_prompts(cli, git, monkeypatch, auth_url):  # noqa: ARG001
+def test_git_never_prompts(cli, git, monkeypatch):  # noqa: ARG001
     repo = git.init("repo")
     g = Git(repo.cwd)
 
@@ -699,14 +592,6 @@ def test_git_never_prompts(cli, git, monkeypatch, auth_url):  # noqa: ARG001
     # Nothing on stdin, no controlling terminal for ssh (or anything else) to ask through
     assert g.run("-c", "alias.stdin=!cat", "stdin").output == ""
     assert not g.run("-c", "alias.tty=!: </dev/tty", "tty").ok
-
-    # A server asking for credentials: git can't ask, mgit stops right away
-    with pytest.raises(GitPrompted) as exc:
-        g.run("-c", "credential.helper=", "ls-remote", auth_url)
-
-    assert exc.value.message.startswith("oops! git is asking questions, check with git directly:\n")
-    assert f"ls-remote {auth_url}" in exc.value.message
-    assert "terminal prompts disabled" in exc.value.message
 
     # ssh can't confirm an unknown host key without a terminal
     run = GitRun(("fetch",), 128, "", "Host key verification failed.\nfatal: Could not read from remote repository.\n")

@@ -13,13 +13,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import NoReturn, TYPE_CHECKING
 
 from rich.text import Text
 
 from mgit import render
 from mgit.clone import CheckoutsFolder, Cloner, CloneTarget
-from mgit.config import ConfigFile, MgitConfig
+from mgit.config import clipped, ConfigFile, is_too_long, MgitConfig
 from mgit.git import CulpritError, Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
 from mgit.ignored import Ignored
@@ -359,7 +359,7 @@ class InfoCommand(CliCommand):
 
         else:
             path = user_path(self.link)
-            if not (path / ".git").exists():
+            if is_too_long(path / ".git") or not (path / ".git").exists():
                 found = cloner.find(self.link)
                 if isinstance(found, CheckoutsFolder):
                     console.print(render.checkouts_folder(found))
@@ -1143,9 +1143,16 @@ def argparse_color(color: bool | None) -> Generator[None]:
             os.environ.pop("PYTHON_COLORS", None)
 
 
+class ArgumentParser(argparse.ArgumentParser):
+    """Its errors repeat what was given: only the start of it, a whole page can be pasted (each of its words an argument)"""
+
+    def error(self, message: str) -> NoReturn:
+        super().error(clipped(message, 200))
+
+
 def main_parser() -> argparse.ArgumentParser:
     """Takes what goes before the command, `main()` adds the commands"""
-    parser = argparse.ArgumentParser(
+    parser = ArgumentParser(
         prog="mgit",
         usage="mgit [GLOBAL_OPTIONS] [COMMAND] [ARGS...]",
         description="Inspect and update git checkouts.",

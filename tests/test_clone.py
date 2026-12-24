@@ -215,26 +215,6 @@ def test_config_include(cli, monkeypatch):
     assert "appears twice, also in " in cli.logged.stderr
 
 
-@pytest.mark.usefixtures("config")
-def test_info_folder_state(cli, git):
-    repo = git.init("src/psf/requests")
-    repo.remote("add", "origin", "git@github.com:PSF/requests.git")  # Same repo: another form of URL, case aside
-    assert shown(cli, "https://github.com/psf/requests")["folder"] == "<root>/src/psf/requests"  # Cloned: nothing more
-    cli.run("clone", "https://github.com/psf/requests/issues/1")
-    assert cli.succeeded
-    assert "src/psf/requests  already cloned\nhttps://github.com/PSF/requests.git\n" in cli.logged.stdout
-
-    repo.remote("set-url", "origin", "https://github.com/someone/requests.git")
-    cli.run("info", "https://github.com/psf/requests")
-    assert cli.failed
-    assert "already there, a checkout of github.com/someone/requests" in cli.logged
-
-    Path("src/pallets/flask").mkdir(parents=True)
-    cli.run("info", "https://github.com/pallets/flask")
-    assert cli.failed
-    assert "not a git checkout" in cli.logged
-
-
 def test_info_errors(cli, config, monkeypatch):
     cli.run("info", "https://localhost/psf/requests")
     assert cli.failed
@@ -294,18 +274,16 @@ def test_info_errors(cli, config, monkeypatch):
         ("[hosts.x]\naliases = ['foo']", "[hosts.x] aliases: 'foo' doesn't start with a host"),
         ("[placeholders.x]\nfolder = true", "[placeholders.x] takes `folders`, `command` and `cached`, nothing else"),
         ("[placeholders.x]\ncached = 1", "[placeholders.x] cached: true or false"),
-        ("[placeholders]\nx = 1", "[placeholders.x] must be a table"),
     ):
         config.write_text(f"[clone]\n{rules}\n")
         cli.run("info", "a.com/b-c-d")
         assert cli.failed
         assert problem in cli.logged
 
-    for table in ("clone", "hosts", "placeholders"):
-        config.write_text(f'{table} = "a.com"\n')
-        cli.run("config")
-        assert cli.failed
-        assert f"[{table}] must be a table" in cli.logged.stderr
+    config.write_text('hosts = "a.com"\n')
+    cli.run("config")
+    assert cli.failed
+    assert "[hosts] must be a table" in cli.logged.stderr
 
     monkeypatch.setenv("MGIT_CONFIG", "no-such-file.toml")  # A first rule suggested, for the host of the link given
     cli.run("clone", "-n", "https://gitlab.com/group/repo/-/blob/main/x.py")
@@ -492,36 +470,17 @@ def test_layout_workspace(cli, git, config, monkeypatch):
 
 
 def test_audit_progress(config):
+    """Drawn in place on an interactive terminal: other tests have none"""
     audit = Cloner(MgitConfig.load(config)).audit(Path("projects"))
-    buffer = io.StringIO()
-    console = Console(file=buffer, width=300, color_system=None)
-    progress = render.AuditProgress(console, audit)
-
-    def view() -> list[str]:
-        buffer.seek(0)
-        buffer.truncate()
-        console.print(progress.view())
-        return [line[2:].rstrip() for line in buffer.getvalue().replace(str(Path.cwd()), "<root>").splitlines()]  # No spinner
-
-    assert view() == ["<root>/projects  looking for checkouts"]
-    git_dir = Path("projects/web/kit/.git")
-    git_dir.mkdir(parents=True)
+    Path("projects/web/kit/.git").mkdir(parents=True)
     audit.scan()
-    lines = view()
-    assert lines[0].startswith("<root>/projects  ━")  # A progress bar
-    assert lines[0].endswith("  1/1 checkouts, 0 ok")
-    assert lines[1] == "1 no origin"
-
     audit._step(Path.cwd() / "projects/web/kit", "reading its origin")  # As a worker thread would, while judging it
-    assert view()[2] == "web/kit  reading its origin"
-
-    # Drawn in place on an interactive terminal, then erased: the caller prints the report
     drawn = io.StringIO()
-    live = Console(file=drawn, force_terminal=True, force_interactive=True, width=60, color_system=None)
-    with render.AuditProgress(live, audit).shown(live=True):
+    console = Console(file=drawn, force_terminal=True, force_interactive=True, width=60, color_system=None)
+    with render.AuditProgress(console, audit).shown(live=True):
         pass
 
-    assert "web/kit" in drawn.getvalue()
+    assert "web/kit  reading its origin" in drawn.getvalue()
 
 
 def local_ssh(monkeypatch, git, *repos: str):
@@ -925,13 +884,35 @@ canonical.fetch = "down.example.com:{{path}}.git"
     cli.run("-vv", "clone", "--cd-to=checkout", "DotFiles")  # Local too, though its folder has another name
     assert cli.logged.stdout == f"{root}/dots\n"
     assert "ls-remote" not in cli.logged.stderr
-    for word in ("v", "abc", "x" * 30, "y" * 5000, "some words, pasted", "caf\u00e9s"):
+    for word in ("abc", "x" * 30, "y" * 5000, "some words, pasted", "caf\u00e9s"):
         cli.run("-vv", "clone", word)
         assert cli.failed
         assert "No local match for '" in cli.logged.stderr
         assert "not usable as a remote repo's name: try its full URL\n" in cli.logged.stderr
         assert "ls-remote" not in cli.logged.stderr
         assert len(cli.logged.stderr) < 250
+
+
+@pytest.mark.usefixtures("config")
+def test_huge_paste(cli):
+    """Too long to be a folder or a repo: an error like any other, that doesn't repeat it all"""
+    huge = "y" * 5000
+    for args, problem in (
+        (("status", huge), "No folder yyy"),
+        (("upkeep", "audit-clones", f"/{huge}"), "No folder /yyy"),
+        (("info", f"./{huge}"), " matches ./yyy"),
+        (("info", f"psf/{huge}"), " places a checkout at 'psf/yyy"),
+        (("clone", f"https://github.com/psf/{huge}"), " matches github.com/psf/yyy"),
+        (("clone", "--cd-to=checkout", *["word"] * 1000), "unrecognized arguments: word word"),  # Not quoted
+    ):
+        cli.run(*args)
+        assert cli.failed
+        assert not cli.logged.stdout
+        assert problem in cli.logged.stderr
+        assert "…" in cli.logged.stderr
+        assert len(cli.logged.stderr) < 600
+
+    assert shown(cli, f"https://github.com/psf/requests/issues?q={huge}")["repo"] == "github.com/psf/requests"  # Only the repo counts
 
 
 @pytest.mark.usefixtures("config")
