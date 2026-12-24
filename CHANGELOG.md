@@ -2,7 +2,8 @@
 
 ## 2.5.1
 
-- Clearer errors on config mistakes
+- Clearer errors on config mistakes, and on checkouts git can't read: a folder's rows now say why
+- Fixed a crash on folders where git can't read any of the checkouts
 - Fixed `mgit clone repair` setting `origin` to another repo, when a clone rule matched only the start
   of its URL (repos in GitLab subgroups)
 - Internal redesign

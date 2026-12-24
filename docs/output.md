@@ -1,7 +1,8 @@
 # Output
 
 `src/mgit/render.py` owns Rich formatting. Keep symbols, colors and `Style.legend()` together.
-The [status guide](../guide/status.md) explains the conventions. Check actual terminals too,
+The [status guide](../guide/status.md) explains the conventions and shows a copy of `mgit legend`:
+update it too. Check actual terminals too,
 particularly narrow ones and pipes.
 
 ## Layouts

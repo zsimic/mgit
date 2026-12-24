@@ -1,7 +1,7 @@
 # Sweep up branches
 
-**`mgit groom` can delete local branches and their upstreams on `origin` without prompting.**
-Start with one checkout. An upstream is the branch your local branch tracks.
+**`mgit groom` cleans up merged branches without prompting, locally and on `origin`.** It deletes a
+branch only when it finds all of its work on the default branch. Start with one checkout.
 
 ## See what can go
 
@@ -13,7 +13,8 @@ Run `mgit fetch` to refresh remote information, then `mgit branches` (`mgit b`).
 </code></pre>
 
 The current branch is underlined. `†` means mgit found evidence that the work landed on the
-default branch, usually `origin/main`. Here `main` is three commits behind its upstream.
+default branch, usually `origin/main`. Here `main` is three commits behind its
+upstream, the branch it tracks on `origin`.
 
 mgit protects the default branch itself. It checks `origin/HEAD` first, then looks for
 `main` or `master`. Without a remote copy it compares against the local default branch.
@@ -32,6 +33,15 @@ without a `†`. Work that landed can still count after the default branch chang
 Run `mgit groom` (`mgit g`) when you're ready. It acts on **all eligible local branches** in
 the checkout. `mgit groom ~/projects` does this across [a folder of repos](workspaces.md).
 
+<pre class="mgit-term"><code><span class="p">$</span> mgit groom
+<span class="default">main</span>  <span class="dim">switched to</span> <span class="default dim">main</span> <span class="pushed">↓3</span>; <span class="dim">deleted</span> <span class="groom">fix-typo †</span><span class="pushed">↥</span>
+</code></pre>
+
+You were on `fix-typo`, so mgit switched to `main` and pulled three commits (`↓3`). Then it deleted
+`fix-typo` locally (`†`) and on `origin` (`↥`). `†` alone means local deletion only.
+
+Step by step:
+
 1. It fetches again and recalculates the candidates. A failed fetch stops that checkout.
 2. If the current branch can go, mgit switches to the default branch and tries to pull it.
     A failed switch or pull stops deletion. Uncommitted changes keep the current branch, but
@@ -40,8 +50,7 @@ the checkout. `mgit groom ~/projects` does this across [a folder of repos](works
     `origin`. mgit deletes it first, even if its name differs. If it moved since the fetch,
     deletion fails and the local branch stays.
 
-In the result, `deleted fix-typo †↥` means both deletions succeeded. `†` alone means local
-deletion only. A remote deletion can succeed even if Git then refuses the local one.
+A remote deletion can succeed even if Git then refuses the local one. The result then shows `↥` alone.
 
 ## Pull, fetch, main
 

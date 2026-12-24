@@ -488,7 +488,7 @@ def test_health_partial_history(cli, git, api):
     git.init("empty", include_readme=False)
     cli.run("r h empty")
     assert cli.failed
-    assert "empty: no commits on a default branch" in cli.logged.stderr
+    assert "No commits on a default branch in " in cli.logged.stderr
     assert api.is_dir()
 
 

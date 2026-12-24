@@ -35,6 +35,16 @@ class MgitError(Exception):
         self.exit_code = exit_code
 
 
+class CulpritError(MgitError):
+    """One thing is at fault, a folder most often: `render.problem()` shows only that in red, not the words around it"""
+
+    def __init__(self, before: str, culprit: Path | str, after: str = ""):
+        self.before = before
+        self.culprit = short_path(culprit) if isinstance(culprit, Path) else culprit
+        self.after = after
+        super().__init__(f"{before}{self.culprit}{after}")
+
+
 def required[T](value: T | None, message: str) -> T:
     """`value`, which only a bug in mgit can leave `None`: stops with `message` then (kept by `python -O`, unlike `assert`)"""
     if value is None:
@@ -167,9 +177,13 @@ class GitRun:
         return not self.ok and any(marker in self.stderr for marker in self.prompt_markers)
 
     def checked(self) -> GitRun:
-        """This run, raising `MgitError` if it failed"""
-        if not self.ok:
-            raise MgitError(f"git {self.command} failed:\n{self.detail}")
+        """This run, raising `MgitError` if it failed: why on the first line, all that a workspace row shows
+
+        Only the subcommand is named, some have very long arguments: `-vv` logs them.
+        """
+        if detail := self.detail:
+            message = f"git {GitCall.subcommand(self.args)} failed: {self.error}"
+            raise MgitError(f"{message}\n{detail}" if "\n" in detail else message)
 
         return self
 

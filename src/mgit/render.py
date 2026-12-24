@@ -25,7 +25,7 @@ from rich.text import Text
 
 from mgit.clone import Verdict
 from mgit.config import CONFIG_DOCS, NoConfigError
-from mgit.git import short_path
+from mgit.git import CulpritError, short_path
 from mgit.health import State
 from mgit.ignored import HintKind, readable
 from mgit.model import Change, Deleted, Freshness, one_line, plural, Pulled, Rewrite, Stage, Tally, TuneAction
@@ -501,7 +501,7 @@ class WorkspaceTable:
         rows = []
         for name, cells in self.rows:
             # Two spaces past the checkout name and past the branch, one around markers
-            cells = [Text(" ").append_text(cell) if cell and i in (remarks, shown[0]) else cell for i, cell in enumerate(cells)]
+            cells = [Text(" ").append_text(cell) if cell and i in (remarks, *shown[:1]) else cell for i, cell in enumerate(cells)]
             rows.append([Text(name), *(cells[i] for i in shown), cells[remarks]])
 
         # Columns are one space apart: cut the longer of checkout and branch names until notes get their room
@@ -1434,7 +1434,12 @@ class TomlText:
 
 
 def problem(error: MgitError) -> RenderableType:
-    """What stopped a command, as `main()` shows it on stderr: in red, a missing config file with a first rule to paste"""
+    """What stopped a command, as `main()` shows it on stderr: in red, or only its culprit when it has one, a missing config
+    file with a first rule to paste
+    """
+    if isinstance(error, CulpritError):
+        return Text(error.before).append(error.culprit, style=Style.problem).append(error.after)
+
     if not isinstance(error, NoConfigError):
         return Text(error.message, style=Style.problem)
 

@@ -55,8 +55,9 @@ Run `mgit legend` to [decode the symbols](https://zsimic.github.io/mgit/status/)
 Inspect a checkout with `mgit branches` first. A `†` means Git history suggests the work landed on
 the default branch. mgit can recognize squash merges and rebases too.
 
-**`mgit groom` can delete local branches and the branches they track on `origin`.** It fetches first, so
-the list can change. Read [how cleanup works](https://zsimic.github.io/mgit/groom/) before running it.
+**`mgit groom` cleans up merged branches without prompting, locally and on `origin`.** It deletes a
+branch only when it finds all of its work on the default branch. It fetches first, so the list can
+change. Read [how cleanup works](https://zsimic.github.io/mgit/groom/) before running it.
 
 ## More to try
 

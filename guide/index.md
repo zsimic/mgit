@@ -20,7 +20,25 @@ website            <span class="pushed">↓3</span> <span class="default">main</
 
 - `cli` has one commit to push (`↑1`), two modified files and one untracked file.
 - `docs` is on a branch marked for cleanup (`†`).
-- `legacy` last tried to fetch 11 weeks ago. `website` is three commits behind (`↓3`).
+- `legacy` was last fetched 11 weeks ago.
+- `website` is three commits behind (`↓3`). It has another branch, also marked for cleanup (`+1†`).
+
+Clean up `docs` and `website` with `mgit groom` (`mgit g`).
+
+<pre class="mgit-term"><code>
+<span class="p">$</span> mgit g ~/projects/docs
+<span class="default">main</span>  <span class="dim">switched to</span> <span class="default dim">main</span> <span class="pushed">↓3</span>; <span class="dim">deleted</span> <span class="groom">fix-typo †</span><span class="pushed">↥</span>
+
+<span class="p">$</span> mgit g ~/projects/website
+<span class="default">main</span>  <span class="dim">pulled</span> <span class="pushed">↓3</span>; <span class="dim">deleted</span> <span class="groom">old-nav †</span>
+</code></pre>
+
+- `docs` was on `fix-typo`. mgit switched to `main`, pulled three commits, then deleted the branch
+  locally (`†`) and on `origin` (`↥`).
+- `website` was already on `main`. mgit pulled it, then deleted `old-nav`, which was only left locally.
+
+Both are now on an up-to-date `main`. `groom` cleans up without prompting, so
+[see how it decides](groom.md) before your first run.
 
 Plain `mgit` uses local Git data and leaves your branches and working files alone.
 With [uv](https://docs.astral.sh/uv/), try it inside a repo.
@@ -49,11 +67,11 @@ uvx mgit
 
     [:octicons-arrow-right-24: Folders of checkouts](workspaces.md)
 
--   :material-broom:{ .lg .middle } **Delete merged branches**
+-   :material-broom:{ .lg .middle } **Clean up merged branches**
 
     ---
 
-    Review candidates before `mgit groom` deletes branches locally and on `origin`.
+    Review candidates before `mgit groom` cleans them up locally and on `origin`.
 
     [:octicons-arrow-right-24: Sweep up branches](groom.md)
 

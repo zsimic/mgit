@@ -17,7 +17,7 @@ import tomllib
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.git import Git, LOG, MgitError, required, short_path
+from mgit.git import CulpritError, Git, LOG, MgitError, required, short_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -924,7 +924,7 @@ class MgitConfig:
                 if not (fallback and rule.bound and fallback.declared is rule.declared and not fallback.bound):
                     raise first from None  # The last rule has no fallback: the loop ends here, unless no rule matched
 
-        raise MgitError(f"No rule in {short_path(self.path)} matches {'/'.join(segments)}")
+        raise CulpritError(f"No rule in {short_path(self.path)} matches ", "/".join(segments))
 
     def checkout_repo(self, path: Path, remote: str = "origin") -> Repo | None:
         """The repo the checkout at `path` is of, per its `origin` (or another `remote`), if it has a valid one"""

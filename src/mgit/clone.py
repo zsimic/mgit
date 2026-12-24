@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mgit.config import CloneRule, Host, Layout, link_segments, MgitConfig, NoKnownValue, Placement, RE_SHORT_NAME, Repo
-from mgit.git import Git, GitPrompted, GitRun, LOG, MgitError, short_path
+from mgit.git import CulpritError, Git, GitPrompted, GitRun, LOG, MgitError, short_path
 from mgit.model import LocalWork
 
 if TYPE_CHECKING:
@@ -90,7 +90,7 @@ class Cloner:
         """
         parts = name.strip("/").split("/")
         if any(part in (".", "..") for part in parts):
-            raise MgitError(f"No rule in {short_path(self.config.path)} places a checkout at '{name}'")
+            raise CulpritError(f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{name}'")
 
         candidates: dict[Repo, Path] = {}
         folders: list[Path] = []  # Where a checkout of `name` could already be
@@ -143,7 +143,7 @@ class Cloner:
         """
         found = set(checkouts.values())
         if not found and not candidates:
-            raise MgitError(f"No rule in {short_path(self.config.path)} places a checkout at '{name}', and no checkout found")
+            raise CulpritError(f"No rule in {short_path(self.config.path)} places a checkout at ", f"'{name}'", ", and no checkout found")
 
         if not found:
             git = Git(Path.cwd())
@@ -179,7 +179,7 @@ class Cloner:
             folder = folder.parent if checkout else folder
             rules = self.config.covering(folder)
             if not rules:
-                raise MgitError(f"No rule in {short_path(self.config.path)} places checkouts in {short_path(folder)}")
+                raise CulpritError(f"No rule in {short_path(self.config.path)} places checkouts in ", folder)
 
             return [FolderAudit(self.config, folder, rules, only=checkout)]
 

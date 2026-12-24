@@ -17,7 +17,7 @@ from rich.text import Text
 from mgit import render
 from mgit.clone import CheckoutsFolder, Cloner
 from mgit.config import ConfigFile, MgitConfig
-from mgit.git import Git, GitStats, LOG, MgitError, required, short_path
+from mgit.git import CulpritError, Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
 from mgit.ignored import Ignored
 from mgit.model import Checkout, find_target, GroomPlan, Overview, Report, Tally, TuneCall, TunePlan, Workspace
@@ -588,7 +588,7 @@ class OverviewCommand(CliCommand):
 
         folder = (self.folder or Path.cwd()).absolute()
         if Checkout.is_checkout(folder):
-            raise MgitError(f"{short_path(folder)} is a checkout: `mgit overview` recaps a folder of them")
+            raise CulpritError("", folder, " is a checkout: `mgit overview` recaps a folder of them")
 
         return [(folder, config.covering(folder) if config else [])]
 

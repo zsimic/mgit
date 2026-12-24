@@ -452,7 +452,7 @@ def test_contributors(cli, git, project):
     git.init("empty", include_readme=False)
     cli.run("r c empty")
     assert cli.failed
-    assert "empty: no commits on a default branch" in cli.logged.stderr
+    assert "No commits on a default branch in " in cli.logged.stderr
 
     os.mkdir("workspace")
     git.init("workspace/one")
@@ -562,7 +562,7 @@ def test_lines(cli, git):
     git.run_git_command("clone", "--filter=blob:none", "--no-checkout", f"file://{repo.cwd}", "partial")
     cli.run("r c --lines partial")
     assert cli.failed
-    assert "partial: a partial clone, git would download every version" in cli.logged.stderr
+    assert "partial is a partial clone: git would download every version" in cli.logged.stderr
     cli.run("r c partial")
     assert cli.succeeded
 

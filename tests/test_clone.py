@@ -10,7 +10,7 @@ from rich.console import Console
 from mgit import render
 from mgit.clone import Cloner
 from mgit.config import MgitConfig
-from mgit.git import Git
+from mgit.git import Git, short_path
 
 CONFIG = """
 [hosts."git.example.com"]
@@ -446,7 +446,7 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     monkeypatch.setenv("MGIT_CONFIG", str(config.parent / "no-such.toml"))  # No config file: only direct checkouts
     cli.run("status projects")
     assert cli.failed
-    assert "projects: no git checkouts" in cli.logged
+    assert f"No git checkouts in {short_path(Path('projects').absolute())}\n" in cli.logged
 
     git.init("projects/solo", include_readme=False)  # Mixed depths: directly inside, and along the layout
     cli.run("status projects")

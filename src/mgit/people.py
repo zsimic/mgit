@@ -18,7 +18,7 @@ from functools import cached_property
 from itertools import zip_longest
 from typing import ClassVar, NamedTuple, TYPE_CHECKING
 
-from mgit.git import in_parallel, MgitError, short_path
+from mgit.git import CulpritError, in_parallel
 from mgit.model import one_line
 
 if TYPE_CHECKING:
@@ -382,7 +382,7 @@ class LineCounter:
     def __init__(self, checkout: Checkout, source: str):
         """`source`: the branch to read `.gitattributes` from"""
         if checkout.snapshot.is_partial:
-            raise MgitError(f"{short_path(checkout.path)}: a partial clone, git would download every version of every file for --lines")
+            raise CulpritError("", checkout.path, " is a partial clone: git would download every version of every file for --lines")
 
         self.checkout = checkout
         self.source = source

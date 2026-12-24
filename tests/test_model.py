@@ -133,7 +133,7 @@ def test_git_failures(cli, git):  # noqa: ARG001
     with pytest.raises(MgitError) as exc:
         g.output("rev-parse", "--verify", "no-such-ref")
     assert exc.value.exit_code == 1
-    assert exc.value.message == "git rev-parse --verify no-such-ref failed:\nfatal: Needed a single revision"
+    assert exc.value.message == "git rev-parse failed: Needed a single revision"
 
     with pytest.raises(MgitError, match="not a git repository"):
         Git(repo.cwd.parent).lines("status")
@@ -592,7 +592,7 @@ def test_checkout_linked_worktree(cli, git):  # noqa: ARG001
     (work.cwd.parent / "broken").mkdir()
     (work.cwd.parent / "broken" / ".git").write_text("not a gitdir line")
     broken = Checkout(work.cwd.parent / "broken")
-    with pytest.raises(MgitError, match="broken: not a git checkout"):
+    with pytest.raises(MgitError, match=r"Not a git checkout: .*broken"):
         _ = broken.git_dir
 
 
@@ -638,7 +638,7 @@ def test_workspace(cli, git, monkeypatch):  # noqa: ARG001
     with pytest.raises(MgitError, match="No folder"):
         find_target(Path("no-such-folder"))
 
-    with pytest.raises(MgitError, match="plain-folder: no git checkouts"):
+    with pytest.raises(MgitError, match=r"No git checkouts in .*plain-folder"):
         find_target(Path("plain-folder"))
 
 

@@ -10,7 +10,7 @@ the checkout you're in, or the current folder outside a checkout.
 | --- | --- | --- |
 | `mgit` or `mgit status` | `s` | Show [local status](status.md) |
 | `mgit fetch` | `f` | Fetch all remotes with pruning, then show status |
-| `mgit groom` | `g` | Fetch and [delete merged branches](groom.md) locally and on `origin` |
+| `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin` |
 | `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
 | `mgit pending` | | List edits, stashes and unpushed commits |
 

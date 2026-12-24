@@ -151,13 +151,13 @@ def test_workspace_table(cli, git, monkeypatch):  # noqa: ARG001
         ("mgit", StatusLine(mgit.snapshot).cells),
         ("runez", StatusLine(Checkout(runez.cwd).snapshot, report).cells),
         ("done", StatusLine(Checkout(done.cwd).snapshot).cells),
-        ("broken", render.error_cells(MgitError("git status failed:\nfatal: not a git repository"))),
+        ("broken", render.error_cells(MgitError("git status failed: dubious ownership\nfatal: dubious ownership\nTo add an exception..."))),
     ]
     assert lines_of(render.workspace_table(rows), width=60) == [
         "  mgit         main",  # Each kind of marker in its column: `⎈`, changes, (age, sync,) `†`
         " runez    Δ1   main  can't pull: remote gone, and a reason …",
         "  done  ⎈ Δ1 † done",
-        "broken               git status failed:",
+        "broken               git status failed: dubious ownership",
     ]
 
     # Long names get cut, the longest first, so that notes and problems stay readable

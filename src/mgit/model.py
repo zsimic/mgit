@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
 from mgit.config import MgitConfig
-from mgit.git import Git, GitPrompted, in_parallel, LOG, MgitError, short_path
+from mgit.git import CulpritError, Git, GitPrompted, in_parallel, LOG, MgitError, short_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -620,7 +620,7 @@ class Refs:
         if base := self.base:
             return base
 
-        raise MgitError(f"{short_path(self.git.path)}: no commits on a default branch")
+        raise CulpritError("No commits on a default branch in ", self.git.path)
 
     @cached_property
     def cleanup(self) -> Cleanup | None:
@@ -1105,7 +1105,7 @@ class Checkout:
             if key == "gitdir" and value.strip():
                 return (self.path / value.strip()).resolve()
 
-        raise MgitError(f"{short_path(self.path)}: not a git checkout")
+        raise CulpritError("Not a git checkout: ", self.path)
 
     @property
     def git_dirs(self) -> list[Path]:
@@ -1213,7 +1213,7 @@ class Workspace:
         checkouts = [Checkout(child, str(child.relative_to(path))) for child in sorted(found, key=lambda x: x.relative_to(path).parts)]
 
         if not checkouts:
-            raise MgitError(f"{short_path(path)}: no git checkouts")
+            raise CulpritError("No git checkouts in ", path)
 
         return cls(path, checkouts)
 
@@ -1320,7 +1320,7 @@ def find_target(folder: Path | None) -> Checkout | Workspace:
 
     folder = folder.absolute()  # `~` expanded by the CLI already, see `cli.user_path()`
     if not folder.is_dir():
-        raise MgitError(f"No folder '{short_path(folder)}'")
+        raise CulpritError("No folder ", folder)
 
     if Checkout.is_checkout(folder):
         return Checkout(folder)

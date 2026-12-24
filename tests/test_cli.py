@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from mgit.cli import normalized_cli_args
+from mgit.git import short_path
 from mgit.model import LocalWork, TunePlan, Tuning
 
 
@@ -91,13 +92,18 @@ def test_errors(cli, git):
 
     cli.run("--color never missing")
     assert cli.failed
-    assert "No folder '" in cli.logged.stderr
-    assert "missing'" in cli.logged.stderr  # Not wrapped
+    assert f"No folder {short_path(Path('missing').absolute())}\n" in cli.logged.stderr  # Not wrapped
 
     Path("folder").mkdir()
     cli.run("folder")
     assert cli.failed
-    assert "folder: no git checkouts" in cli.logged.stderr
+    assert f"No git checkouts in {short_path(Path('folder').absolute())}\n" in cli.logged.stderr
+
+    Path("broken/repo").mkdir(parents=True)
+    Path("broken/repo/.git").write_text("not a gitdir line")
+    cli.run("broken")  # Not a single checkout to show the status of
+    assert cli.failed
+    assert "repo  git status failed: invalid gitfile format" in cli.logged.stdout
 
     git.init("folder/repo")
     cli.run("main folder")
@@ -142,7 +148,7 @@ def test_status_single(cli, git):
 
     cli.run(".")
     assert cli.failed
-    assert "repo/sub: no git checkouts" in cli.logged.stderr
+    assert f"No git checkouts in {short_path(repo.cwd / 'sub')}\n" in cli.logged.stderr
 
     # Too many files of one kind: a sample of them, then how many more, the others listed in full
     for i in range(1000):
