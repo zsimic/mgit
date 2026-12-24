@@ -62,12 +62,28 @@ pre.mgit-term code {
 .mgit-term .add { color: #5fd75f; }                     /* + */
 .mgit-term .del { color: #e06c75; }                     /* - , not staged */
 .mgit-term .ren { color: #61afef; }                     /* → */
+.mgit-term .problem { color: #e06c75; }
+.mgit-term .manual { color: #ff8700; }                  /* for you to look at */
 .mgit-term .dim { color: #7f848e; }
 .mgit-term .default.dim { color: #3f8f3f; }             /* default branch, in a dim note */
 .mgit-term .age { color: #9e9e9e; }
 .mgit-term .stale { color: #af8700; }
 .mgit-term .old { color: #d75f5f; }
 .mgit-term .u { text-decoration: underline; }
+
+/* TOML: a quoted key is highlighted as any string, tell it from its value (`"~/src/{name}" = "github.com/me/{name}"`) */
+.language-toml.highlight .k {
+  font-weight: 700;
+}
+.language-toml.highlight .k + .s2 {                      /* `[hosts."github.com"]` */
+  color: var(--md-code-hl-keyword-color);
+  font-weight: 700;
+}
+.language-toml.highlight .n,
+.language-toml.highlight .s2:has(+ .o, + .w + .o) {      /* A key: followed by `=` */
+  color: var(--md-code-hl-constant-color);
+  font-weight: inherit;
+}
 
 /* Terminal output isn't for copying: no copy button on it */
 pre.mgit-term .md-code__nav {

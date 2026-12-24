@@ -11,10 +11,10 @@ This lets a placeholder in one file serve another. Includes are relative to the 
 one level only. Identical declarations can recur across files. A repeated pattern within one
 file fails. [Bot patterns](./who-is-who.md#bots) accumulate.
 
-`clone` and `info` require a file. `NoConfigError` carries a suggested rule for the supplied host.
-`config` displays the source texts before full validation. `load_if_any()` treats an absent file as
-empty. A broken one normally fails, but `Workspace.scan()` warns and keeps direct checkouts if there are
-any. `--all` (`overview`, `upkeep audit-clones`) needs a valid file with rules.
+`clone`, `info`, `upkeep audit-clones`, `upkeep fix-origin` and `overview --all` require a file.
+`NoConfigError` carries a suggested rule for the supplied host. `config` displays the source texts
+before full validation. Elsewhere `load_if_any()` treats an absent file as empty. A broken one normally
+fails, but `Workspace.scan()` warns and keeps direct checkouts if there are any.
 
 ## Hosts
 

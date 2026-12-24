@@ -1,7 +1,7 @@
 # Commands
 
-`mgit --help` shows these same categories in your terminal, `mgit commands` adds the options each
-command accepts.
+`mgit --help` shows these same categories in your terminal. `mgit commands` adds the `report` and
+`upkeep` subcommands, and the options each command accepts.
 
 A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of
 checkouts, `FOLDER` for either, and `REPO` for a link or a [short name](clone.md).
@@ -14,8 +14,8 @@ the checkout you're in, or the current folder outside a checkout.
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit` or `mgit status` | `s` | Show [local status](status.md) |
-| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status |
+| `mgit` or `mgit status` | `s` | Show [local status](status.md). `--short`: one line, no files |
+| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status. Also takes `--short` |
 | `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin` |
 | `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
 | `mgit pending` | | List edits, stashes and unpushed commits |
@@ -48,7 +48,8 @@ repos, `mgit m` saves you from looking up which name each one uses.
 
 ## Occasional upkeep
 
-To look after your clones, once in a while. These take the same paths as the day-to-day commands.
+To look after your clones, once in a while. `audit-clones` and `fix-origin` need a [config](config.md)
+with rules covering the folder. `speed-up` works on any checkout or folder of them.
 
 | Command | Short | What it does |
 | --- | --- | --- |

@@ -222,7 +222,7 @@ def test_info_folder_state(cli, git):
     assert shown(cli, "https://github.com/psf/requests")["folder"] == "<root>/src/psf/requests"  # Cloned: nothing more
     cli.run("clone", "https://github.com/psf/requests/issues/1")
     assert cli.succeeded
-    assert "src/psf/requests  already cloned\nhttps://github.com/psf/requests.git\n" in cli.logged.stdout
+    assert "src/psf/requests  already cloned\nhttps://github.com/PSF/requests.git\n" in cli.logged.stdout
 
     repo.remote("set-url", "origin", "https://github.com/someone/requests.git")
     cli.run("info", "https://github.com/psf/requests")
@@ -238,7 +238,7 @@ def test_info_folder_state(cli, git):
 def test_info_errors(cli, config, monkeypatch):
     cli.run("info", "https://localhost/psf/requests")
     assert cli.failed
-    assert "No host in 'https://localhost/psf/requests'" in cli.logged
+    assert "Can't resolve a repo URL from 'https://localhost/psf/requests'" in cli.logged
 
     cli.run("info")
     assert cli.failed
@@ -291,6 +291,7 @@ def test_info_errors(cli, config, monkeypatch):
         ('[hosts."a.com"]\ncanonical.fetch = "https://a.com/x"', "canonical: URLs using {path}"),
         ('[hosts."a.com"]\ncanonical.fetch = 1', '[hosts."a.com".canonical] fetch: a string'),
         ("[hosts.x]\naliases = 1", "[hosts.x] aliases: a list of strings"),
+        ("[hosts.x]\naliases = ['foo']", "[hosts.x] aliases: 'foo' doesn't start with a host"),
         ("[placeholders.x]\nfolder = true", "[placeholders.x] takes `folders`, `command` and `cached`, nothing else"),
         ("[placeholders.x]\ncached = 1", "[placeholders.x] cached: true or false"),
         ("[placeholders]\nx = 1", "[placeholders.x] must be a table"),
@@ -525,15 +526,16 @@ def test_audit_progress(config):
 
 def local_ssh(monkeypatch, git, *repos: str):
     """Bare repos `remotes/<repo>.git` and `remotes/push/<repo>.git`, `local.example.com:<path>` URLs reaching them
-    through a fake ssh running git there
+    through a fake ssh running git there. `down.example.com` can't be reached.
     """
     root = Path.cwd()
     for repo in repos:
         for folder in ("remotes", "remotes/push"):
             git.run_git_command("init", "--bare", "-q", str(root / folder / f"{repo}.git"))
 
+    down = 'case "$1" in down.*) echo "ssh: connect to host $1 port 22: Operation timed out" >&2; exit 255;; esac'
     script = root / "ssh.sh"
-    script.write_text(f'#!/bin/sh\nfor last; do :; done\ncd "{root}/remotes" && eval "git ${{last#git-}}"\n')
+    script.write_text(f'#!/bin/sh\n{down}\nfor last; do :; done\ncd "{root}/remotes" && eval "git ${{last#git-}}"\n')
     script.chmod(0o755)
     monkeypatch.setenv("GIT_SSH_COMMAND", str(script))
     monkeypatch.setenv("GIT_SSH_VARIANT", "simple")
@@ -583,17 +585,18 @@ command = "'{root}/kind.sh' {{path}}"
 
     cli.run("info", "nope")
     assert cli.failed
-    assert "No repo found for 'nope', none of these answer:\n  https://local.example.com/me/nope\n" in cli.logged.stderr
+    owners = "".join(f"\n  https://local.example.com/{owner}/nope" for owner in ("kit", "me", "team"))
+    assert f"No repo found for 'nope', none of these answer:{owners}\n" in cli.logged.stderr  # All that take only a name
 
-    # No checkout by that name, but a folder of checkouts (a level above them, `{group}` here): listed, no network
+    # No checkout by that name, but a folder of checkouts (a level above them, `{group}` here): no network
     cli.run("info", "web")
     assert cli.succeeded
     assert cli.logged.stdout.replace(str(root), "<root>") == "<root>/apps/web  1 checkout\n  kit  local.example.com/acme/web-kit\n"
-    cli.run("clone", "--print-folder", "web")  # Nothing to clone: the folder, to `cd` into
+    cli.run("clone", "--cd-to=any", "web")  # Nothing to clone: the folder, to `cd` into
     assert cli.logged.stdout == f"{root}/apps/web\n"
 
     git.init("src/other/bare", include_readme=False)
-    Path("apps/other").mkdir()
+    git.init("apps/other/app", include_readme=False)
     cli.run("info", "other")  # Two such folders: pick one, by its path
     assert cli.failed
     assert "2 folders found for 'other', pick one:\n  <root>/apps/other\n  <root>/src/other\n" in cli.logged.stderr.replace(
@@ -602,6 +605,333 @@ command = "'{root}/kind.sh' {{path}}"
     cli.run("info", "src/other")
     assert cli.succeeded
     assert "src/other  2 checkouts\n  bare  no valid origin\n  kit   local.example.com/other/kit\n" in cli.logged.stdout
+
+
+def test_clone_loose_names(cli, git, monkeypatch):
+    """Part of the name of a checkout, or of a folder above it, finds it, no remote asked"""
+    root = Path.cwd()
+    Path("mgit.toml").write_text(f"""
+[hosts."local.example.com"]
+canonical.fetch = "local.example.com:{{path}}.git"
+
+[clone]
+"{root}/mine/{{name}}" = "local.example.com/me/{{name}}"
+"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
+"{root}/lab/{{owner}}/{{name}}" = "lab.example.com/{{owner}}/{{name}}"
+
+[hosts."lab.example.com"]
+canonical.fetch = "local.example.com:lab/{{path}}.git"
+""")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    local_ssh(monkeypatch, git, "me/tool", "me/pick", "pypa/moved")
+    for folder in ("mine/Pickley", "mine/my.site", "src/pypa/pip", "src/pypa/pipx", "src/pip-utils/pipfile", "src/solo/kit"):
+        repo = folder.replace("mine/", "me/").removeprefix("src/")
+        git.init(folder, include_readme=False).remote("add", "origin", f"local.example.com:{repo}.git")
+
+    git.init("mine/scratch", include_readme=False)  # No origin: still somewhere to go
+    git.init("mine/moved", include_readme=False).remote("add", "origin", "local.example.com:pypa/moved.git")
+
+    def goes_to(name: str, cd_to="any") -> str:
+        cli.run("clone", f"--cd-to={cd_to}", name)
+        assert cli.succeeded, cli.logged
+        return cli.logged.stdout.strip().replace(str(root), "<root>")
+
+    assert goes_to("pickl") == "<root>/mine/Pickley"
+    assert goes_to("pip") == "<root>/src/pypa/pip"  # Its exact name, though part of others
+    assert goes_to("PIP").lower() == "<root>/src/pypa/pip"  # As typed, where the file system ignores case
+    assert goes_to("pyp") == goes_to("pypa") == "<root>/src/pypa"  # A folder above checkouts, when no checkout matches
+    assert goes_to("solo") == "<root>/src/solo"
+    for name in ("solo", "sol", str(root / "src/solo")):  # Or the only checkout in it
+        assert goes_to(name, "checkout") == "<root>/src/solo/kit"
+
+    assert goes_to("pickl", "checkout") == "<root>/mine/Pickley"
+    git.init("src/lone/lonely", include_readme=False).remote("add", "origin", "local.example.com:lone/lonely.git")
+    assert goes_to("lone") == "<root>/src/lone"  # The exact name of a folder beats part of a checkout's
+    assert goes_to("lone", "checkout") == goes_to("lonel") == "<root>/src/lone/lonely"  # Unless a checkout is wanted
+    for name in ("pypa", str(root / "src/pypa")):
+        cli.run("clone", "--cd-to=checkout", name)
+        assert cli.failed
+        assert not cli.logged.stdout
+        stderr = cli.logged.stderr.replace(str(root), "<root>")
+        assert "2 checkouts found for '" in stderr
+        assert "', pick one:\n  <root>/src/pypa/pip\n  <root>/src/pypa/pipx\n" in stderr
+
+    assert goes_to("my.site") == "<root>/mine/my.site"  # One word with a dot: no host
+    assert goes_to("scratch") == "<root>/mine/scratch"
+
+    # Misplaced: its repo is what counts, cloned where it should be. The other one is left alone, and ignored from then on.
+    assert goes_to("move") == "<root>/src/pypa/moved"
+    assert "mine/moved is misplaced, it should be in " in cli.logged.stderr
+    assert Path("src/pypa/moved/.git").is_dir()
+    for name in ("moved", "move", "pypa/moved"):
+        assert goes_to(name, "checkout") == "<root>/src/pypa/moved"
+        assert not cli.logged.stderr
+
+    Path("mine/Pickley/f").touch()
+    git.run_git_command("-C", "mine/Pickley", "add", "f")
+    git.run_git_command("-C", "mine/Pickley", "commit", "-qm", "f")
+    git.run_git_command("-C", "mine/Pickley", "worktree", "add", "-q", str(root / "mine/wt"))
+    assert goes_to("wt") == "<root>/mine/wt"  # A worktree isn't misplaced, though its repo goes elsewhere
+
+    cli.run("clone", "--cd-to=any", "ip")  # Checkouts match: `pip-utils/` isn't considered
+    assert cli.failed
+    assert not cli.logged.stdout
+    listed = "3 checkouts found for 'ip', pick one:\n  <root>/src/pip-utils/pipfile\n  <root>/src/pypa/pip\n  <root>/src/pypa/pipx\n"
+    assert listed in cli.logged.stderr.replace(str(root), "<root>")
+
+    git.init("src/pypy/one", include_readme=False)
+    cli.run("clone", "--cd-to=any", "pyp")
+    assert cli.failed
+    assert "2 folders found for 'pyp', pick one:\n  <root>/src/pypa\n  <root>/src/pypy\n" in cli.logged.stderr.replace(str(root), "<root>")
+    cli.run("clone", "--cd-to=checkout", "pyp")  # The checkouts of both
+    assert "4 checkouts found for 'pyp', pick one:\n" in cli.logged.stderr
+
+    cli.run("-vv", "clone", "--cd-to=any", "i")  # Many: the first ones, and no git call for each
+    stderr = cli.logged.stderr.replace(str(root), "<root>")
+    assert "6 checkouts found for 'i', pick one:\n" in stderr
+    assert stderr.count("\n  <root>/") == 5
+    assert "\n+ 1 more\n" in stderr
+    assert stderr.count("DEBUG git -C ") == 2
+
+    assert shown(cli, "pickl")["folder"] == "<root>/mine/Pickley"
+    cli.run("clone", "pick")  # Any local match will do, `me/pick` is that very repo
+    assert cli.logged.stdout.replace(str(root), "<root>").startswith("<root>/mine/Pickley  already cloned\n")
+    cli.run("clone", "-n", "me/pick")
+    assert cli.logged.stdout.replace(str(root), "<root>").startswith("<root>/mine/pick  would be cloned\n")
+
+    def git_calls() -> list[str]:
+        return [line.split(" ", 4)[-1] for line in cli.logged.stderr.splitlines() if "DEBUG git -C " in line]
+
+    # `src/me/tool` and `lab/me/tool` fit, but a rule is for `me` on one host: the other isn't asked
+    assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool  not cloned"
+    cli.run("-vv", "info", "me/nope")
+    assert cli.failed
+    assert git_calls() == ["ls-remote local.example.com:me/nope.git HEAD"]
+    assert "none of these answer:\n  https://local.example.com/me/nope\n" in cli.logged.stderr
+    cli.run("info", "you/nope")  # No rule for `you`: both are
+    listed = "\n  https://lab.example.com/you/nope\n  https://local.example.com/you/nope\n"
+    assert f"none of these answer:{listed}" in cli.logged.stderr
+
+    # A dry run asks no remote: the rules say, or can't tell
+    cli.run("-vv", "clone", "-n", "--cd-to=checkout", "me/nope")
+    assert cli.succeeded
+    assert cli.logged.stdout == f"{root}/mine/nope\n"
+    assert not git_calls()
+    cli.run("-vv", "clone", "-n", "you/nope")
+    assert cli.failed
+    assert f"2 possible repos found for 'you/nope', not checked, pick one:{listed}" in cli.logged.stderr
+    assert not git_calls()
+
+    assert goes_to("tool") == "<root>/mine/tool"  # Nothing local by that name: cloned
+    assert Path("mine/tool/.git").is_dir()
+
+    # Cloned there, it settles what `me/tool` is: `lab` isn't asked. One git call, whatever finds the checkout.
+    for name in ("me/tool", "tool", "too"):
+        cli.run("-vv", "info", name)
+        assert cli.succeeded
+        assert cli.logged.stdout.startswith(f"{root}/mine/tool\n")
+        assert git_calls() == ["remote get-url origin"]
+
+
+def test_clone_owner_rule(cli, git, monkeypatch):
+    """A rule for one owner says what `<owner>/<name>` is, whatever its folder looks like: no other rule is needed for its host"""
+    root = Path.cwd()
+    Path("mgit.toml").write_text(f"""
+[clone]
+"{root}/mine/{{name}}" = ["local.example.com/me/{{name}}", "local.example.com/team/{{name}}"]
+"{root}/lab/{{owner}}/{{name}}" = "lab.example.com/{{owner}}/{{name}}"
+"{root}/flat/{{owner}}-{{name}}" = "flat.example.com/{{owner}}/{{name}}"
+
+[hosts."local.example.com"]
+canonical.fetch = "local.example.com:{{path}}.git"
+[hosts."lab.example.com"]
+canonical.fetch = "local.example.com:lab/{{path}}.git"
+[hosts."flat.example.com"]
+canonical.fetch = "local.example.com:flat/{{path}}.git"
+""")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    local_ssh(monkeypatch, git, "me/tool", "lab/me/tool", "flat/you/app")
+    assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool  not cloned"  # Though `lab` has a `me/tool` too
+    cli.run("clone", "-n", "team/nope")
+    assert cli.succeeded
+    assert cli.logged.stdout.startswith(f"{root}/mine/nope  would be cloned\n")
+    assert shown(cli, "you/app")["folder"] == "<root>/flat/you-app  not cloned"  # Any owner's: the pattern tells too
+
+    git.init("lab/me/tool", include_readme=False).remote("add", "origin", "https://lab.example.com/me/tool.git")
+    assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool  not cloned"  # Another repo, there or not
+    cli.run("clone", "--cd-to=checkout", "me/tool")
+    assert cli.logged.stdout == f"{root}/mine/tool\n"
+    assert Path("mine/tool/.git").is_dir()
+    assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool"
+    cli.run("clone", "-n", "team/tool")  # Same folder, another owner
+    assert cli.failed
+    assert "already there, a checkout of local.example.com/me/tool" in cli.logged.stdout
+
+
+def test_clone_rules_decide(cli, git, monkeypatch):
+    """`<owner>/<name>` is the repo the rules say, whatever is on disk: checkouts there only help when they agree"""
+    root = Path.cwd()
+    Path("mgit.toml").write_text(f"""
+[clone]
+"{root}/mine/{{name}}" = "local.example.com/me/{{name}}"
+"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
+"{root}/ha/{{owner}}/{{name}}" = "local.example.com/{{owner}}/ha-{{name}}"
+"{root}/lab/{{owner}}/{{name}}" = "lab.example.com/{{owner}}/{{name}}"
+"{root}/deep/{{a}}/{{b}}/{{name}}" = "deep.example.com/{{a}}/{{b}}/{{name}}"
+
+[hosts."local.example.com"]
+canonical.fetch = "local.example.com:{{path}}.git"
+[hosts."lab.example.com"]
+canonical.fetch = "local.example.com:lab/{{path}}.git"
+""")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    local_ssh(monkeypatch, git, "me/tool", "foo/bar", "foo/ha-z", "lab/foo/ha-z", "g/s")
+
+    def checkout(folder: str, repo: str | None):
+        git.init(folder, include_readme=False)
+        if repo:
+            git.run_git_command("-C", folder, "remote", "add", "origin", f"local.example.com:{repo}.git")
+
+    def output(*args: str) -> str:
+        cli.run(*args)
+        return (cli.logged.stdout + cli.logged.stderr).replace(str(root), "<root>")
+
+    for name in (
+        "me/tool",
+        "Me/tool",
+        "me/tool.git",
+        "tool.git",
+        "local.example.com/ME/tool",
+        "git+https://local.example.com/me/tool.git@v1",
+    ):
+        assert output("clone", "-n", name).startswith("<root>/mine/tool  would be cloned\n"), name
+
+    checkout("src/foo/bar", "x/y")  # Another repo is in its folder: a problem, not what `foo/bar` means
+    assert "<root>/src/foo/bar  already there, a checkout of local.example.com/x/y\n" in output("clone", "foo/bar")
+    assert cli.failed
+
+    checkout("deep/g/s/k", None)  # Nor does it mean a folder of checkouts, there's a repo to clone
+    assert output("clone", "g/s").startswith("<root>/src/g/s  cloned\n")
+    assert output("clone", "--cd-to=any", "g/s") == "<root>/src/g/s\n"
+
+    # On two hosts: both asked, though the most specific rule isn't the one that `foo/ha-z` looks like a folder of
+    assert "2 repos found for 'foo/ha-z', pick one:\n" in output("info", "foo/ha-z")
+
+    checkout("mine/dup", None)
+    checkout("src/a/dup", "a/dup")
+    for name in ("dup", "du"):  # With no `origin`, it's still a checkout of that name
+        assert "2 checkouts found for 'dup', pick one:\n"[:18] in output("clone", "--cd-to=checkout", name)
+
+    checkout("mine/one", "x/z")
+    checkout("src/z/one", "x/z")
+    for name in ("one", "on"):  # Both of the same repo, misplaced: one place to go
+        assert output("clone", "-n", "--cd-to=checkout", name).startswith("<root>/src/x/z\n")
+
+
+def test_clone_ignores_case(cli, git, monkeypatch):
+    """One folder per repo, whatever the case it's given in: spelled as on disk, else as the rule does, else as given"""
+    root = Path.cwd()
+    Path("mgit.toml").write_text(f"""
+[clone]
+"{root}/mine/{{name}}" = "github.com/me/{{name}}"
+"{root}/src/{{owner}}/{{name}}" = "github.com/{{owner}}/{{name}}"
+"{root}/teams/{{team}}/{{name}}" = "github.com/acme/{{team}}-{{name}}"
+
+[placeholders.team]
+folders = true
+""")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    for path, repo in (("mine/tool", "me/tool"), ("src/NixOS/nix", "NixOS/nix"), ("src/gnome/glib", "GNOME/glib")):
+        git.init(path, include_readme=False).remote("add", "origin", f"https://github.com/{repo}.git")
+
+    Path("teams/Web").mkdir(parents=True)
+    cli.run("upkeep", "audit-clones", "src")
+    assert "2 checkouts, 2 ok" in cli.logged
+
+    there = {"nix": "src/NixOS/nix", "tool": "mine/tool", "glib": "src/gnome/glib"}
+    repos = {"nix": "NixOS/nix", "tool": "me/tool", "glib": "GNOME/glib"}
+    for text in ("NixOS/nix", "nixos/NIX", "https://github.com/nixos/nix", "Nix", "Me/Tool", "https://github.com/ME/tool", "Gnome/GLIB"):
+        name = text.rpartition("/")[2].lower()
+        details = shown(cli, text)
+        assert details["folder"] == f"<root>/{there[name]}"
+        assert details["repo"] == f"github.com/{repos[name]}"  # As cloned
+        assert "misplaced" not in cli.logged
+        cli.run("clone", "--cd-to=checkout", text)
+        assert cli.logged.stdout == f"{root}/{there[name]}\n"
+
+    for text, folder, repo in (
+        ("https://github.com/nixos/Patchelf", "src/NixOS/Patchelf", "nixos/Patchelf"),  # Next to `nix`
+        ("https://github.com/Me/New", "mine/New", "me/New"),
+        ("https://github.com/TryGhost/Ghost", "src/TryGhost/Ghost", "TryGhost/Ghost"),
+        ("https://github.com/Acme/web-Kit", "teams/Web/Kit", "acme/web-Kit"),
+    ):
+        details = shown(cli, text)
+        assert details["folder"] == f"<root>/{folder}  not cloned"
+        assert details["repo"] == f"github.com/{repo}"
+
+    if Path("SRC").exists():  # macOS: a path opens whatever its case
+        cli.run("info", "SRC/nixos/Nix")
+        assert cli.succeeded
+        assert "misplaced" not in cli.logged
+        return
+
+    git.init("src/nixos/nix", include_readme=False).remote("add", "origin", "https://github.com/NixOS/nix.git")
+    for text in ("nix", "nixos/nix", "NixOS/nix", "https://github.com/nixos/Nix"):
+        cli.run("clone", "--cd-to=checkout", text)
+        assert cli.failed
+        assert "pick one:\n" in cli.logged.stderr
+        assert f"{root}/src/NixOS/nix\n" in cli.logged.stderr
+        assert f"{root}/src/nixos/nix\n" in cli.logged.stderr
+
+    cli.run("info", "src/nixos/nix")  # A path says which: the copy that isn't spelled as its origin
+    assert f"checkout  {root}/src/nixos/nix  misplaced" in cli.logged.stdout
+
+
+def test_clone_only_when_sure(cli, git, monkeypatch):
+    """A name is a repo only if every host that could have it answered, and a word is worth asking them for"""
+    root = Path.cwd()
+    Path("mgit.toml").write_text(f"""
+[clone]
+"{root}/mine/{{name}}" = "local.example.com/me/{{name}}"
+"{root}/dots" = "local.example.com/me/dotfiles"
+"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
+"{root}/down/{{owner}}/{{name}}" = "down.example.com/{{owner}}/{{name}}"
+
+[hosts."local.example.com"]
+canonical.fetch = "local.example.com:{{path}}.git"
+[hosts."down.example.com"]
+canonical.fetch = "down.example.com:{{path}}.git"
+""")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    local_ssh(monkeypatch, git, "me/tool", "me/dotfiles", "foo/bar")
+    cli.run("clone", "foo/bar")
+    assert cli.failed
+    assert "Couldn't reach down.example.com, to look for 'foo/bar': connect to host down.example.com port 22" in cli.logged.stderr
+    assert "There's https://local.example.com/foo/bar, give that URL if it's the one\n" in cli.logged.stderr
+    assert not Path("src").exists()
+
+    cli.run("clone", "--cd-to=checkout", "me/tool")  # No need for it: the rule for `me` tells which host
+    assert cli.logged.stdout == f"{root}/mine/tool\n"
+    for word in ("tool", "too", "o"):  # A local match: no remote asked, for any command
+        for args in (("info",), ("clone",), ("clone", "--cd-to=any")):
+            cli.run("-vv", *args, word)
+            assert cli.succeeded
+            assert f"{root}/mine/tool" in cli.logged.stdout
+            assert "ls-remote" not in cli.logged.stderr
+
+    assert shown(cli, "dotfiles")["folder"] == "<root>/dots  not cloned"  # The one repo of a rule, by its name
+    cli.run("clone", "me/dotfiles")
+    git.init("src/foo/dotfiles-old", include_readme=False)
+    cli.run("-vv", "clone", "--cd-to=checkout", "DotFiles")  # Local too, though its folder has another name
+    assert cli.logged.stdout == f"{root}/dots\n"
+    assert "ls-remote" not in cli.logged.stderr
+    for word in ("v", "abc", "x" * 30, "y" * 5000, "some words, pasted", "caf\u00e9s"):
+        cli.run("-vv", "clone", word)
+        assert cli.failed
+        assert "No local match for '" in cli.logged.stderr
+        assert "not usable as a remote repo's name: try its full URL\n" in cli.logged.stderr
+        assert "ls-remote" not in cli.logged.stderr
+        assert len(cli.logged.stderr) < 250
 
 
 @pytest.mark.usefixtures("config")
@@ -643,10 +973,10 @@ def test_clone_get(cli, git, monkeypatch):
     assert cli.succeeded
     assert "local/tool  already cloned" in cli.logged.stdout
 
-    # `--print-folder`: the absolute folder alone on stdout, for a shell function to `cd` into, errors on stderr only
+    # `--cd-to`: the absolute folder alone on stdout, for a shell function to `cd` into, errors on stderr only
     root = Path.cwd()
     for args in (["local.example.com/acme/tool"], ["tool"], ["-n", "local.example.com/acme/other"]):
-        cli.run("clone", "--print-folder", *args)
+        cli.run("clone", "--cd-to=any", *args)
         assert cli.succeeded
         assert cli.logged.stdout == f"{root}/local/{args[-1].split('/')[-1]}\n"
 
@@ -655,7 +985,7 @@ def test_clone_get(cli, git, monkeypatch):
         ("local.example.com/acme/nope", "already there, and not a git checkout"),
         ("local.example.com/acme/x", "not cloned: "),
     ):
-        cli.run("clone", "--print-folder", link)
+        cli.run("clone", "--cd-to=any", link)
         assert cli.failed
         assert not cli.logged.stdout
         assert problem in cli.logged.stderr
@@ -728,8 +1058,8 @@ def test_origin_past_a_rule(cli, git, monkeypatch):
     assert nested.remote("get-url", "origin") == "local.example.com:acme/kit/nested.git"
 
     cli.run("clone", "nested")  # A short name finding that checkout: not `acme/kit` either
-    assert cli.failed
-    assert " matches local.example.com/acme/kit/nested" in cli.logged.stderr
+    assert cli.succeeded
+    assert cli.logged.stdout == f"{nested.cwd}  already there\n"
     assert not Path("local/kit").exists()
 
     assert shown(cli, "https://local.example.com/acme/kit/pull/12")["repo"] == "local.example.com/acme/kit"  # A link can go on

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from mgit import render
-from mgit.clone import CheckoutsFolder, Cloner
+from mgit.clone import CheckoutsFolder, Cloner, CloneTarget
 from mgit.config import ConfigFile, MgitConfig
 from mgit.git import CulpritError, Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
@@ -29,9 +29,8 @@ from mgit.people import Bots, Contributors, iso_date, Periods, Since
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from rich.console import Console
+    from rich.console import Console, RenderableType
 
-    from mgit.clone import CloneTarget
     from mgit.config import CloneRule
     from mgit.git import JsonObject
     from mgit.ignored import Hint
@@ -134,9 +133,13 @@ class FolderTargetCommand(CliCommand, ABC):
         report = Report()
         with render.spinner(console, f"{self.doing} {short_path(checkout.path)}", bool(self.doing) and live_view(console)):
             self.act(checkout, report)
-        console.print(render.checkout_status(checkout.snapshot, report))
+        console.print(self.shown(checkout, report))
         self.add_tune_hints([checkout])
         return not report.problems
+
+    def shown(self, checkout: Checkout, report: Report) -> RenderableType:
+        """What's shown of the one `checkout`, once acted on"""
+        return render.checkout_status(checkout.snapshot, report)
 
     def add_tune_hints(self, checkouts: list[Checkout]):
         """`-v`: why `⎈` shows, their snapshot already read"""
@@ -186,8 +189,24 @@ class StatusCommand(FolderTargetCommand):
 
     short_name = "s"
 
+    def __init__(self, folder: Path | None, short=False):
+        super().__init__(folder)
+        self.short = short
 
-class FetchCommand(FolderTargetCommand):
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser):
+        super().add_arguments(parser)
+        parser.add_argument("--short", action="store_true", help="One line for a checkout too, as in a workspace: no files listed.")
+
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> StatusCommand:
+        return cls(namespace.folder, namespace.short)
+
+    def shown(self, checkout: Checkout, report: Report) -> RenderableType:
+        return render.StatusLine(checkout.snapshot, report).line() if self.short else super().shown(checkout, report)
+
+
+class FetchCommand(StatusCommand):
     """Fetch remotes, then show status."""
 
     short_name = "f"
@@ -322,7 +341,7 @@ class InfoCommand(CliCommand):
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser):
-        what = "A link (web page, clone URL...), a short name (`requests`), or a checkout (default: the current one)"
+        what = "A link (web page, clone URL...), a short name (`requests`, or part of it), or a checkout (default: the current one)"
         parser.add_argument("link", nargs="?", metavar="REPO", help=what)
 
     @classmethod
@@ -331,7 +350,6 @@ class InfoCommand(CliCommand):
 
     def run(self, console: Console) -> bool:
         cloner = Cloner(MgitConfig.load(link=self.link))
-        path: Path | None  # The checkout to judge, if any
         if self.link is None:
             checkout = Checkout.containing(Path.cwd())
             if not checkout:
@@ -342,16 +360,16 @@ class InfoCommand(CliCommand):
         else:
             path = user_path(self.link)
             if not (path / ".git").exists():
-                path = cloner.named_checkout(self.link)  # A short name finding a checkout: judged as its folder
-
-            if path is None:  # A link, or a short name finding no checkout
-                target = cloner.resolve(self.link)
-                if isinstance(target, CheckoutsFolder):
-                    console.print(render.checkouts_folder(target))
+                found = cloner.find(self.link)
+                if isinstance(found, CheckoutsFolder):
+                    console.print(render.checkouts_folder(found))
                     return True
 
-                console.print(render.clone_details(target, config=cloner.config))
-                return not target.problem
+                if isinstance(found, CloneTarget):  # A link, or a short name finding nothing local
+                    console.print(render.clone_details(found, config=cloner.config))
+                    return not found.problem
+
+                path = found  # A short name finding a checkout: judged as its folder
 
         entry = cloner.audit(path).scan().entries[0]  # A checkout: as `mgit upkeep audit-clones` sees it
         if not entry.placement:
@@ -367,27 +385,44 @@ class CloneCommand(CliCommand):
 
     short_name = "c"
 
-    def __init__(self, link: str, dry_run: bool, print_folder=False):
+    def __init__(self, link: str, dry_run: bool, cd_to: str | None = None):
         self.link = link
         self.dry_run = dry_run
-        self.print_folder = print_folder
+        self.cd_to = cd_to  # `checkout`, or `any`: a checkout, or a folder of them
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser):
         what = "A link (web page, clone URL, code search result...), or a short name (`requests`)"
         parser.add_argument("link", metavar="REPO", help=what)
-        parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
-        what = "Only print the folder (absolute), once cloned or already there, for a shell function to `cd` into."
-        parser.add_argument("--print-folder", action="store_true", help=what)
+        parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none: no remote is asked.")
+        what = (
+            "Only print where to `cd`, for a shell function: a checkout already there (part of its name will do), or cloned."
+            " `any` can also be a folder of checkouts, `checkout` is then the one in it (several: list them, and fail)."
+        )
+        parser.add_argument("--cd-to", choices=("checkout", "any"), metavar="checkout|any", help=what)
 
     @classmethod
     def from_namespace(cls, namespace: argparse.Namespace) -> CloneCommand:
-        return cls(namespace.link, namespace.dry_run, namespace.print_folder)
+        return cls(namespace.link, namespace.dry_run, namespace.cd_to)
 
     def run(self, console: Console) -> bool:
-        target = Cloner(MgitConfig.load(link=self.link)).resolve(self.link)
+        cloner = Cloner(MgitConfig.load(link=self.link))
+        target = cloner.find(self.link, checkouts_only=self.cd_to == "checkout", offline=self.dry_run)
+        if isinstance(target, Path):  # A checkout: go where its repo should be, cloned there if need be
+            place = cloner.place_of(target)
+            if not place:
+                if self.cd_to:
+                    print(target)  # Plain: no wrapping, no `~`, no color
+
+                else:
+                    console.print(Text(short_path(target), style=render.Style.heading).append("  already there", style=render.Style.note))
+
+                return True
+
+            target = place
+
         if isinstance(target, CheckoutsFolder):  # Nothing to clone: a folder of checkouts, to go to
-            if self.print_folder:
+            if self.cd_to:
                 print(target.folder)  # Plain: no wrapping, no `~`, no color
 
             else:
@@ -398,8 +433,12 @@ class CloneCommand(CliCommand):
         if target.placement.arbitrary_note:
             LOG.warning("%s: %s", target.repo, target.placement.declared_source)
 
-        if self.print_folder:
-            self.run_print_folder(target)
+        if not (target.cloned or target.problem):
+            for path in target.misplaced:
+                LOG.warning("%s is misplaced, it should be in %s", short_path(path), short_path(target.folder))
+
+        if self.cd_to:
+            self.run_cd_to(target)
             return True
 
         if target.problem or target.cloned:
@@ -416,9 +455,9 @@ class CloneCommand(CliCommand):
         console.print(render.clone_outcome(target, run))
         return run.ok
 
-    def run_print_folder(self, target: CloneTarget):
-        """`--print-folder`: the folder alone on stdout (where it would go with `-n`), anything else on stderr, a
-        failure an error: `$(mgit clone --print-folder ...)` gives a folder to `cd` into, or nothing
+    def run_cd_to(self, target: CloneTarget):
+        """`--cd-to`: the folder alone on stdout (where it would go with `-n`), anything else on stderr, a
+        failure an error: `$(mgit clone --cd-to=checkout ...)` gives a folder to `cd` into, or nothing
         """
         if target.problem:
             raise MgitError(f"{short_path(target.folder)}  {target.problem}")

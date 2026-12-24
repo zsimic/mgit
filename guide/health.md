@@ -3,18 +3,17 @@
 Run `mgit report health` (`mgit r h`) inside a clone, or give it a checkout path.
 It may fetch and contact GitHub. Use `--offline` to skip both.
 
-```console
-$ mgit report health ~/src/acme/api
-github.com/acme/api  fetched 2h ago
-  started   2019-03
-  carried   2 people wrote half, the busiest 39%
-  license   MIT
-  activity  310 commits in 1y by 12 people (402 the year before), last 2d ago
-  stars     5,214
-  bots      41 more commits, 12% of all
-  issues    118 open; 36 opened in 90d, 21 of them closed
-  releases  9 in 1y, last 3w ago (v4.2.0)
-```
+<pre class="mgit-term"><code><span class="p">$</span> mgit report health ~/src/acme/api
+<b>github.com/acme/api</b>  <span class="dim">fetched</span> <span class="age">2h</span> <span class="dim">ago</span>
+  <span class="dim">started</span>   2019-03
+  <span class="dim">carried</span>   2 people wrote half, the busiest 39%
+  <span class="dim">license</span>   MIT
+  <span class="dim">activity</span>  310 commits in 1y by 12 people (402 the year before), last 2d ago
+  <span class="dim">stars</span>     5,214
+  <span class="dim">bots</span>      41 more commits, 12% of all
+  <span class="dim">issues</span>    118 open; 36 opened in 90d, 21 of them closed
+  <span class="dim">releases</span>  9 in 1y, last 3w ago (v4.2.0)
+</code></pre>
 
 ## Read the numbers
 

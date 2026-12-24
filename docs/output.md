@@ -2,8 +2,7 @@
 
 `src/mgit/render.py` owns Rich formatting. Keep symbols, colors and `Style.legend()` together.
 The [status guide](../guide/status.md) explains the conventions and shows a copy of `mgit legend`:
-update it too. Check actual terminals too,
-particularly narrow ones and pipes.
+update it too. Check on actual terminals, particularly narrow ones, and through pipes.
 
 ## Layouts
 
@@ -19,7 +18,7 @@ particularly narrow ones and pipes.
   and erases the live view before printing the final table for scrollback. Keep progress on
   real terminals only, even with forced colors. `-vv` disables it to protect debug output.
 - `clone_details()` shares the folder-first layout between `info` and `clone`. The machine
-  path for `--print-folder` bypasses Rich so it stays absolute, unwrapped and uncolored.
+  path for `--cd-to` bypasses Rich so it stays absolute, unwrapped and uncolored.
 
 ## Terminal pitfalls
 

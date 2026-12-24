@@ -25,7 +25,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from mgit.clone import Verdict
+from mgit.clone import ShortNameError, Verdict
 from mgit.config import CONFIG_DOCS, NoConfigError
 from mgit.git import CulpritError, short_path
 from mgit.health import State
@@ -98,6 +98,8 @@ class Style:
     tuned = "bold green"  # `mgit upkeep speed-up`: what a speed-up became, `on`
     untuned = "dark_orange"  # `mgit upkeep speed-up`: a speed-up that can't be used here, `off`
     problem = "red"
+    unclear = "bold red"  # What was typed, that doesn't say which checkout or repo
+    pick = "bold dark_orange"  # What to pick instead: the name of each checkout or folder it can mean
     log_levels: ClassVar[dict[int, str]] = {logging.DEBUG: "dim", logging.WARNING: "dark_orange", logging.ERROR: "red"}
     severities: ClassVar[dict[str, str]] = {"problem": "red", "manual": "dark_orange", "fixable": "yellow", "ok": "green"}
     # `mgit commands`, and `mgit --help` for commands (see `CommandHelpFormatter`): what else it shows has `argparse`'s own
@@ -1549,11 +1551,23 @@ class TomlText:
 
 
 def problem(error: MgitError) -> RenderableType:
-    """What stopped a command, as `main()` shows it on stderr: in red, or only its culprit when it has one, a missing config
-    file with a first rule to paste
+    """What stopped a command, as `main()` shows it on stderr: in red, or only its culprit when it has one, what a short name
+    can mean as a list to pick from, a missing config file with a first rule to paste
     """
     if isinstance(error, CulpritError):
-        return Text(error.before).append(error.culprit, style=Style.problem).append(error.after)
+        style = Style.problem if error.is_folder else Style.unclear
+        return Text(error.before).append(error.culprit, style=style).append(error.after)
+
+    if isinstance(error, ShortNameError):
+        text = Text().append(error.found, style=Style.problem).append(" found for ")
+        text.append(f"'{error.name}'", style=Style.unclear).append(f", {error.hint}:")
+        for item in error.listed:
+            text.append("\n  ").append_text(url_text(item) if isinstance(item, str) else named_path_text(item))
+
+        if error.more:
+            text.append(f"\n+ {error.more:,} more", style=Style.note)
+
+        return text
 
     if not isinstance(error, NoConfigError):
         return Text(error.message, style=Style.problem)
@@ -1615,6 +1629,12 @@ def unplaced_details(entry: AuditEntry) -> Group:
 
     rows.extend(("same refs" if not i else "", Text(repr(repo))) for i, repo in enumerate(entry.lookalikes))
     return Group(*lines, *detail_lines(rows))
+
+
+def named_path_text(path: Path) -> Text:
+    """`~/src/psf/requests`, its last level standing out: the name to pick it by"""
+    parent, separator, name = short_path(path).rpartition("/")
+    return Text(f"{parent}{separator}").append(name, style=Style.pick)
 
 
 def url_text(url: str) -> Text:

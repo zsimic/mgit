@@ -23,7 +23,7 @@ An existing `origin` has no such problem: a rule must match all of it, see
 ### Where to start
 
 - `link_segments()` drops what says where the repo ends: GitLab's `/-/`, a final `.git`, an
-  SSH URL. When a link has one, `Cloner.resolve()` could place it with `whole=True` too.
+  SSH URL. When a link has one, `Cloner.find()` could place it with `whole=True` too.
 - A plain `https://gitlab.com/group/sub/repo` page has none of these, and looks like
   `https://github.com/owner/name/pulls`. Only the host could tell them apart.
 - Decide how rules should capture nested namespaces and map them back from folders.

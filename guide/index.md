@@ -20,7 +20,7 @@ website            <span class="pushed">↓3</span> <span class="default">main</
 
 - `cli` has one commit to push (`↑1`), two modified files and one untracked file.
 - `docs` is on a branch marked for cleanup (`†`).
-- `legacy` was last fetched 11 weeks ago.
+- `legacy` last tried to fetch 11 weeks ago.
 - `website` is three commits behind (`↓3`). It has another branch, also marked for cleanup (`+1†`).
 
 Clean up `docs` and `website` with `mgit groom` (`mgit g`).

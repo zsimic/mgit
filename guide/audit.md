@@ -3,15 +3,14 @@
 `mgit upkeep audit-clones` compares existing checkouts with your [clone rules](config.md).
 It leaves checkouts in place and keeps their URLs unchanged.
 
-```console
-$ mgit upkeep audit-clones ~/projects
-~/projects  5 checkouts, 2 ok
-  rule git.example.com/acme/{group}-{name} -> ~/projects/{group}/{name}
-  no origin               1  web/none
-  origin matches no rule  1  old/plato
-  misplaced               1  web/ui-kit
-  same history            2  web/kit, web/kit-fork
-```
+<pre class="mgit-term"><code><span class="p">$</span> mgit upkeep audit-clones ~/projects
+<b>~/projects  5 checkouts, </b><span class="default">2 ok</span>
+  <span class="dim">rule git.example.com/acme/{group}-{name} -> ~/projects/{group}/{name}</span>
+  <span class="problem">no origin</span>               1  <span class="dim">web/none</span>
+  <span class="problem">origin matches no rule</span>  1  <span class="dim">old/plato</span>
+  <span class="manual">misplaced</span>               1  <span class="dim">web/ui-kit</span>
+  <span class="manual">same history</span>            2  <span class="dim">web/kit, web/kit-fork</span>
+</code></pre>
 
 Without a folder, it audits the checkout you're in, or else the current folder. Use `--all`
 to audit every folder your rules place checkouts in. Add `--list` for details

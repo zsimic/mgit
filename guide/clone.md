@@ -42,16 +42,62 @@ A short name describes a folder under your clone rules. With the rule above, aft
 `mgit info psf` can list the repos in `~/src/psf`. Inside a checkout covered by your rules,
 `mgit info` checks its location and `origin`.
 
-If there's no local match, mgit can try possible repos with `git ls-remote`, even for `info`
-or `clone -n`. Give the full link if several repos match.
+Part of a name is enough for `mgit info`: `mgit info reque` finds `~/src/psf/requests`, and
+`mgit info astral` finds the folder `~/src/astral-sh`. An exact name wins over a partial one, then a
+checkout wins over a folder of them. If several match, mgit lists the first five.
+
+`mgit clone` looks for a word the same way: `mgit clone flask` finds an existing `flask-login`. Use
+`pallets/flask` or a link to clone the other one.
+
+If there's no local match, `mgit info` and `mgit clone` ask the hosts in your rules which one has the
+repo. A single word needs a rule where only the name is missing, like `github.com/me/{name}`, and at
+least four characters. mgit stops if several hosts have the repo, or if one can't be reached. Give the
+full link then.
+
+Case doesn't matter: `nixos/nix` finds an existing `~/src/NixOS/nix`. A new clone keeps the case you
+gave, or your rule's.
+
+A [rule for one owner](config.md#keep-your-own-repos-together) settles it. With
+`"~/github/{name}" = "github.com/me/{name}"`, `me/tool` always means `github.com/me/tool`, in
+`~/github/tool`. To get a repo of the same name from another host, give its full link.
+
+`mgit clone -n` asks no host. It shows what your rules say, whether the repo exists or not. If they
+allow several repos, it lists them.
 
 ## `cd` there in one go
 
-Add this function to your shell (`ccd`: clone and `cd`). On success, `--print-folder` prints only
-the checkout's absolute path.
+Add this function to your shell (`ccd`: clone and `cd`). On success, `--cd-to` prints only
+the absolute path to go to.
 
 ```zsh
-ccd() { local folder; folder=$(mgit clone --print-folder "$@") && cd "$folder"; }
+ccd() { local folder; folder=$(mgit clone --cd-to=checkout "$@") && cd "$folder"; }
 ```
 
-Then `ccd <link>` clones and enters the repo. `ccd requests` enters an existing clone.
+Then `ccd <link>` clones and enters the repo. `ccd requests` enters an existing clone,
+and so does `ccd reque`. If several match, they're listed and you stay where you are.
+
+A word can also match a folder of checkouts, like `~/src/psf`. You choose where `ccd psf` goes:
+
+- `--cd-to=checkout`: always to a checkout. A folder only counts when no checkout matches, for the one
+    checkout in it. If it has several, they're listed.
+- `--cd-to=any`: to the best match, as `mgit info` finds it. Here that's `~/src/psf` itself, to run
+    `mgit` on all its checkouts for example.
+
+`mgit clone` and `ccd` follow your rules. If the checkout you name is [misplaced](audit.md#verdicts),
+they warn you and clone its repo where it belongs. The misplaced one stays as it is.
+
+### See where you landed
+
+This longer version also shows which repo you're in, and its status on one line.
+
+```zsh
+ccd() {
+    local folder
+    folder=$(mgit clone --cd-to=checkout "$@") && cd "$folder" || return
+    mgit info
+    mgit status --short
+}
+```
+
+`mgit status --short` is instant, and shows how old your last fetch is. For fresh remote information
+each time, use `mgit fetch --short` instead: `ccd` then waits for the network.

@@ -3,16 +3,15 @@
 `mgit report contributors` (`mgit r c`) ranks authors by commits on the default branch.
 It uses the history you already have. Run `mgit fetch` first for a fresh view.
 
-```console
-$ mgit report contributors --top 3 ~/src/acme/api
-1,204 commits by 37 people since 2019-03, 2 wrote half of them
-author    commits  share  last commit
-Jane Doe      512    43%           2d
-Alex Roe      201    17%           3w
-Sam Lee        98     8%          21w
-⋯ 34 more people, --top all to see them
-312 more commits by 3 bots, 21% of all, --bots to see them
-```
+<pre class="mgit-term"><code><span class="p">$</span> mgit report contributors --top 3 ~/src/acme/api
+<b>1,204 commits</b> by 37 people since 2019-03, 2 wrote half of them
+<span class="dim u">author</span>    <span class="dim u">commits</span>  <span class="dim u">share</span>  <span class="dim u">last commit</span>
+Jane Doe      512    <span class="dim">43%</span>           <span class="stale">2d</span>
+Alex Roe      201    <span class="dim">17%</span>           <span class="stale">3w</span>
+Sam Lee        98     <span class="dim">8%</span>          <span class="old">21w</span>
+<span class="dim">⋯ 34 more people, --top all to see them</span>
+<span class="dim">312 more commits by 3 bots, 21% of all, --bots to see them</span>
+</code></pre>
 
 Here Jane and Alex together wrote at least half of the 1,204 commits by people. Merge commits
 are excluded. A squashed pull request counts once for its author. Bot shares are separate.
@@ -23,16 +22,15 @@ and `--bots` to list bots. In a fork, the report follows `origin`, even if you h
 
 ## Who's active now?
 
-```console
-$ mgit r c --trend --since 1y --top 3 ~/src/acme/api
-310 commits by 12 people since 2025-12-22, 2 wrote half of them
-author    commits  share         trend  last commit
-Alex Roe      120    39%  ▂▄▆█▆▅▃▂▁▁▁·           5w
-Jane Doe       94    30%  ▅▆▄▅▇▅▆█▅▆▅▆           2d
-Kim Poe        31    10%  ········▁▂▅█           4d
-⋯ 9 more people, --top all to see them
-41 more commits by 3 bots, 12% of all, --bots to see them
-```
+<pre class="mgit-term"><code><span class="p">$</span> mgit r c --trend --since 1y --top 3 ~/src/acme/api
+<b>310 commits</b> by 12 people since 2025-12-22, 2 wrote half of them
+<span class="dim u">author</span>    <span class="dim u">commits</span>  <span class="dim u">share</span>         <span class="dim u">trend</span>  <span class="dim u">last commit</span>
+Alex Roe      120    <span class="dim">39%</span>  ▂▄▆█▆▅▃▂▁▁▁·           <span class="old">5w</span>
+Jane Doe       94    <span class="dim">30%</span>  ▅▆▄▅▇▅▆█▅▆▅▆           <span class="stale">2d</span>
+Kim Poe        31    <span class="dim">10%</span>  ········▁▂▅█           <span class="stale">4d</span>
+<span class="dim">⋯ 9 more people, --top all to see them</span>
+<span class="dim">41 more commits by 3 bots, 12% of all, --bots to see them</span>
+</code></pre>
 
 Alex's activity tailed off while Kim's picked up. Each row has its own scale. The bars show
 12 equal periods, oldest first. A `·` means no commits.

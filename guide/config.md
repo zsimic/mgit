@@ -1,7 +1,7 @@
 # Write your config
 
-`mgit clone` and `mgit info` need a config file. Plain `mgit` works without one and uses
-your rules to find [nested checkouts](workspaces.md) when you add them.
+`mgit clone`, `mgit info` and [audits](audit.md) need a config file. Plain `mgit` works without one
+and uses your rules to find [nested checkouts](workspaces.md) when you add them.
 
 ## Your first rule
 
@@ -15,13 +15,12 @@ Run `mgit config --path` to find the file. Create its parent folder if needed an
 
 The **folder goes on the left** and the repo pattern on the right. Test the rule without cloning.
 
-```console
-$ mgit info https://github.com/psf/requests
-~/src/psf/requests  not cloned
-https://github.com/psf/requests.git
-  rule  github.com/{owner}/{name} -> ~/src/{owner}/{name}
-  repo  github.com/psf/requests
-```
+<pre class="mgit-term"><code><span class="p">$</span> mgit info https://github.com/psf/requests
+<b>~/src/psf/requests</b>  <span class="dim">not cloned</span>
+<span class="pushed">https://github.com/psf/requests.git</span>
+  <span class="dim">rule</span>  github.com/{owner}/{name} -> ~/src/{owner}/{name}
+  <span class="dim">repo</span>  github.com/psf/requests
+</code></pre>
 
 `mgit config` displays the file and reports errors. The default is `~/.config/mgit/mgit.toml`
 (or `$XDG_CONFIG_HOME/mgit/mgit.toml`). `$MGIT_CONFIG` overrides the whole path.

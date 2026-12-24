@@ -27,12 +27,16 @@ Typing `mgit groom` runs the cleanup command.
 
 ## Repos at mixed depths
 
-These rules put your repos directly in `~/workspace` and two organizations' repos under `ha/`.
+These rules put your repos directly in `~/workspace` and two organizations' repos under `ha/`. One repo
+can have its own rule, for a folder with another name.
 
 ```toml
 [clone]
 "~/workspace/{name}" = "github.com/me/{name}"
 "~/workspace/ha/{name}" = ["github.com/home-assistant/{name}", "github.com/matter-js/{name}"]
+
+# My dotfiles go to a special folder
+"~/dots" = "github.com/me/dotfiles"
 ```
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit ~/workspace
@@ -73,6 +77,6 @@ pending work come first. The remaining groups can share a summary row.
 - **Groomable** counts branches marked `†`. **Stashes** counts individual stashes.
 - **Stale fetch** counts checkouts with an upstream and a known fetch age over four weeks.
 
-With no path, `overview` uses the current folder. Use `--all` for every folder your
-[clone rules](config.md) place checkouts in. It doesn't fetch. Use `mgit pending ~/projects/team` to
-inspect a group.
+With no path, `overview` uses the current folder. Inside a checkout, give it a folder or `--all`: every
+folder your [clone rules](config.md) place checkouts in. It doesn't fetch. Use
+`mgit pending ~/projects/team` to inspect a group.

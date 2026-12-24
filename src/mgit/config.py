@@ -28,11 +28,17 @@ BUILTIN_ALIASES = {  # Well-known other names of public hosts, on top of the con
     "gitlab.com": ["sourcegraph.com/gitlab.com", "sourcegraph.com/r/gitlab.com"],
 }
 RE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
-RE_SHORT_NAME = re.compile(r"~?\w[\w-]*(/[\w.~-]+)*/?")  # `web/kit`, `runez`: no host (its first segment has no dot)
+RE_SHORT_NAME = re.compile(r"~?\w[\w-]*(/[\w.~-]+)*/?|\w[\w.~-]*/?")  # `web/kit` (a dot in `web` makes it a host), `runez`, `my.site`
 RE_SCP_LIKE = re.compile(r"^(?:[^@/]+@)?([^:/]+):(.*)$")  # `git@host:owner/repo`, how ssh clone URLs are often written
 COMMAND_TIMEOUT = 10  # Seconds a placeholder's command has to answer for one repo
 GIVE_UP_AFTER = 3  # A placeholder's command failing that many times first, never working: it's broken
 RE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # A value a placeholder's command may give: a plain folder name
+
+
+def clipped(text: str, width=40) -> str:
+    """`text` on one line, short enough to be shown in an error: anything can be pasted"""
+    text = " ".join(text.split())
+    return text if len(text) <= width else f"{text[: width - 1]}…"
 
 
 def part_regex(part: str) -> re.Pattern[str]:
@@ -65,7 +71,7 @@ def link_segments(text: str) -> list[str]:
     Cut at `/-/`, where GitLab and code search web paths go past the repo, and `@rev` (code search links at a revision:
     `psf/requests@v2.31.0`) dropped, `@` being in no owner or repo name.
     """
-    text = re.split(r"[?#]", text.strip(), maxsplit=1)[0]
+    given, text = text, re.split(r"[?#]", text.strip(), maxsplit=1)[0]
     if "://" in text:
         authority, _, path = text.partition("://")[2].partition("/")
         host = authority.rpartition("@")[2].partition(":")[0]
@@ -77,10 +83,11 @@ def link_segments(text: str) -> list[str]:
         host, _, path = text.partition("/")
 
     if "." not in host:
-        raise MgitError(f"No host in '{text}'")
+        raise CulpritError("Can't resolve a repo URL from ", f"'{clipped(given)}'")
 
-    path = path.partition("/-/")[0].strip("/").removesuffix(".git")
-    return [host.lower(), *(segment.partition("@")[0] for segment in path.split("/") if segment.partition("@")[0])]
+    path = path.partition("/-/")[0].strip("/")
+    segments = [name for segment in path.split("/") if (name := segment.partition("@")[0])]
+    return [host.lower(), *segments[:-1], *(name.removesuffix(".git") for name in segments[-1:])]
 
 
 class Repo:
@@ -135,7 +142,15 @@ class Host:
         if not all("{path}" in url for url in (fetch, push) if url is not None):
             raise table.problem("canonical: URLs using {path}")
 
-        return cls(name.lower(), [link_segments(alias) for alias in aliases], fetch or cls.default_fetch, push)
+        prefixes = []
+        for alias in aliases:
+            try:
+                prefixes.append(link_segments(alias))
+
+            except MgitError:
+                raise table.problem(f"aliases: '{alias}' doesn't start with a host") from None
+
+        return cls(name.lower(), prefixes, fetch or cls.default_fetch, push)
 
     @staticmethod
     def url(template: str, repo: Repo) -> str:
@@ -404,6 +419,7 @@ class CloneRule:
         self.problem = "two declared placeholders, only one is supported" if len(declared) > 1 else self._problem(names)
         self.folder_parts = Path(folder).expanduser().parts
         self._known: list[str] | None = None
+        self._names: dict[Path, dict[str, list[str]]] = {}  # By folder, see `names_in()`
 
     def __repr__(self):
         return f"{self.pattern} -> {self.folder}"
@@ -448,12 +464,59 @@ class CloneRule:
         first = next((i for i, part in enumerate(parts) if RE_PLACEHOLDER.search(part)), len(parts) - 1)
         return Path(*parts[:first])
 
+    @property
+    def names_owner(self) -> bool:
+        """Whether the pattern is for one owner's repos (`github.com/zsimic/{name}`), not any owner's (`{owner}/{name}`)"""
+        return len(self.segments) > 2 and not RE_PLACEHOLDER.search(self.segments[1])  # Host, owner, ..., name
+
+    @property
+    def is_for_one_repo(self) -> bool:
+        """Whether the pattern is one repo's (`github.com/me/dotfiles`), no placeholder in it"""
+        return not RE_PLACEHOLDER.search(self.pattern)
+
     def covers(self, folder: Path) -> bool:
         """Whether `folder` holds checkouts this rule places, at some depth (`folder` itself not being one of them)"""
         parts = folder.parts
         return len(parts) < len(self.folder_parts) and all(
             part_regex(pattern).fullmatch(part) for pattern, part in zip(self.folder_parts, parts, strict=False)
         )
+
+    def names_in(self, folder: Path) -> dict[str, list[str]]:
+        """What's in `folder`, by name with its case ignored. Read once per run: many checkouts can be asked for"""
+        if folder not in self._names:
+            names: dict[str, list[str]] = {}
+            with contextlib.suppress(OSError):  # Not there, or not a folder
+                for name in sorted(os.listdir(folder)):
+                    names.setdefault(name.casefold(), []).append(name)
+
+            self._names[folder] = names
+
+        return self._names[folder]
+
+    def spellings(self, folder: Path) -> list[Path]:
+        """`folder`, under `root`, as spelled on disk, if it's there: forges ignore case, so its case may differ. That very
+        spelling first, several on a case-sensitive disk only.
+        """
+        found = [self.root]
+        for part in folder.parts[len(self.root.parts) :]:
+            found = [path / name for path in found for name in self.names_in(path).get(part.casefold(), [])]
+
+        if len(found) < 2:
+            return found
+
+        distinct: dict[Path, Path] = {}  # One can be a link to the other
+        for path in sorted(found, key=lambda path: (path != folder, path)):
+            distinct.setdefault(path.resolve(), path)
+
+        return list(distinct.values())
+
+    def on_disk(self, folder: Path) -> Path:
+        """`folder`, under `root`, the levels that are there spelled as they are on disk: one folder per repo, whatever the case"""
+        if folder == self.root:
+            return folder
+
+        there = self.spellings(folder)
+        return there[0] if there else self.on_disk(folder.parent) / folder.name
 
     def repo_at(self, path: Path) -> list[str] | None:
         """The repo this rule would put at `path`, read back from its folder: the pattern with the values of the folder's
@@ -478,6 +541,17 @@ class CloneRule:
 
         return RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.pattern).strip("/").split("/")
 
+    def repo_named(self, word: str) -> Repo | None:
+        """The repo this rule gives for a single word, if that's all it needs (`github.com/zsimic/{name}`), or if it's the name of
+        the one repo it's for
+        """
+        placeholders = RE_PLACEHOLDER.findall(self.pattern)
+        if len(placeholders) > 1 or RE_PLACEHOLDER.search(self.segments[0]):
+            return None
+
+        host, *path = RE_PLACEHOLDER.sub(lambda _: word, self.pattern).strip("/").split("/")
+        return Repo(host, path) if placeholders or path[-1].casefold() == word.casefold() else None
+
     def checkouts_named(self, parts: list[str]) -> list[Path]:
         """The checkouts already in this rule's folders ending with `parts`, the levels above them found by looking:
         `~/projects/*/kit` for `kit` (none when `parts` fill the folder, or more)
@@ -492,7 +566,7 @@ class CloneRule:
             regex = part_regex(pattern)
             folders = [sub for folder in folders if folder.is_dir() for sub in sorted(folder.iterdir()) if regex.fullmatch(sub.name)]
 
-        found = (folder.joinpath(*parts) for folder in folders)
+        found = (path for folder in folders for path in self.spellings(folder.joinpath(*parts)))
         return [folder for folder in found if (folder / ".git").exists() and self.repo_at(folder)]
 
     def folder_root(self, declared: Placeholder) -> Path:
@@ -515,21 +589,23 @@ class CloneRule:
         return self._known
 
     def segment_regex(self, segment: str, greedy: bool, known: list[str] | None) -> re.Pattern[str]:
-        """Regex for one pattern segment: `known` constrains the declared placeholder (`None`: anything)"""
+        """Regex for one pattern segment: `known` constrains the declared placeholder (`None`: anything). Case is ignored, as
+        forges do
+        """
         parts = []
         position = 0
         for m in RE_PLACEHOLDER.finditer(segment):
-            parts.append(re.escape(segment[position : m.start()]))
+            parts.append(f"(?i:{re.escape(segment[position : m.start()])})")
             name = m.group(1)
             if self.declared and name == self.declared.name and known is not None:
-                parts.append(f"(?P<{name}>{'|'.join(map(re.escape, known)) or '(?!)'})")  # Alternatives tried in order
+                parts.append(f"(?P<{name}>(?i:{'|'.join(map(re.escape, known)) or '(?!)'}))")  # Alternatives tried in order
 
             else:
                 parts.append(f"(?P<{name}>.+{'' if greedy else '?'})")
 
             position = m.end()
 
-        parts.append(re.escape(segment[position:]))
+        parts.append(f"(?i:{re.escape(segment[position:])})")
         return re.compile("".join(parts))
 
     def values(self, segments: list[str], greedy=False, known: list[str] | None = None) -> dict[str, str] | None:
@@ -580,14 +656,20 @@ class CloneRule:
         if values != self.values(segments, greedy=True, known=known):
             raise MgitError(f"{repo}: placeholders in '{self.pattern}' can be split in more than one way")
 
+        path = RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.pattern).strip("/").split("/")[1:]
+        repo = Repo(repo.host, path)  # Spelled as the rule does, for what's literal in it
         if declared and self.bound and not value:
             value, source = values[declared.name], "folder"
+            if known and value not in known:  # As the folder is spelled
+                value = next(name for name in known if name.casefold() == value.casefold())
+                values[declared.name] = value
+
             origin = short_path(self.folder_root(declared) / value)
 
         elif declared:
             values[declared.name] = value or ""
 
-        placement = Placement(self, repo, self.folder_with(values), value, source, origin)
+        placement = Placement(self, repo, self.on_disk(self.folder_with(values)), value, source, origin)
         placement.arbitrary = arbitrary
         return placement
 
@@ -608,9 +690,10 @@ class CloneRule:
         def folder(candidate: str, level_only: bool) -> Path:
             values = {**(self.values(segments, known=[candidate] if self.bound else None) or {}), declared.name: candidate}
             if level_only:  # The folder named after the candidate, not deeper (`~/projects/web` for `~/projects/{group}/{name}`)
-                return Path(RE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), "/".join(parts[: level + 1]))).expanduser()
+                path = RE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), "/".join(parts[: level + 1]))
+                return self.on_disk(Path(path).expanduser())
 
-            return self.folder_with(values)
+            return self.on_disk(self.folder_with(values))
 
         for level_only in (False, True):
             there = [candidate for candidate in candidates if folder(candidate, level_only).is_dir()]
@@ -833,6 +916,7 @@ class MgitConfig:
         self.included = included or []  # The files `include` names, and whether each was there (a missing one is skipped)
         self.hosts = {host.name: host for host in hosts}
         self.rules = rules
+        self._remote_urls: dict[tuple[Path, str], str | None] = {}  # By checkout and remote, see `remote_url()`
         claimed = {tuple(alias) for host in hosts for alias in host.aliases}
         for name, aliases in BUILTIN_ALIASES.items():  # Added to the config's, which wins for a prefix it claims
             builtin = [segments for segments in map(link_segments, aliases) if tuple(segments) not in claimed]
@@ -926,11 +1010,22 @@ class MgitConfig:
 
         raise CulpritError(f"No rule in {short_path(self.path)} matches ", "/".join(segments))
 
+    def remote_url(self, path: Path, remote: str = "origin") -> str | None:
+        """The fetch URL of the checkout at `path`, `None` without that remote. Read once per run: finding a checkout, judging
+        it, then showing it all ask. What changes it (`OriginRepair`) reads it back from git.
+        """
+        key = path, remote
+        if key not in self._remote_urls:
+            run = Git(path).run("remote", "get-url", remote)
+            self._remote_urls[key] = run.output if run.ok else None
+
+        return self._remote_urls[key]
+
     def checkout_repo(self, path: Path, remote: str = "origin") -> Repo | None:
         """The repo the checkout at `path` is of, per its `origin` (or another `remote`), if it has a valid one"""
-        run = Git(path).run("remote", "get-url", remote)
+        url = self.remote_url(path, remote)
         with contextlib.suppress(MgitError):
-            return self.origin_repo(run.output) if run.ok else None
+            return None if url is None else self.origin_repo(url)
 
         return None
 
@@ -956,6 +1051,16 @@ class MgitConfig:
     def covering(self, folder: Path) -> list[CloneRule]:
         """The rules placing checkouts somewhere under `folder`"""
         return [rule for rule in self.rules if rule.covers(folder)]
+
+    def on_disk(self, path: Path) -> Path:
+        """`path`, given by the user, spelled as on disk if it's in a rule's folder: macOS opens `~/SRC/Foo` for `~/src/foo`"""
+        for root in dict.fromkeys(rule.root for rule in self.rules):
+            above = Path(*path.parts[: len(root.parts)])
+            if str(above).casefold() == str(root).casefold() and above.exists() and root.exists() and above.samefile(root):
+                rule = next(rule for rule in self.rules if rule.root == root)
+                return rule.on_disk(root.joinpath(*path.parts[len(root.parts) :]))
+
+        return path
 
     def layout_checkouts(self, folder: Path) -> list[Path]:
         """The checkouts in `folder` along the levels of the rules' folders under it (none when no rule places checkouts

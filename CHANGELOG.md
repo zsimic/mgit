@@ -8,6 +8,28 @@
     - `mgit clone repair` is now `mgit upkeep fix-origin`
     - `mgit tune` is now `mgit upkeep speed-up`
 - `mgit clone` only clones: no more `mgit clone get`
+- `mgit clone --print-folder` is now `--cd-to=checkout` or `--cd-to=any`: update your `ccd` shell
+  function
+- `mgit clone` and `mgit info` find a checkout by part of its name (`ccd pickl` goes to `pickley`), or
+  else by part of the name of a folder above it. With any local match, they ask no remote.
+- A short name is only taken for a repo when all the hosts that could have it answered: `mgit clone` and
+  `mgit info` stop if one can't be reached. They ask for words of 4 to 29 characters only.
+- `mgit clone --cd-to=checkout` never gives a folder of checkouts, but the one checkout in it.
+  `--cd-to=any` gives the best match, a checkout or a folder of them.
+- `mgit clone` and `--cd-to` always go where your rules place a repo: they warn about a misplaced
+  checkout of it, and clone it in its place
+- `mgit status --short` and `mgit fetch --short`: one line for a checkout, without its files
+- Fixed short names with a dot (`mgit info my.site`), and `owner/name` of repos that a more specific
+  rule places elsewhere: they were not found
+- `owner/name` only means the repo of the rule for that very owner, if there is one, not of the same
+  name on other hosts
+- Case is ignored, as forges do: `nixos/nix` finds `~/src/NixOS/nix`, on Linux too, and a link to
+  `Me/tool` follows the rule for `me`. A new clone keeps the case it's given in.
+- Fixed a checkout called misplaced, and safe to re-clone, when named in another case on macOS
+- Fixed `owner/name` standing for another repo, when a checkout of that one was in its folder
+- Fixed `mgit clone me/tool.git` and `...tool.git@v1` links cloning into a folder called `tool.git`
+- `mgit clone -n` doesn't use the network anymore: it shows what your rules say, `mgit info` asks the
+  hosts
 - Removed `mgit branches --legend`: use `mgit legend`
 - `mgit --help` shows commands by category too
 - Help tells apart what commands take: `CHECKOUT`, `WORKSPACE`, `FOLDER` (either one) or `REPO`

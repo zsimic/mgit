@@ -41,7 +41,7 @@ isn't an owner and a name to mgit but [a folder](../clone.md#short-names): with 
 `git.example.com/acme/web-kit`, and only the network can tell. Tools that list repos can all give
 links. Accepting `owner/name` later would break nothing, the other way around would.
 
-So a line goes to `link_segments()` then `MgitConfig.place()`, not through `resolve()`, which also
+So a line goes to `link_segments()` then `MgitConfig.place()`, not through `Cloner.find()`, which also
 takes short names and folders.
 
 ## All clear, or nothing cloned
@@ -72,7 +72,7 @@ one host at once is what a forge throttles first. Past this point a failure is a
   clone uses them. Seen in a test (1 of 75 clones: `cannot change to '.../src/pal'`). Here all the
   parents are created first, those left empty removed once, at the end.
 - **`GitPrompted` must be a failed row**, not stop them all as it stops a workspace: with no
-  credential helper, GitHub asks for a login for any repo that's private, or not there. `answers()`
+  credential helper, GitHub asks for a login for any repo that's private, or not there. `is_there()`
   already catches it.
 - **Ctrl-C** stops the clones running (`Git.interrupt_all()`, see
   [running git](../running-git.md#ctrl-c)) and starts no other. What got cloned is still listed.
@@ -84,16 +84,17 @@ one host at once is what a forge throttles first. Past this point a failure is a
 - At the end, the table sorted by folder, then git's whole message for each failure, then the totals.
   The exit code is non-zero when any row failed.
 - `-n`: the same checks, then every row says `would be cloned`.
-- `--print-folder`: each folder cloned or already there, absolute, one per line, once each, in input
-  order: `... | mgit clone --print-folder - | while read -r folder; do ...; done`, to run something in
-  each. Failures go to stderr.
+- `--print-folders`, a new flag (`--cd-to` gives the one folder to go to, and is refused with `-`):
+  each folder cloned or already there, absolute, one per line, once each, in input order:
+  `... | mgit clone --print-folders - | while read -r folder; do ...; done`, to run something in each.
+  Failures go to stderr.
 
 One link as an argument keeps today's output exactly.
 
 ## Tests
 
 The fake ssh of `tests/test_clone.py` (`local_ssh()`). One run with links on stdin, two of them to the
-same repo, one failing next to one that works in the same new parent folder, one asking for
-credentials (`auth_url`): the others still cloned. One with every kind of refused line, all reported,
-nothing cloned. `-` refused from a terminal, `-n`, `--print-folder` keeping the order, `mgit clone <url>
-<folder>` still an error.
+same repo, one failing next to one that works in the same new parent folder, one asking for credentials
+(`auth_url`): the others still cloned. One with every kind of refused line, all reported, nothing
+cloned. `-` refused from a terminal, `-n`, `--print-folders` keeping the order,
+`mgit clone <url> <folder>` still an error.

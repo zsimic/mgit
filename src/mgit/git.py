@@ -36,10 +36,11 @@ class MgitError(Exception):
 
 
 class CulpritError(MgitError):
-    """One thing is at fault, a folder most often: `render.problem()` shows only that in red, not the words around it"""
+    """One thing is at fault, a folder or what was typed: `render.problem()` shows only that in red, not the words around it"""
 
     def __init__(self, before: str, culprit: Path | str, after: str = ""):
         self.before = before
+        self.is_folder = isinstance(culprit, Path)
         self.culprit = short_path(culprit) if isinstance(culprit, Path) else culprit
         self.after = after
         super().__init__(f"{before}{self.culprit}{after}")
@@ -57,6 +58,7 @@ class GitPrompted(MgitError):
     """git wanted to ask something: never expected (docs/running-git.md), the whole command stops, even in a workspace"""
 
     def __init__(self, run: GitRun, path: Path):
+        self.run = run
         command = f"git -C {short_path(path)} {run.command}"
         super().__init__(f"oops! git is asking questions, check with git directly:\n  {command}\n{run.detail}")
 

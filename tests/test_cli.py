@@ -72,8 +72,8 @@ def test_commands(cli):
     cli.run("commands")
     assert cli.succeeded
     recap = " ".join(cli.logged.stdout.split())  # However it's aligned and wrapped
-    assert "s [status] [FOLDER]" in recap  # A checkout or a workspace
-    assert "c clone REPO [-n/--dry-run --print-folder]" in recap
+    assert "s [status] [FOLDER] [--short]" in recap  # A checkout or a workspace
+    assert "c clone REPO [-n/--dry-run --cd-to checkout|any]" in recap
     assert " upkeep fix-origin [FOLDER] [-n/--dry-run]" in recap  # Groups expanded
     assert "r h report health [CHECKOUT] [--since WHEN --offline --trend --json]" in recap
     assert "overview [WORKSPACE|--all]" in recap  # No short name
@@ -91,7 +91,7 @@ def test_commands(cli):
     lines = stdout_lines(cli)
     assert lines[0].startswith("global flags: [-h/--help -v/--verbose ")
     index = lines.index("     Fetch remotes, then show status.")  # Under the command's name
-    assert lines[index - 1] == "f    fetch                [FOLDER]"
+    assert lines[index - 1] == "f    fetch                [FOLDER] [--short]"
 
 
 def test_help_color(cli, monkeypatch):
@@ -427,6 +427,14 @@ def test_fetch(cli, git, auth_url):
     assert stdout_lines(cli)[:2] == ["main ↓3", "fetch failed: 'missing.git' does not appear to be a git repository"]
     assert "fatal: 'missing.git' does not appear to be a git repository" in stdout_lines(cli)
     assert "Please make sure you have the correct access rights" in stdout_lines(cli)
+
+    Path("repo/new.txt").touch()
+    cli.run("f --short repo")  # One line, for a checkout too
+    assert cli.failed
+    assert stdout_lines(cli) == ["main ↓3  ?1  fetch failed: 'missing.git' does not appear to be a git repository"]
+    cli.run("status --short repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main ↓3  ?1"]
 
     cli.run("f .")
     assert cli.failed
