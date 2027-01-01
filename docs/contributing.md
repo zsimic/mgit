@@ -24,13 +24,14 @@ the Git setup of the test itself, in `src/mgit/`, what mgit runs or a timeout.
 ## Before you open a PR
 
 Run `tox` for tests, coverage and linters. `tox list` shows additional environments too.
-See `tox.ini` for commands and `.tox/test-reports/htmlcov/index.html` for local coverage.
+See `tox.ini` for commands and `htmlcov/index.html` for local coverage.
 
 - `tox -e all-linters` skips tests. Add mandatory linters there and reflect new required
   environments in CI. `basedpyright` runs separately as a second opinion.
 - `tox -e reformat` applies Ruff and rumdl fixes. Markdown wraps at 104 characters outside
   tables and code. Defaults change over time, so check new warnings before disabling rules.
 - `tox -e guide` builds the [guide](../guide/index.md) strictly. Append `-- serve` to preview.
+  It's published with each release, the changelog too: `CHANGELOG.md` is a symlink to its page there.
 - `tox -e links -- --offline` checks local links, including README links to the built guide.
   Drop `-- --offline` to check external sites too, especially before releases.
 

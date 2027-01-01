@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import version
+from importlib.resources import files
 from pathlib import Path
 from typing import NoReturn, TYPE_CHECKING
 
@@ -23,7 +24,20 @@ from mgit.config import ConfigFile, MgitConfig
 from mgit.git import CulpritError, Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
 from mgit.ignored import Ignored
-from mgit.model import Checkout, find_target, GroomPlan, Overview, plural, Report, Tally, target_folder, TuneCall, TunePlan, Workspace
+from mgit.model import (
+    Checkout,
+    find_target,
+    GroomPreview,
+    GroomRun,
+    Overview,
+    plural,
+    Report,
+    Tally,
+    target_folder,
+    TuneCall,
+    TunePlan,
+    Workspace,
+)
 from mgit.people import Bots, Contributors, iso_date, Periods, Since
 from mgit.repo_arg import clipped, Link, RepoArg
 
@@ -44,6 +58,9 @@ def command_name_from_class(cls: type) -> str:
 
 def user_path(value: str) -> Path:
     """`value` from the command line, `~` expanded on the string: `./~jzhan` stays a folder (pathlib would drop `./`)"""
+    if not value:  # `mgit groom "$dir"` without a `$dir`: for pathlib, that's the current folder
+        raise argparse.ArgumentTypeError("it's empty")
+
     return Path(os.path.expanduser(value))
 
 
@@ -322,14 +339,30 @@ class LegendCommand(CliCommand):
 
 
 class GroomCommand(FolderTargetCommand):
-    """Fetch, then delete every merged branch, local and remote."""
+    """Fetch, then delete every merged branch, local and remote. Doesn't ask first."""
 
     short_name = "g"
     doing = "grooming"
     workers = 8  # Deletes remote branches with `git push`: over ssh, sshd drops connections past 10 being set up at once
 
+    def __init__(self, folder: Path | None, dry_run: bool):
+        super().__init__(folder)
+        self.dry_run = dry_run
+        if dry_run:
+            self.doing = FetchCommand.doing
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser):
+        super().add_arguments(parser)
+        parser.add_argument("-n", "--dry-run", action="store_true", help="Only fetch, then show what would be deleted.")
+
+    @classmethod
+    def from_namespace(cls, namespace: argparse.Namespace) -> GroomCommand:
+        return cls(namespace.folder, namespace.dry_run)
+
     def act(self, checkout: Checkout, report: Report):
-        GroomPlan(checkout).run(report)
+        plan = GroomPreview(checkout) if self.dry_run else GroomRun(checkout)
+        plan.run(report)
 
 
 class InfoCommand(CliCommand):
@@ -965,7 +998,7 @@ class CommandsCommand(CliCommand):
                         self.add_to(recap, subcommand, group=command)
 
                 else:
-                    self.add_to(recap, command, command is StatusCommand)  # See `normalized_cli_args()`
+                    self.add_to(recap, command, command is StatusCommand)  # See `EarlyArguments`
 
         console.print(recap.parts())
         return True
@@ -984,6 +1017,23 @@ class CommandsCommand(CliCommand):
         recap.add(name, shortest, parser, command.summary(), default)
 
 
+class GuideCommand(CliCommand):
+    """For coding agents: what to know before using mgit."""
+
+    @classmethod
+    def add_arguments(cls, _parser: argparse.ArgumentParser, /):
+        """No arguments."""
+
+    @classmethod
+    def from_namespace(cls, _namespace: argparse.Namespace) -> GuideCommand:
+        return cls()
+
+    def run(self, console: Console) -> bool:
+        text = files("mgit").joinpath("guide.md").read_text(encoding="utf-8")
+        console.print(Text(text), end="")  # The markdown as it is, in a terminal too
+        return True
+
+
 @dataclass(frozen=True)
 class CommandCategory:
     """Commands one uses for the same purpose, the most used first"""
@@ -1000,11 +1050,11 @@ COMMAND_CATEGORIES = (  # In the order `mgit --help` and `mgit commands` show th
     CommandCategory("Find and organize repos", (CloneCommand, InfoCommand, OverviewCommand)),
     CommandCategory("Insights", (ReportCommand,)),
     CommandCategory("Occasional upkeep", (UpkeepCommand,)),
-    CommandCategory("About mgit", (ConfigCommand, LegendCommand, CommandsCommand)),
+    CommandCategory("About mgit", (ConfigCommand, LegendCommand, CommandsCommand, GuideCommand)),
 )
 COMMANDS = tuple(command for category in COMMAND_CATEGORIES for command in category.commands)
 # Two commands with the same name or alias: argparse refuses it, on every run
-COMMAND_BY_TOKEN = {token: command for command in COMMANDS for token in (command.command_name(), command.short_name) if token}
+COMMAND_TOKENS = {token for command in COMMANDS for token in (command.command_name(), command.short_name) if token}
 
 
 class CommandHelpFormatter(argparse.HelpFormatter):
@@ -1077,6 +1127,7 @@ def add_command_parser(
     parser = subparsers.add_parser(
         command.command_name(),
         aliases=aliases,
+        allow_abbrev=False,
         description=command.description(),
         formatter_class=CommandHelpFormatter,
         help=command.summary(),
@@ -1092,57 +1143,7 @@ def add_command_parser(
 
     parser._action_groups[0].title = "Arguments"
     command.add_arguments(parser)
-    parser.set_defaults(command_type=command)
-
-
-def split_global_args(args: list[str]) -> tuple[list[str], list[str]]:
-    global_args = []
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg in {"--help", "-v", "-vv", "--verbose", "--version", "--no-color"}:
-            global_args.append(arg)
-            i += 1
-            continue
-
-        if arg == "--color":
-            global_args.append(arg)
-            i += 1
-            if i < len(args):
-                global_args.append(args[i])
-                i += 1
-            continue
-
-        if arg.startswith("--color="):
-            global_args.append(arg)
-            i += 1
-            continue
-
-        if arg.startswith("-"):
-            global_args.append(arg)
-            i += 1
-
-        break
-
-    return global_args, args[i:]
-
-
-def normalized_cli_args(args: list[str]) -> list[str]:
-    global_args, command_args = split_global_args(args)
-    if global_args and global_args[-1] == "--color":
-        return global_args
-
-    if command_args:
-        command = COMMAND_BY_TOKEN.get(command_args[0])
-        if command:
-            command_args[0] = command.command_name()
-        else:
-            command_args.insert(0, StatusCommand.command_name())
-
-    else:
-        command_args.append(StatusCommand.command_name())
-
-    return global_args + command_args
+    parser.set_defaults(command_type=command, command_parser=parser)
 
 
 def setup_logging(verbose: bool, color: bool | None = None):
@@ -1172,15 +1173,42 @@ def forced_color(choice: str) -> bool | None:
     return None if choice == "auto" else choice == "always"
 
 
-def early_color(args: list[str]) -> bool | None:
-    """The color `args` ask for, wherever they do, before they're parsed for good (that tells what's wrong with them)"""
-    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
-    add_global_arguments(parser, with_defaults=True)
-    try:
-        return forced_color(parser.parse_known_args(args)[0].color)
+class EarlyArguments:
+    """What `args` say wherever the command is in them, before they're parsed for good (that tells what's wrong with them)"""
 
-    except argparse.ArgumentError:
-        return None
+    def __init__(self, args: list[str]):
+        self.args = args
+        self.color: bool | None = None
+        self.about_mgit = False  # `--help` or `--version`, of `mgit` itself when there's no `word`
+        self.word: str | None = None  # The first that isn't an option, nor the value of a global one: a command, or a folder
+        self.is_misplaced = False  # An option that isn't a global one comes before `word`: `mgit --json report health`
+        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+        add_global_arguments(parser, with_defaults=True)
+        parser.add_argument("-h", "--help", "--version", action="store_true", dest="about_mgit")
+        try:
+            namespace, others = parser.parse_known_args(args)
+
+        except argparse.ArgumentError:
+            self.about_mgit = True  # `mgit` itself has these options too, and will say what's wrong
+            return
+
+        self.color = forced_color(namespace.color)
+        self.about_mgit = namespace.about_mgit
+        self.word = next((arg for arg in others if not arg.startswith("-")), None)
+        self.is_misplaced = self.word is not None and others[0] not in (self.word, "--")
+
+    @property
+    def unknown_word(self) -> str | None:
+        """`word`, when it's neither a command nor a folder. With a `/`, it's meant as a folder, there or not."""
+        word = self.word
+        return word if word and word not in COMMAND_TOKENS and "/" not in word and not user_path(word).exists() else None
+
+    def with_command(self) -> list[str]:
+        """`args`, with the `status` that can be left out: for `mgit`, `mgit --short`, or `mgit <folder>`"""
+        if self.word in COMMAND_TOKENS or (self.word is None and self.about_mgit):
+            return self.args
+
+        return [StatusCommand.command_name(), *self.args]
 
 
 @contextmanager
@@ -1215,6 +1243,7 @@ def main_parser() -> argparse.ArgumentParser:
     parser = ArgumentParser(
         prog="mgit",
         usage="mgit [GLOBAL_OPTIONS] [COMMAND] [ARGS...]",
+        allow_abbrev=False,  # `--dry` in a script would break with the next option that starts the same
         description="Inspect and update git checkouts.",
         formatter_class=MainHelpFormatter,
     )
@@ -1232,9 +1261,14 @@ def main():
     for command_type in COMMANDS:
         add_command_parser(subparsers, command_type, global_options)
 
-    args = normalized_cli_args(sys.argv[1:])
-    with argparse_color(early_color(args)):
-        namespace = parser.parse_args(args)
+    early = EarlyArguments(sys.argv[1:])
+    with argparse_color(early.color):
+        if unknown := early.unknown_word:
+            parser.error(f"no such command `{clipped(unknown)}`, nor a folder with that name")
+
+        namespace, unknown_args = parser.parse_known_args(early.with_command())
+        if unknown_args:  # With the usage of the command, unless that shows the very option as a valid one
+            (parser if early.is_misplaced else namespace.command_parser).error(f"unrecognized arguments: {' '.join(unknown_args)}")
 
     color = forced_color(namespace.color)
     setup_logging(namespace.verbose > 1, color)

@@ -46,3 +46,46 @@ the host tells them apart. `Link` could know that:
   (`tree`, `blob`...). `issues` isn't one of them, `/issues/3` stays a guess.
 - **Other hosts**: as now, unless the config says which kind they are (a GitHub Enterprise, one's own
   GitLab). To decide: a setting in `[hosts]`.
+
+## Clean up what's left behind on `origin`
+
+`mgit groom` starts from local branches, and deletes the upstream of those that go. A merged branch
+without a local one stays on `origin`: it was deleted locally by other means, or it's from somebody
+else. These pile up, unless GitHub is told to delete a branch once it's merged.
+
+- An option such as `mgit groom --remote`, never the default: these can be other people's branches.
+- Same evidence as for local ones, and deleted with the same lease, see [safety](./safety.md).
+- To decide: what must stay, although all of its work is on the default branch? A long-lived branch
+  (`develop`, `release/1.x`), or a new one without any commit yet.
+- To decide: all of them, or only those whose last commit is mine?
+
+## Fewer traps in `mgit guide`
+
+`mgit guide` has to warn about each of these. Once one is done, remove its warning from
+`src/mgit/guide.md`, and update the [guide](../guide/commands.md).
+
+### Take links in more commands
+
+Only `clone` and `info` do. The others take a link for a folder:
+`mgit pull https://github.com/psf/black` says that `.../https:/github.com/psf/black` does not exist. For
+a repo that's cloned, `mgit <link>`, `mgit pull <link>` or `mgit report health <link>` could go to its
+checkout.
+
+- Go through all commands, and pick which ones: those that work on one checkout, not `overview` for
+  example. `mgit commands` and `--help` must then tell them apart: `FOLDER` and `CHECKOUT` don't say it.
+- `add_folder_argument()` makes it a `Path` right away, which turns `https://` into `https:/`: look for
+  a link before that.
+- Without a scheme, `my.projects/api` is a link for `Link.looks_like()`, and can be a folder too. Only
+  take `https://...` and `git@...`, or let an existing folder win.
+- To decide: what if the repo isn't cloned? An error that says to run `mgit clone <link>`, or clone it.
+
+### Fetch in `mgit clone` when the repo is already there
+
+It says `already cloned`, however old the last fetch is.
+
+- Only when that's old: `Snapshot.is_fresh` tells, as for `mgit report health`. `ccd` to a checkout is
+  instant today, and would otherwise wait for the network each time.
+- Offline, or if the fetch fails: a warning, `--print` must still give the folder. No fetch with `-n`.
+- To decide: is a fetch enough? The files stay as they were, so whoever reads the code still reads the
+  old one. `Checkout.safe_pull()` would update them, and refuses when there's local work.
+- To decide: the same for each repo of a list (`mgit clone -`)?

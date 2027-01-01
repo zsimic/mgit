@@ -38,7 +38,7 @@ Clean up `docs` and `website` with `mgit groom` (`mgit g`).
 - `website` was already on `main`. mgit pulled it, then deleted `old-nav`, which was only left locally.
 
 Both are now on an up-to-date `main`. `groom` cleans up without prompting, so
-[see how it decides](groom.md) before your first run.
+[preview with `mgit groom -n`](groom.md) before your first run.
 
 Plain `mgit` uses local Git data and leaves your branches and working files alone.
 With [uv](https://docs.astral.sh/uv/), try it inside a repo.

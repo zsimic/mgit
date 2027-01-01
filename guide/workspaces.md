@@ -47,8 +47,9 @@ ha/matterjs-server        <span class="default">main</span>
 
 ## Update a folder
 
-`fetch`, `pull`, `groom` and `upkeep` work across a folder. Check the scope with plain `mgit` first,
-especially before [cleaning up branches](groom.md). `mgit main` takes a single checkout.
+`fetch`, `pull`, `groom` and `upkeep` work across a folder. Check the scope with plain `mgit` first, and
+preview with `mgit groom -n` before [cleaning up branches](groom.md). `mgit main` takes a single
+checkout.
 
 Most errors affect only one checkout. If Git tries to prompt for credentials, mgit can stop
 the whole run. Changes already made remain in place.

@@ -1,6 +1,7 @@
 # What `pull` and `groom` guarantee
 
-Start at `Snapshot.pull_blocker` and `GroomPlan` in `src/mgit/model.py`.
+Start at `Snapshot.pull_blocker` and `GroomPlan` in `src/mgit/model.py`. `GroomPlan` decides what to do
+and in which order, `GroomRun` does it, and `GroomPreview` (`--dry-run`) only says it.
 See `test_pull_refusals` in `tests/test_cli.py` and the histories in `tests/test_groom.py`.
 
 ## Pull
@@ -34,12 +35,23 @@ After a successful `git fetch --all --prune`, `Branch.cleanup` checks local bran
 
 - If the current branch qualifies but has pending changes, keep it, report a problem and
   continue with other candidates. A detached HEAD or unrelated branch needn't move.
+- Same for a branch in use: checked out in another worktree, or being rebased or bisected in any of
+  them (HEAD is detached then, and `git worktree list` doesn't name the branch). Git would refuse the
+  local deletion, with the upstream already gone. See `Snapshot.used_branches`.
 - To delete the current branch, first switch to the default and pull it. Failure of either
   stops all deletions in that checkout. A successful switch stays in effect even if pull fails.
   If already on the default, a pull is optional and ordinary pull errors don't block deletion.
 - Delete the tracked upstream first, using `--force-with-lease` with its observed oid. A
   refusal keeps the local branch. The race test advances the upstream between fetch and push.
 - Then use `git branch -D`. Git's `-d` tests against HEAD or the upstream, which can differ
-  from the base. The local deletion has no equivalent lease. If it fails (for example in
-  another worktree), the upstream can already be gone. `DeletedBranch` records each outcome.
-  There's no rollback across branches or checkouts.
+  from the base. The local deletion has no equivalent lease. If it still fails, the upstream can
+  already be gone. `DeletedBranch` records each outcome. There's no rollback across branches or
+  checkouts.
+
+## What a dry run can tell
+
+- It fetches, as the real run does, however fresh the last fetch is. Otherwise, the real run could
+  delete other branches than those shown. Nothing else changes: no branch, no file, nothing on `origin`.
+- It foretells what would stop the real run: pending changes, a default branch that can't be pulled, a
+  branch in use. Each is a problem there too, with the same exit code.
+- It can't foretell what only Git or the remote decides: a protected branch, or a push in between.

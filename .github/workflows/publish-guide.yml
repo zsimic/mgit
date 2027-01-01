@@ -1,0 +1,37 @@
+name: Publish guide
+
+# Publishes the user guide to https://zsimic.github.io/mgit/ (repo Settings > Pages > Source: GitHub Actions)
+# Called by `release.yml`, so that it describes the released version. `tests.yml` checks that it builds.
+# Run it by hand for a fix that can't wait: it publishes the guide as it is on the branch or tag it's run on.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false  # Let a publish in progress finish
+
+jobs:
+  publish:
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages  # Its settings say which branches and tags can publish
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    env:
+      UV_PYTHON: "3.15"
+
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v10.4.2
+    - run: uvx --with tox-uv tox -e guide
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: .tox/guide-site
+    - id: deployment
+      uses: actions/deploy-pages@v5

@@ -17,7 +17,7 @@ the checkout you're in, or the current folder outside a checkout.
 | --- | --- | --- |
 | `mgit` or `mgit status` | `s` | Show [local status](status.md). `--short`: one line, no files |
 | `mgit fetch` | `f` | Fetch all remotes with pruning, then show status. Also takes `--short` |
-| `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin` |
+| `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin`. Preview with `-n` |
 | `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
 | `mgit pending` | | List edits, stashes and unpushed commits |
 | `mgit pull` | `p` | [Fast-forward](groom.md#pull-fetch-main) the current branch when safe. Show commits pulled per checkout |
@@ -65,6 +65,21 @@ with rules covering the folder. `speed-up` works on any checkout or folder of th
 | `mgit config` | | Show your [config](config.md) and any errors |
 | `mgit legend` | `l` | Explain status symbols and colors |
 | `mgit commands` | | Recap all commands with their options, `--long` adds what each one does |
+| `mgit guide` | | Tell [coding agents](#coding-agents) what to know before using mgit |
+
+### Coding agents
+
+`mgit guide` prints a page for coding agents, with what `--help` doesn't tell them: how to find or clone
+a repo where you want it, what to do when `mgit pull` refuses, and which commands change something.
+
+For yours to use mgit without being told each time, do one of these:
+
+- Add a line to its instructions, such as `~/.claude/CLAUDE.md` for Claude Code: "To get the code of
+    another repo, use mgit. Run `mgit guide` first."
+- Copy the
+    [mgit skill](https://github.com/zsimic/mgit/blob/main/src/mgit/.agents/skills/mgit/SKILL.md) to a
+    folder where it looks for skills, such as `~/.claude/skills/mgit/`. It only says when to use mgit,
+    and to run `mgit guide`: you won't have to update it.
 
 ## Common options
 

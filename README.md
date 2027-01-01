@@ -52,8 +52,9 @@ Run `mgit legend` to [decode the symbols](https://zsimic.github.io/mgit/status/)
 
 ## Clean up merged branches
 
-Inspect a checkout with `mgit branches` first. A `†` means Git history suggests the work landed on
-the default branch. mgit can recognize squash merges and rebases too.
+Preview with `mgit groom -n` first: it fetches, then shows which branches would go. A `†` means Git
+history suggests the work landed on the default branch. mgit can recognize squash merges and rebases
+too.
 
 **`mgit groom` cleans up merged branches without prompting, locally and on `origin`.** It deletes a
 branch only when it finds all of its work on the default branch. It fetches first, so the list can
@@ -68,6 +69,7 @@ change. Read [how cleanup works](https://zsimic.github.io/mgit/groom/) before ru
 | [Check activity, license and releases](https://zsimic.github.io/mgit/health/) | `mgit report health` (may fetch and query GitHub) |
 | [See who wrote the commits](https://zsimic.github.io/mgit/contributors/) | `mgit report contributors` |
 | [Find which rule hides a file](https://zsimic.github.io/mgit/ignored/) | `mgit report ignored` |
+| [Have a coding agent use it](https://zsimic.github.io/mgit/commands/#coding-agents) | `mgit guide` |
 
 [Get started](https://zsimic.github.io/mgit/start/) ·
 [All commands and shortcuts](https://zsimic.github.io/mgit/commands/) ·

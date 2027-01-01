@@ -1,18 +1,21 @@
 # Various
 *~
-\#*#
-.\#*
-.*cache
-.DS_Store*
-*.lock
-.*version
+.DS_Store
 .idea/
+.*version
 
-# Build artifacts
+# No lock file here, but `uv` writes this one anyway
+uv.lock
+
+# What tools leave behind
+.*cache/
+.coverage*
+.tox/
 __pycache__/
 *.py[cod]
-*.egg*
-.tox/
-.venv*/
+*.egg-info/
 build/
 dist/
+htmlcov/
+# No `/` at the end: `tox` can make it a file, that points to one of its environments
+.venv*

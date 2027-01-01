@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "setuptools-scm"]  # setuptools 77+ for SPDX `license` below
+requires = ["setuptools", "setuptools-scm"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools_scm]
@@ -39,15 +39,21 @@ mgit = "mgit.cli:main"
 [project.urls]
 Documentation = "https://zsimic.github.io/mgit/"
 Source = "https://github.com/zsimic/mgit"
-Changelog = "https://github.com/zsimic/mgit/blob/main/CHANGELOG.md"
+Changelog = "https://zsimic.github.io/mgit/changelog/"
 
 [dependency-groups]
-test = [
+dev = [
+    "lychee-bin",
+    "mypy",
+    "pyrefly",
+    "pyright",
     "pytest-cov",
     "pytest-xdist",
-]
-dev = [
-    { include-group = "test" },
+    "ruff",
+    "rumdl",
+    "ty",
+    "zensical",
+    "zuban",
 ]
 
 [tool.mypy]  # also read by zuban
@@ -75,7 +81,6 @@ include = ["tests/**"]
 rules = { redundant-condition = "ignore" }
 
 [tool.rumdl]
-cache-dir = ".tox/.rumdl_cache"
 disable = [
     "MD014", # `$` before a command, with no output shown
 ]
@@ -85,6 +90,7 @@ extend-enable = [  # Off by default
     "MD080", # two headings with the same anchor
     "MD083", # garbled characters (encoding)
     "MD084", # invisible character next to a space
+    "MD088", # curly quotes: they break grep, and commands that get pasted
 ]
 
 [tool.rumdl.per-file-ignores]
@@ -97,6 +103,8 @@ indent = 4  # What the guide's renderer needs, 2 would show a flat list
 line-length = 104
 tables = false
 code-blocks = false
+frontmatter = true
+stern = true  # No tolerance for a last word that sticks out
 reflow = true  # `rumdl fmt` wraps what's too long
 reflow-break-code-spans = false  # Keep `mgit some command` on one line, for grep
 
@@ -105,6 +113,9 @@ allowed-elements = ["b", "code", "div", "p", "pre", "span"]
 
 [tool.rumdl.MD061]
 terms = ["style="]  # Colors and such go in `guide/assets/extra.css`
+
+[tool.rumdl.MD057]
+absolute-links = "warn"  # Links are relative
 
 [tool.lychee]
 include_fragments = "anchor-only"
@@ -116,7 +127,6 @@ timeout = 15
 no_progress = true
 
 [tool.ruff]
-cache-dir = ".tox/.ruff_cache"
 line-length = 140
 
 [tool.ruff.lint]
@@ -156,6 +166,3 @@ order-by-type = false
 
 [tool.ruff.lint.mccabe]
 max-complexity = 19
-
-[tool.ruff.lint.pydocstyle]
-convention = "numpy"

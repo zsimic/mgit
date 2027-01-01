@@ -22,7 +22,7 @@ language) and hand-maintained facts, like who backs a project.
   has an unknown start date, and unknown releases if it has no such tags.
 - `License` inspects root files on the base because a fetch leaves the working tree alone.
   Matching near the start avoids picking up license names from prose about other components.
-  It can't distinguish “only” from “or later”. In a 44-repo trial it recognized 40, with
+  It can't distinguish "only" from "or later". In a 44-repo trial it recognized 40, with
   two unknown and two missing.
 
 ## Forge API

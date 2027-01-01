@@ -9,7 +9,7 @@ zero.
 
 - `ls-files --others --ignored --directory` counts entire ignored directories once. On one
   checkout this took 0.02 s versus 7 s for `status --ignored`. Separate index reads find
-  tracked paths and the subset that matches ignore rules. The “committed” label includes
+  tracked paths and the subset that matches ignore rules. The "committed" label includes
   newly staged files.
 - Batch `check-ignore -v --no-index` so tracked files get rules too. Keep NUL delimiters and
   [lossless paths](./running-git.md#decoding). Filter paths behind symlinks first. One such
@@ -20,6 +20,9 @@ zero.
 
 ## Keep hints quiet
 
+Hints are a convenience: a heads-up on the most egregious `.gitignore` issues. They aren't a security
+scanner, nor exhaustive, and don't advise what to ignore by language or IDE.
+
 Compare `mgit r i <folder>` before and after any change on many real repos. Use
 `tests/test_ignored.py` to preserve cases the comparison turns up.
 
@@ -29,7 +32,7 @@ Compare `mgit r i <folder>` before and after any change on many real repos. Use
 - Test, benchmark, example, documentation and dependency trees often carry fixtures. Keep
   Gradle's camel-case test names distinct from `latest`. A root rule can still flag tracked
   test files, while rules inside fixture directories are usually intentional.
-- Personal files and self-ignoring folders don't need the “only for you” hint. `Tooling`
+- Personal files and self-ignoring folders don't need the "only for you" hint. `Tooling`
   uses tracked root project files and probes hypothetical files against the root `.gitignore`.
   That catches self-ignoring `.venv/` folders too. Avoid another hint for an already flagged folder.
 

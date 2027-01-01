@@ -35,3 +35,13 @@ jobs:
     - uses: astral-sh/setup-uv@v10.4.2
     - run: uvx --with tox-uv tox -e all-linters
     - run: uvx --with tox-uv tox -e links -- --offline  # Never fails for a site that's down
+
+  all-passed:  # The one check that `main` requires: its name stays the same when Python versions change
+
+    needs: [test, linters]
+    if: always()  # Skipped otherwise when one of them fails, and GitHub counts a skipped job as passed
+    runs-on: ubuntu-latest
+
+    steps:
+    - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      run: exit 1

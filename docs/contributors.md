@@ -7,7 +7,7 @@ once. `Contributors` selects a time window and resolves [identities](./who-is-wh
 Use the author for credit (a forge can be the committer) and the committer timestamp for
 chronology. Add the base's `.mailmap` via `mailmap.blob` because the working copy can be on a
 feature branch. A squash counts once. People and bots have separate share denominators.
-“Wrote half” measures commit concentration, which needn't reflect maintenance responsibilities.
+"Wrote half" measures commit concentration, which needn't reflect maintenance responsibilities.
 
 ## `--since` and `--trend`
 
