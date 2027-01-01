@@ -40,5 +40,6 @@ plain web links to several repos are taken for the same one (not clone URLs).
 - **`GitPrompted` is a failed row**, it doesn't stop the others: over https, GitHub asks for a login for
   any repo that's private, or not there.
 - **Ctrl-C** stops the clones running and starts no other. What got cloned is still listed.
+- **No `--pull`** with a list: `mgit pull <folder>` does as much, for all the checkouts in a folder.
 - 8 at a time by default (`--workers`), [as measured](./speed.md#checkouts-in-parallel). Checking the
   lines isn't concerned: it clones nothing.

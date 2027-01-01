@@ -12,10 +12,10 @@ in `COMMAND_CATEGORIES`, by what one uses them for, the most used first. `mgit c
 command accepts (one checkout only, say) isn't a category: its arguments tell. Groups own their
 subcommands. See [reports](./report.md) for an example.
 
-`FolderTargetCommand` asks `find_target()` for one checkout or a workspace. The common path
-runs `act()` before showing status. Commands with different output override `run_single()`
-and, unless `single_only`, `run_multi()`. In a workspace, read the lazy model **in the worker**.
-Leaving reads to the main thread serializes Git calls.
+`FolderTargetCommand` asks `find_target()` for one checkout or a workspace. The common path runs `act()`
+before showing status. Commands with different output override `run_single()` and, unless `single_only`,
+`run_multi()`. `RepoReportCommand` is for a [report about a project](./report.md#adding-a-report). In a
+workspace, read the lazy model **in the worker**. Leaving reads to the main thread serializes Git calls.
 
 ## Where changes belong
 
@@ -62,6 +62,13 @@ people  forge    │         │
 - **A command wins over a folder with the same name**, so a new command can have any name. `mgit status`
   is the command, even next to a folder named `status`: `mgit s status` is for that one. Leaving out
   `status` is a shortcut for plain `mgit`, and for paths such as `mgit ~/github`.
+- **Only commands about a project take a link** (`REPO`): `clone`, `info`, `report health` and
+  `report contributors`. The others are about what's local, and take a folder: `mgit status <link>`
+  would read as the state of the project, and `mgit groom <link>` as a cleanup of it on its host.
+- **A `REPO` is found by the clone rules only**, not by looking for its name among the checkouts: what a
+  command just did must be clear from how it was typed. `info` and `find-or-clone` also take a word
+  to search for, their output being where the repo is. See [names](./clone.md#names).
+- **Only `clone` and `find-or-clone` clone.** Any other command given a repo that isn't cloned says so.
 - The default branch, cleanup and clone rules look at `origin` only.
 - **What coding agents need beyond `--help` is in the package**, `mgit guide` prints it: it's always
   about the version that runs. The skill in `src/mgit/.agents/skills/` has no text of its own, since

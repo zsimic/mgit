@@ -6,12 +6,13 @@ In `src/mgit/config.py`, `ConfigFile` owns paths, TOML and includes. Read settin
 
 ## Include
 
-`MgitConfig.load()` collects the main file and its present includes before constructing rules.
-This lets a placeholder in one file serve another. Includes are relative to the main file,
-one level only. Identical declarations can recur across files. A repeated pattern within one
-file fails. [Bot patterns](./who-is-who.md#bots) accumulate.
+`MgitConfig.load()` collects the main file and its present includes before constructing rules. This lets
+a placeholder in one file serve another. Includes are relative to the main file, one level only.
+Identical declarations can recur across files. A repeated pattern within one file fails.
+[Bot patterns](./who-is-who.md#bots) accumulate.
 
-`clone`, `info`, `upkeep audit-clones`, `upkeep fix-origin` and `overview --all` require a file.
+`clone`, `info`, `upkeep audit-clones`, `upkeep fix-origin` and `overview --all` require a file, as does
+a report given a link or a short name.
 `NoConfigError` carries a suggested rule for the supplied host. `config` displays the source texts
 before full validation. Elsewhere `load_if_any()` treats an absent file as empty. A broken one normally
 fails, but `Workspace.scan()` warns and keeps direct checkouts if there are any.

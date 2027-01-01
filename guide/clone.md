@@ -23,8 +23,11 @@ Then clone from a link. Quote it so the shell leaves characters like `?` and `&`
   <span class="dim">repo</span>  github.com/psf/requests
 </code></pre>
 
-Run it again and you'll see `already cloned`. To preview the Git command before cloning, use
-`mgit clone -n <link>`.
+Run it again and you'll see `already cloned`, the repo stays as it is. With `mgit clone --pull <link>`,
+it gets updated too, as [`mgit pull`](groom.md#pull-fetch-main) does: only if nothing local is in the
+way.
+
+To preview the Git command before cloning, use `mgit clone -n <link>`.
 
 ## Which links work?
 
@@ -36,26 +39,24 @@ Run it again and you'll see `already cloned`. To preview the Git command before 
 
 ## Short names
 
-A short name describes a folder under your clone rules. With the rule above, after cloning,
-`mgit info requests` and `mgit info psf/requests` both find `~/src/psf/requests`.
+For a repo that your rules know, `owner/name` is enough. With the rule above, `mgit clone psf/requests`
+clones `https://github.com/psf/requests`.
+
+For your own repos, a [rule for one owner](config.md#keep-your-own-repos-together) lets you leave the
+owner out. With `"~/github/{name}" = "github.com/me/{name}"`, `mgit clone tool` means
+`github.com/me/tool`, in `~/github/tool`. If you have such rules for several owners, and more than one
+has a `tool`, mgit lists them. Add the owner then: `mgit clone me/tool`. Once it's cloned, `tool` means
+that one.
+
+Only your rules count, not what else you have cloned. `mgit clone requests` won't settle for
+`~/src/psf/requests`. To find that one, [search for it](#find-a-clone).
 
 A short name is never a path, even if there's such a folder where you are. For a folder, start with
 `./`, `../`, `~/` or `/`: `mgit info ./requests`, or `mgit info .` for the current one.
 
-`mgit info psf` can list the repos in `~/src/psf`. Inside a checkout covered by your rules,
-`mgit info` checks its location and `origin`.
-
-Part of a name is enough for `mgit info`: `mgit info reque` finds `~/src/psf/requests`, and
-`mgit info astral` finds the folder `~/src/astral-sh`. An exact name wins over a partial one, then a
-checkout wins over a folder of them. If several match, mgit lists the first five.
-
-`mgit clone` looks for a word the same way: `mgit clone flask` finds an existing `flask-login`. Use
-`pallets/flask` or a link to clone the other one.
-
-If there's no local match, `mgit info` and `mgit clone` ask the hosts in your rules which one has the
-repo. A single word needs a rule where only the name is missing, like `github.com/me/{name}`, and at
-least two characters. mgit stops if several hosts have the repo, or if one can't be reached. Give the
-full link then.
+If the repo isn't cloned yet, mgit asks the hosts in your rules whether they have it. It stops if
+several have a repo of that name, or if one can't be reached. Give the full link then. To get a
+repo of the same name from another host than the one in your rule, give its full link too.
 
 The repo's name must start and end with a letter or digit, without `--` in it. It can have a dot before
 that, like `.github`. For any other, give the full link, or the checkout's folder (`./my--repo`).
@@ -63,12 +64,20 @@ that, like `.github`. For any other, give the full link, or the checkout's folde
 Case doesn't matter: `nixos/nix` finds an existing `~/src/NixOS/nix`. A new clone keeps the case you
 gave, or your rule's.
 
-A [rule for one owner](config.md#keep-your-own-repos-together) settles it. With
-`"~/github/{name}" = "github.com/me/{name}"`, `me/tool` always means `github.com/me/tool`, in
-`~/github/tool`. To get a repo of the same name from another host, give its full link.
-
 `mgit clone -n` asks no host. It shows what your rules say, whether the repo exists or not. If they
 allow several repos, it lists them.
+
+## Find a clone
+
+`mgit info` also searches your clones, by any part of their name: `mgit info reque` finds
+`~/src/psf/requests`. An exact name wins over a partial one. If several match, mgit lists the first
+five.
+
+A word can match a folder of repos too: `mgit info psf` lists those in `~/src/psf`, and
+`mgit info astral` those in `~/src/astral-sh`. If nothing matches, the word is taken for a
+[short name](#short-names).
+
+Without a word, inside a clone covered by your rules, `mgit info` checks its location and `origin`.
 
 ## Clone a list
 
@@ -91,53 +100,45 @@ fatal: could not read Username for 'https://github.com': terminal prompts disabl
 - Lines must be links with their host, not short names. Blank lines and lines starting with `#` are
     skipped. Several links to the same repo are fine.
 - If a clone fails, the others go on. Run the same command again to retry: repos already there are
-    left alone.
+    left alone. To update those, run `mgit pull` on their folder.
 - `mgit clone -n -` shows where each repo would go.
 - 8 repos are cloned at once, `--workers N` changes that: fewer if a host drops connections, say.
 
-To run something in each repo, `--print=checkout` prints only their absolute paths, in the order of the
-list. Failures go to stderr.
+To run something in each repo, once they're cloned, `mgit find-or-clone` gives the absolute path of
+each.
 
 ```sh
-cat links.txt | mgit clone --print=checkout - | while read -r folder; do
-    git -C "$folder" log -1 --oneline
-done
+mgit clone - < links.txt
+while read -r link; do
+    folder=$(mgit find-or-clone "$link") && git -C "$folder" log -1 --oneline
+done < links.txt
 ```
 
 ## `cd` there in one go
 
-Add this function to your shell (`ccd`: clone and `cd`). On success, `--print` prints only
-the absolute path to go to.
-
-```zsh
-ccd() { local folder; folder=$(mgit clone --print=checkout "$@") && cd "$folder"; }
-```
-
-Then `ccd <link>` clones and enters the repo. `ccd requests` enters an existing clone,
-and so does `ccd reque`. If several match, they're listed and you stay where you are.
-
-A word can also match a folder of checkouts, like `~/src/psf`. You choose where `ccd psf` goes:
-
-- `--print=checkout`: always to a checkout. A folder only counts when no checkout matches, for the one
-    checkout in it. If it has several, they're listed.
-- `--print=any`: to the best match, as `mgit info` finds it. Here that's `~/src/psf` itself, to run
-    `mgit` on all its checkouts for example.
-
-`mgit clone` and `ccd` follow your rules. If the checkout you name is [misplaced](audit.md#verdicts),
-they warn you and clone its repo where it belongs. The misplaced one stays as it is.
-
-### See where you landed
-
-This longer version also shows which repo you're in, and its status on one line.
+Add this function to your shell (`ccd`: clone and `cd`).
 
 ```zsh
 ccd() {
     local folder
-    folder=$(mgit clone --print=checkout "$@") && cd "$folder" || return
-    mgit info
-    mgit status --short
+    folder=$(mgit find-or-clone "$@") && cd "$folder" && mgit fetch --short --if-old
 }
 ```
 
-`mgit status --short` is instant, and shows how old your last fetch is. For fresh remote information
-each time, use `mgit fetch --short` instead: `ccd` then waits for the network.
+Then `ccd <link>` takes you to the repo, and clones it first if it isn't there. It tells which of the
+two it did, then shows the status on one line.
+
+<pre class="mgit-term"><code><span class="p">$</span> ccd https://github.com/psf/requests/issues
+<span class="dim">already there</span>  <span class="pushed">https://github.com/psf/requests.git</span>
+<span class="default">main</span> <span class="pushed">↓3</span>
+</code></pre>
+
+- A word [searches your clones](#find-a-clone): `ccd requests` enters an existing one, and so does
+    `ccd reque`. If several match, they're listed and you stay where you are.
+- A word can also match a folder of checkouts: `ccd my-team` goes to `~/src/my-team`, and shows a line
+    for each checkout in it. If there's only one, you go to that checkout.
+- `--if-old` only fetches if the last fetch is over 12 hours old. You're already in the folder by
+    then, so you can stop it with Ctrl-C. To never wait for the network, use `mgit status --short`
+    instead.
+- If the checkout you name is [misplaced](audit.md#verdicts), `ccd` warns you and clones its repo
+    where your rules put it. The misplaced one stays as it is.

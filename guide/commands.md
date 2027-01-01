@@ -5,7 +5,8 @@
 
 A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of checkouts,
 `FOLDER` for either, and `REPO` for a link, a [short name](clone.md#short-names), or a path starting
-with `./`, `../`, `~/` or `/`.
+with `./`, `../`, `~/` or `/`. `mgit info` and `mgit find-or-clone` also take a `WORD`, to
+[search your clones](clone.md#find-a-clone).
 
 ## Day to day
 
@@ -15,8 +16,8 @@ the checkout you're in, or the current folder outside a checkout.
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit` or `mgit status` | `s` | Show [local status](status.md). `--short`: one line, no files |
-| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status. Also takes `--short` |
+| `mgit` or `mgit status` | `s` | Show [local status](status.md). `--short` (`-s`): one line, no files |
+| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status. Also takes `-s`. `--if-old`: only if the last fetch is over 12 hours old |
 | `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin`. Preview with `-n` |
 | `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
 | `mgit pending` | | List edits, stashes and unpushed commits |
@@ -33,19 +34,21 @@ repos, `mgit m` saves you from looking up which name each one uses.
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit clone REPO` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name, or `-` for [a list of links](clone.md#clone-a-list) |
-| `mgit info [REPO]` | `i` | Locate a repo by link, short name or path. Defaults to the current checkout |
+| `mgit clone REPO` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name, or `-` for [a list of links](clone.md#clone-a-list). `--pull`: update it if it's already there |
+| `mgit info [REPO\|WORD]` | `i` | Locate a repo by link, short name or path, or [search for it](clone.md#find-a-clone). Defaults to the current checkout |
 | `mgit overview [WORKSPACE]` or `--all` | | [Summarize work](workspaces.md#hundreds-of-checkouts) by folder |
+| `mgit find-or-clone REPO\|WORD` | | Print a repo's folder, cloned first if needed: for a [shell function](clone.md#cd-there-in-one-go) that goes there |
 
 ## Insights
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit report contributors` | `r c` | Show [commit authors](contributors.md) and their shares |
-| `mgit report health` | `r h` | Show [project activity](health.md), license and releases. May fetch and query GitHub |
+| `mgit report contributors [REPO]` | `r c` | Show [commit authors](contributors.md) and their shares |
+| `mgit report health [REPO]` | `r h` | Show [project activity](health.md), license and releases. May fetch and query GitHub |
 | `mgit report ignored [FOLDER]` | `r i` | Explain [ignore rules](ignored.md) or show hints across repos |
 
-`contributors` and `health` report on one checkout, `ignored` takes a folder of them too.
+`contributors` and `health` are about a project: give them a link to it, once it's cloned. `ignored` is
+about the files you have, in one checkout or a folder of them.
 
 ## Occasional upkeep
 

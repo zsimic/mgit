@@ -211,7 +211,7 @@ def test_agents():
 
 def test_agents_report(cli, git):
     repo = git.init("work", include_readme=False)
-    cli.run("r c --agents work")
+    cli.run("r c --agents ./work")
     assert cli.failed  # No commits yet
     claude = "Co-Authored-By: Claude <noreply@anthropic.com>"
     jane, robin = "Jane Doe <jane@example.net>", "Robin Roe <robin@example.net>"
@@ -223,7 +223,7 @@ def test_agents_report(cli, git):
     commit(repo, robin, 1)
     commit(repo, "acme[bot] <acme@example.net>", 1, "-m", claude)
 
-    cli.run("r c --agents --bots work")
+    cli.run("r c --agents --bots ./work")
     assert output(cli)[1:] == [
         "author     commits  share  last commit  agents",
         "Jane Doe         4    67%           1d     50%",
@@ -239,7 +239,7 @@ def test_agents_report(cli, git):
         "acme[bot]        1   100%           1d",
     ]
 
-    cli.run("r c --agents --json work")
+    cli.run("r c --agents --json ./work")
     found = json.loads(cli.logged.stdout)
     assert found["agent_commits"] == 3
     assert [(agent["name"], agent["commits"], agent["people"]) for agent in found["agents"]] == [
@@ -254,7 +254,7 @@ def test_agents_report(cli, git):
     assert "agents" not in found["bots"][0]
 
     repo.commit_file("a.txt", "1", "One agent\n\nAssisted-by: Claude")  # With `--lines`, the columns still line up
-    cli.run("r c --agents --lines work")
+    cli.run("r c --agents --lines ./work")
     lines = output(cli)
     assert "  lines  added  removed  last commit  agents" in lines[1]
     start = lines.index(next(line for line in lines if line.startswith("agent ")))
@@ -264,12 +264,12 @@ def test_agents_report(cli, git):
 
     repo.commit_file("b.txt", "1\n2\n3", "By hand")
     repo.commit_file("a.txt", "2", f"Two agents\n\n{claude}\nAssisted-by: Codex")
-    cli.run("r c --agents --lines work")
+    cli.run("r c --agents --lines ./work")
     lines = [re.sub(r" +(\d+s )?", " ", line) for line in output(cli)]  # Without the age of a commit made just now
     assert "5 of people's commits with a coding agent, 56%, 40% of lines, by 3 people" in lines  # 2 of the 5 added
     assert "Claude 5 100% 100% +2 -1 3" in lines
     assert "Codex 2 40% 50% +1 -1 2" in lines
-    cli.run("r c --agents --lines --json work")
+    cli.run("r c --agents --lines --json ./work")
     found = json.loads(cli.logged.stdout)
     assert (found["agent_lines_added"], found["agent_lines_removed"]) == (2, 1)
     assert [(agent["name"], agent["lines_added"], agent["lines_removed"]) for agent in found["agents"]] == [
@@ -279,19 +279,19 @@ def test_agents_report(cli, git):
     ]
     assert sorted(who["agent_lines_added"] for who in found["people"]) == [0, 0, 2]
 
-    cli.run("r c --json work")
+    cli.run("r c --json ./work")
     assert "agent" not in cli.logged.stdout
 
     other = git.init("other", include_readme=False)
     commit(other, robin, 1)
-    cli.run("r c --agents other")
+    cli.run("r c --agents ./other")
     assert output(cli)[-1] == "none of people's commits signed by a coding agent"
 
 
 def test_trend(cli, git):
     """12 bars, up to the last fetch: a step for each commit up to 8, then the busiest one is the tallest"""
     repo = git.init("work", include_readme=False)
-    cli.run("r c --trend work")
+    cli.run("r c --trend ./work")
     assert cli.failed
     jane, robin = "Jane Doe <jane@example.net>", "Robin Roe <robin@example.net>"
     for days_ago in (115, 15, 1, 1):  # 10 days each
@@ -302,7 +302,7 @@ def test_trend(cli, git):
 
     commit(repo, robin, 25, "-m", "Co-authored-by: Claude <noreply@anthropic.com>")
     commit(repo, "acme[bot] <acme@example.net>", 65)
-    cli.run("r c --since 120d --trend --agents --bots work")
+    cli.run("r c --since 120d --trend --agents --bots ./work")
     assert output(cli)[1:] == [
         "author     commits  share         trend  last commit  agents",
         "Robin Roe       17    81%  ·······█·▁··           3w      6%",
@@ -316,7 +316,7 @@ def test_trend(cli, git):
         "acme[bot]        1   100%  ·····▁······           9w",
     ]
 
-    cli.run("r c --since 120d --trend --agents --json work")
+    cli.run("r c --since 120d --trend --agents --json ./work")
     found = json.loads(cli.logged.stdout)
     assert found["trend"] == [1, 0, 0, 0, 0, 0, 0, 16, 0, 1, 1, 2]
     assert found["people"][1]["trend"] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
@@ -325,11 +325,11 @@ def test_trend(cli, git):
     assert len(found["trend_starts"]) == 12
     assert found["trend_starts"][0] == found["since"]
 
-    cli.run("r c --trend --json work")  # All of it: from the first commit
+    cli.run("r c --trend --json ./work")  # All of it: from the first commit
     found = json.loads(cli.logged.stdout)
     assert found["trend_starts"][0] == found["first_commit"]
     assert sum(found["trend"]) == found["commits"]
-    cli.run("r c --json work")
+    cli.run("r c --json ./work")
     assert "trend" not in cli.logged.stdout
 
 
@@ -394,7 +394,7 @@ def project(cli, git, monkeypatch) -> Path:  # noqa: ARG001, `cli` runs the test
 
 def test_contributors(cli, git, project):
     since = time.strftime("%Y-%m", time.localtime(time.time() - 800 * DAY))
-    cli.run("r c project")
+    cli.run("r c ./project")
     assert output(cli) == [
         f"9 commits by 3 people since {since}, 1 wrote half of them",
         "author        commits  share  last commit",
@@ -405,7 +405,7 @@ def test_contributors(cli, git, project):
     ]
     assert not cli.logged.stderr
 
-    cli.run("report contributors --bots --top 1 project")
+    cli.run("report contributors --bots --top 1 ./project")
     assert output(cli)[1:] == [
         "author           commits  share  last commit",
         "Jane Doe               6    67%           1w",
@@ -416,31 +416,31 @@ def test_contributors(cli, git, project):
     ]
 
     everything = cli.logged.stdout
-    cli.run("r c --top all project")
+    cli.run("r c --top all ./project")
     assert "Jane Doe" in cli.logged.stdout
     assert "more people" not in cli.logged.stdout
-    cli.run("report contributors --bots --top 1 --since start project")
+    cli.run("report contributors --bots --top 1 --since start ./project")
     assert cli.logged.stdout == everything
 
     # Counted back from when the clone was made, or fetched, not from now: what's missing since says nothing
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 15 * DAY))
-    cli.run("r c --since 15d project")
+    cli.run("r c --since 15d ./project")
     assert output(cli)[0] == f"3 commits by 2 people since {day}, 1 wrote half of them"
-    cli.run(f"r c --since {day} --top all project")
+    cli.run(f"r c --since {day} --top all ./project")
     assert output(cli)[0] == f"3 commits by 2 people since {day}, 1 wrote half of them"
     reflog = project / ".git/logs/HEAD"
     cloned, _, rest = reflog.read_text().partition("\n")
     reflog.write_text(re.sub(r"> \d+ ", f"> {int(time.time() - 100 * DAY)} ", cloned) + "\n" + rest)
-    cli.run("r c --since 1w project")
+    cli.run("r c --since 1w ./project")
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 107 * DAY))
     assert output(cli)[0].startswith(f"4 commits by 2 people since {day}")
     assert output(cli)[0].endswith("  fetched 14w ago")
 
     (project / ".git/FETCH_HEAD").touch()
-    cli.run("r c --since 5d project")
+    cli.run("r c --since 5d ./project")
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 5 * DAY))
     assert output(cli) == [f"no commits by people since {day}", "1 commit by 1 bot, --bots to see them"]
-    cli.run("r c --since 5d --bots project")
+    cli.run("r c --since 5d --bots ./project")
     assert output(cli)[1:] == [
         "",
         "1 commit by 1 bot",
@@ -449,24 +449,24 @@ def test_contributors(cli, git, project):
     ]
 
     for refused in ("--since 90days", "--since 0d", "--top 0", "--top x", "--all"):
-        cli.run(f"r c {refused} project")
+        cli.run(f"r c {refused} ./project")
         assert cli.exit_code == 2
 
     git.init("empty", include_readme=False)
-    cli.run("r c empty")
+    cli.run("r c ./empty")
     assert cli.failed
     assert "No commits on a default branch in " in cli.logged.stderr
 
     os.mkdir("workspace")
     git.init("workspace/one")
-    cli.run("r c workspace")
+    cli.run("r c ./workspace")
     assert cli.failed
-    assert "contributors only supports one git checkout" in cli.logged.stderr
+    assert "/workspace is not a checkout" in cli.logged.stderr
 
 
 @pytest.mark.usefixtures("project")
 def test_contributors_json(cli, git):
-    cli.run("r c --json --top 1 project")  # All of it regardless
+    cli.run("r c --json --top 1 ./project")  # All of it regardless
     assert cli.succeeded
     assert "\x1b" not in cli.logged.stdout
     found = json.loads(cli.logged.stdout)
@@ -484,7 +484,7 @@ def test_contributors_json(cli, git):
     }
     assert [(bot["id"], bot["name"]) for bot in bots] == [("dependabot[bot]", "dependabot[bot]")]
 
-    cli.run("r c --json --emails project")
+    cli.run("r c --json --emails ./project")
     everyone = json.loads(cli.logged.stdout)
     assert {key: value for key, value in everyone["people"][0].items() if key != "authors"} == people[0]
     assert everyone["bots"][0]["authors"] == [
@@ -495,7 +495,7 @@ def test_contributors_json(cli, git):
         {"name": "Jane Doe", "address": "7+jdoe@users.noreply.github.com", "commits": 1},
         {"name": "jdoe", "address": "7+jdoe@users.noreply.github.com", "commits": 1},
     ]
-    cli.run("r c --emails project")
+    cli.run("r c --emails ./project")
     assert cli.exit_code == 2
     assert "--emails goes with --json" in cli.logged.stderr
 
@@ -504,7 +504,7 @@ def test_contributors_json(cli, git):
     assert found == {"since": None, "shallow": False, "commits": 9, "bot_commits": 1, "wrote_half": 1}
 
     git.init("empty", include_readme=False)
-    cli.run("r c --json empty")
+    cli.run("r c --json ./empty")
     assert cli.failed
     assert not cli.logged.stdout
 
@@ -538,7 +538,7 @@ def test_lines(cli, git):
     git.run_git_command("config", "diff.renames", "false", cwd=repo.cwd)  # Theirs doesn't change the count
     git.run_git_command("config", "log.showRoot", "false", cwd=repo.cwd)
 
-    cli.run("r c --lines --bots work")
+    cli.run("r c --lines --bots ./work")
     assert output(cli)[1:] == [
         "author     commits  share  lines  added  removed  last commit",
         "Robin Roe        2    67%    19%     +3       -1           1d",
@@ -548,30 +548,30 @@ def test_lines(cli, git):
         "acme[bot]        1   100%   100%     +5       -0           1d",
     ]
 
-    cli.run("r c --lines --json work")
+    cli.run("r c --lines --json ./work")
     found = json.loads(cli.logged.stdout)
     assert [found[key] for key in ("lines_added", "lines_removed", "bot_lines_added", "bot_lines_removed")] == [16, 1, 5, 0]
     assert [(who["lines_added"], who["lines_removed"]) for who in found["people"]] == [(3, 1), (13, 0)]
-    cli.run("r c --json work")
+    cli.run("r c --json ./work")
     assert "lines" not in cli.logged.stdout
 
     # The oldest commit of a shallow clone would have written everything
     git.run_git_command("clone", "--depth=2", f"file://{repo.cwd}", "shallow")
-    cli.run("r c --lines --json shallow")
+    cli.run("r c --lines --json ./shallow")
     found = json.loads(cli.logged.stdout)
     assert (found["commits"], found["lines_added"], found["bot_lines_added"]) == (1, 1, 0)
 
     repo.run_git("config", "uploadpack.allowFilter", "true")
     git.run_git_command("clone", "--filter=blob:none", "--no-checkout", f"file://{repo.cwd}", "partial")
-    cli.run("r c --lines partial")
+    cli.run("r c --lines ./partial")
     assert cli.failed
     assert "partial is a partial clone: git would download every version" in cli.logged.stderr
-    cli.run("r c partial")
+    cli.run("r c ./partial")
     assert cli.succeeded
 
 
 @pytest.mark.usefixtures("project")
-@pytest.mark.parametrize("args", ["r c project", "r c --json project"])
+@pytest.mark.parametrize("args", ["r c ./project", "r c --json ./project"])
 def test_closed_pipe(args):
     """`mgit ... | less`, left before the end: no traceback, nor a complaint from Python when it exits"""
     read, write = os.pipe()
@@ -591,7 +591,7 @@ def test_contributors_setup(cli, git, project):
     config = Path("mgit.toml")
     config.write_text('include = ["more.toml"]\n[report]\nbots = ["robin.*"]\n')
     Path("more.toml").write_text('[report]\nbots = ["kim@example\\\\.net"]\n')
-    cli.run("r c project")
+    cli.run("r c ./project")
     assert output(cli)[0].startswith("6 commits by 1 person since ")
     assert output(cli)[-1] == "4 more commits by 3 bots, 40% of all, --bots to see them"
 
@@ -601,18 +601,18 @@ def test_contributors_setup(cli, git, project):
         ('[report]\nbots = ["(x"]', "[report] bots: '(x': missing )"),
     ):
         config.write_text(text)
-        cli.run("r c project")
+        cli.run("r c ./project")
         assert cli.failed
         assert f"mgit.toml: {problem}" in cli.logged.stderr
 
     config.unlink()
     git.run_git_command("remote", "add", "upstream", "git@github.com:someone/project.git", cwd=project)
-    cli.run("r c project")
+    cli.run("r c ./project")
     assert cli.logged.stderr == "WARNING reporting on a fork, github.com/acme/project, not on github.com/someone/project\n"
     git.run_git_command("remote", "set-url", "upstream", "git@github.com:Acme/project.git", cwd=project)
-    cli.run("r c project")
+    cli.run("r c ./project")
     assert not cli.logged.stderr  # The same repo
 
     git.run_git_command("clone", "--depth=2", f"file://{project}", "shallow")
-    cli.run("r c shallow")
+    cli.run("r c ./shallow")
     assert "  shallow clone, its history stops early" in output(cli)[0]

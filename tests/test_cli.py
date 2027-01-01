@@ -72,12 +72,13 @@ def test_commands(cli):
     cli.run("commands")
     assert cli.succeeded
     recap = " ".join(cli.logged.stdout.split())  # However it's aligned and wrapped
-    assert "s [status] [FOLDER] [--short]" in recap  # A checkout or a workspace
-    assert "c clone REPO [-n/--dry-run --print checkout|any --workers N]" in recap
+    assert "s [status] [FOLDER] [-s/--short]" in recap  # A checkout or a workspace
+    assert "c clone REPO [-n/--dry-run --pull --workers N]" in recap
     assert " upkeep fix-origin [FOLDER] [-n/--dry-run]" in recap  # Groups expanded
-    assert "r h report health [CHECKOUT] [--since WHEN --offline --trend --json]" in recap
+    assert "r h report health [REPO] [--since WHEN --offline --trend --json]" in recap
+    assert "i info [REPO|WORD]" in recap
     assert "overview [WORKSPACE|--all]" in recap  # No short name
-    assert "[CHECKOUT] [--since WHEN --top N|all --bots " in recap
+    assert "[REPO] [--since WHEN --top N|all --bots " in recap
     assert "Fetch remotes" not in cli.logged
 
     cli.run("commands --long")
@@ -220,7 +221,7 @@ def test_status_single(cli, git):
     assert cli.succeeded
     assert stdout_lines(cli)[0] == "main  Δ1 ?1"
 
-    for args in ("--short", "-v --short"):  # `status` can be left out with its options too
+    for args in ("--short", "-v --short", "-vs"):  # `status` can be left out with its options too
         cli.run(args)
         assert stdout_lines(cli) == ["main  Δ1 ?1"]
 
@@ -448,6 +449,14 @@ def test_fetch(cli, git, auth_url):
     assert cli.succeeded
     assert stdout_lines(cli) == ["main ↓3"]
 
+    # `--if-old`: not again within 12 hours
+    for hours, folder, is_old in ((11, "repo", False), (11, ".", False), (13, "repo", True), (13, ".", True)):
+        fetched_at = time.time() - hours * 3600
+        os.utime("repo/.git/FETCH_HEAD", (fetched_at, fetched_at))
+        cli.run(f"-vv f --if-old {folder}")
+        assert cli.succeeded
+        assert ("/repo fetch --all --prune\n" in cli.logged.stderr) == is_old
+
     # A failed fetch: in full for one checkout, short on a workspace row, exit code 1
     repos.work.remote("set-url", "origin", "missing.git")
     cli.run("f repo")
@@ -457,7 +466,7 @@ def test_fetch(cli, git, auth_url):
     assert "Please make sure you have the correct access rights" in stdout_lines(cli)
 
     Path("repo/new.txt").touch()
-    cli.run("f --short repo")  # One line, for a checkout too
+    cli.run("f --short --if-old repo")  # One line, for a checkout too. Tried again, though it was just now: that one failed.
     assert cli.failed
     assert stdout_lines(cli) == ["main ↓3  ?1  fetch failed: 'missing.git' does not appear to be a git repository"]
     cli.run("status --short repo")

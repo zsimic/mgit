@@ -111,6 +111,7 @@ class Style:
     flag_value = "yellow"  # The `WHEN` of `--since WHEN`
     short_command = "blue"  # The shortest way to type a command: not in `argparse`'s
     git_command = "cyan"  # `-v` summary: a git subcommand
+    dry_run_command = "dim bold"  # `mgit clone -n`: stands out a bit from the note next to it (a few terminals do only one of the two)
     slow = "dark_orange"  # `-v` summary: a second or more spent in git
     # Fetch or commit age: slightly dim, a notch above `dim` (terminals have one dim level: fixed colors instead)
     age = "grey62"  # Gray while fresh (under 12h), #9e9e9e
@@ -1466,6 +1467,12 @@ class IgnoredReport:
         return Group(*parts)
 
 
+def git_command(args: list[str], note: str | None = None) -> Text:
+    """A command that a dry run of `mgit clone` didn't run, `note`: when the real one wouldn't either"""
+    text = Text().append("  $ ", style=Style.note).append(" ".join(["git", *args]), style=Style.dry_run_command)
+    return text.append(f"  {note}", style=Style.note) if note else text
+
+
 def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False) -> Group:
     """`mgit clone`, laid out as `mgit info`: the folder's state says what came of it (`run`: the clone, when it ran),
     the git commands a clone would run (`dry_run`), or git's whole message when the clone failed, come last
@@ -1484,9 +1491,7 @@ def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False)
         if target.push_url:
             commands.append((["remote", "set-url", "--push", "origin", target.push_url], "unless git already pushes there"))
 
-        for args, note in commands:
-            text = Text("  $ git ", style=Style.note).append(args[0], style=Style.git_command).append("".join(f" {a}" for a in args[1:]))
-            after.append(text.append(f"  {note}", style=Style.note) if note else text)
+        after.extend(git_command(args, note) for args, note in commands)
 
     elif run and run.ok:
         state = Text("cloned", style=Style.tuned)
@@ -1496,6 +1501,12 @@ def clone_outcome(target: CloneTarget, run: GitRun | None = None, dry_run=False)
         after.append(Text(run.detail or "" if run else ""))
 
     return clone_details(target, state=state, after=after)
+
+
+def found_or_cloned(url: str | None, was_there=True) -> Text:
+    """`mgit find-or-clone`, next to the folder: what came of it, and the clone URL (None: no `origin`)"""
+    state = Text("already there", style=Style.note) if was_there else Text("cloned", style=Style.tuned)
+    return state.append("  ").append_text(url_text(url)) if url else state
 
 
 def clone_list(links: CloneList, dry_run=False) -> Group:
@@ -1705,7 +1716,7 @@ def checkouts_folder(found: CheckoutsFolder) -> Group:
     folder.append(f"  {count} checkout{'' if count == 1 else 's'}", style=Style.note)
     rows = [
         (str(path.relative_to(found.folder)), Text(repr(repo)) if repo else Text("no valid origin", style=Style.note))
-        for path, repo in found.checkouts.items()
+        for path, repo in found.repos().items()
     ]
     return Group(folder, *(detail_lines(rows) if rows else ()))
 

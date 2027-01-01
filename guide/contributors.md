@@ -3,6 +3,9 @@
 `mgit report contributors` (`mgit r c`) ranks authors by commits on the default branch.
 It uses the history you already have. Run `mgit fetch` first for a fresh view.
 
+Run it inside a clone. From anywhere else, give it a link, a [short name](clone.md#short-names), or a
+path like `./api`. [Clone the repo](clone.md) first if you don't have it yet.
+
 <pre class="mgit-term"><code><span class="p">$</span> mgit report contributors --top 3 ~/src/acme/api
 <b>1,204 commits</b> by 37 people since 2019-03, 2 wrote half of them
 <span class="dim u">author</span>    <span class="dim u">commits</span>  <span class="dim u">share</span>  <span class="dim u">last commit</span>

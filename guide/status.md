@@ -55,7 +55,8 @@ On a branch with an upstream, `13h` means the last fetch attempt was 13 hours ag
 fetch can reset this clock.
 
 Ages turn orange after 12 hours and red after four weeks. Ages under
-a minute and unknown ages stay hidden. Use `mgit fetch` to refresh remote information.
+a minute and unknown ages stay hidden. Use `mgit fetch` to refresh remote information,
+or `mgit fetch --if-old` to do so only where it's over 12 hours old.
 
 ## Speed up Git
 

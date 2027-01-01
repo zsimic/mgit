@@ -129,7 +129,7 @@ def test_health(cli, git, api, github):
     started = time.strftime("%Y-%m", time.localtime(time.time() - 800 * DAY))
     git.run_git_command("checkout", "-q", "-b", "topic", "HEAD~3", cwd=api)  # What's checked out doesn't matter
     (api / "LICENSE").unlink()
-    cli.run("report health api")
+    cli.run("report health ./api")
     assert cli.succeeded
     rows = [
         f"  started   {started}",
@@ -145,11 +145,11 @@ def test_health(cli, git, api, github):
     assert github.requests == ["/repos/acme/api", *["/search/issues"] * 3]
     assert github.tokens == {None}
 
-    cli.run("r h --offline api")
+    cli.run("r h --offline ./api")
     assert output(cli) == ["github.com/acme/api  fetched just now", *rows]
     assert len(github.requests) == 4
 
-    cli.run("r h --offline --since 10d api")
+    cli.run("r h --offline --since 10d ./api")
     assert output(cli)[2:7] == [
         "  carried   1 person wrote it all",
         "  license   MIT",
@@ -157,11 +157,11 @@ def test_health(cli, git, api, github):
         "  stars     1,234",
         "  bots      1 more commit, 50% of all",
     ]
-    cli.run("r h --offline --since start api")
+    cli.run("r h --offline --since start ./api")
     assert output(cli)[4] == f"  activity  7 commits since {started} by 2 people, last 5d ago"
     assert output(cli)[2] == "  carried   1 person wrote 57%"
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3 * DAY))
-    cli.run(f"r h --since {day} api")
+    cli.run(f"r h --since {day} ./api")
     assert output(cli) == [
         f"github.com/acme/api  no commit since {day}  fetched just now",
         rows[0],
@@ -176,21 +176,21 @@ def test_health(cli, git, api, github):
 
     github.repo |= {"archived": True, "has_issues": False}
     github.forget()
-    cli.run("r h api")
+    cli.run("r h ./api")
     assert output(cli) == ["github.com/acme/api  archived  fetched just now", *rows[:6], "  issues    turned off", rows[7]]
     archived = output(cli)
-    cli.run("r h --offline api")
+    cli.run("r h --offline ./api")
     assert output(cli) == archived
 
     Path("workspace").mkdir()
     git.init("workspace/one")
-    cli.run("r h workspace")
+    cli.run("r h ./workspace")
     assert cli.failed
-    assert "health only supports one git checkout" in cli.logged.stderr
+    assert "/workspace is not a checkout" in cli.logged.stderr
 
 
 def test_health_json(cli, api, github):
-    cli.run("r h --json api")
+    cli.run("r h --json ./api")
     assert cli.succeeded
     found = json.loads(cli.logged.stdout)
     dates = [found.pop("as_of"), found.pop("started"), found.pop("last_commit"), found["last_release"].pop("date")]
@@ -212,11 +212,11 @@ def test_health_json(cli, api, github):
     unknown = {"name": None, "archived": None, "stars": None, "has_issues": None, "issues": None}
     github.forget()
     github.refusals["/repos"] = answer({}, 500)
-    cli.run("r h --json api")
+    cli.run("r h --json ./api")
     assert cli.failed
     assert json.loads(cli.logged.stdout)["forge"] == {**unknown, "missing": "github.com: error 500"}
 
-    cli.run("r h --json --offline api")
+    cli.run("r h --json --offline ./api")
     assert cli.succeeded
     assert json.loads(cli.logged.stdout)["forge"] == {**unknown, "missing": None}
     assert api.is_dir()
@@ -224,39 +224,39 @@ def test_health_json(cli, api, github):
 
 @pytest.mark.usefixtures("api", "github")
 def test_health_trend(cli, git):
-    cli.run("r h --trend --since 480d --json api")  # Parts of 40 days
+    cli.run("r h --trend --since 480d --json ./api")  # Parts of 40 days
     trend = json.loads(cli.logged.stdout)["trend"]
     assert len(trend.pop("starts")) == 12
     none = [0] * 10
     assert trend == {"commits": [1, *none, 3], "people": [1, *none, 2], "bots": [0, *none, 1], "releases": [1, *none, 1]}
 
-    cli.run("r h --trend --since 480d api")
+    cli.run("r h --trend --since 480d ./api")
     assert "  bots      ···········▁  1 more commit" in cli.logged.stdout
 
     git.init("quiet")  # No bots, no releases
-    cli.run("r h --trend --json quiet")
+    cli.run("r h --trend --json ./quiet")
     trend = json.loads(cli.logged.stdout)["trend"]
     assert (trend["people"], trend["bots"], trend["releases"]) == ([0, *none, 1], [0] * 12, [0] * 12)
     git.run_git_command("clone", "-q", "--depth=1", f"file://{Path('quiet').absolute()}", "shallow")
-    cli.run("r h --trend --json shallow")
+    cli.run("r h --trend --json ./shallow")
     assert "releases" not in json.loads(cli.logged.stdout)["trend"]
 
 
 @pytest.mark.usefixtures("api")
 def test_forge_never_in_the_way(cli, git, github):
     """Without an answer from the forge, the rows from the checkout are there, and its own say why"""
-    cli.run("r h api")
+    cli.run("r h ./api")
     everything = output(cli)
     for refused, rows in (("/search", ["issues"]), ("/repos", ["issues", "stars"])):  # What came before a refusal stays
         github.refusals = {refused: answer({}, 502)}
         github.forget()
-        cli.run("r h api")
+        cli.run("r h ./api")
         assert cli.exit_code == 1
         assert output(cli) == [f"  {line.split()[0]:<8}  error 502" if line.split()[0] in rows else line for line in everything]
 
     # Not a failure: nothing to ask there
     git.run_git_command("remote", "set-url", "origin", "https://gitlab.com/acme/api.git", cwd="api")
-    cli.run("r h api")
+    cli.run("r h ./api")
     assert cli.succeeded
     assert output(cli)[-1].startswith("gitlab.com: whether it's archived")
 
@@ -293,21 +293,20 @@ def test_no_request_wasted(cli, git, github):
         cli.run(f"r h {args}")
         return list(github.requests)
 
-    assert requests("api") == [repo, search, search, search]
+    assert requests("./api") == [repo, search, search, search]
     github.opened = 0  # None of them closed then
-    assert requests("api") == [repo, search, search]
+    assert requests("./api") == [repo, search, search]
     assert "  issues    1,500 open; none opened in 90d" in output(cli)
     github.repo["has_issues"] = False
-    assert requests("api") == [repo]
-    assert requests("--offline api") == []
-    assert requests("no-such-folder") == []
-    assert requests("github.com/acme/api") == []  # A checkout, not a link
+    assert requests("./api") == [repo]
+    assert requests("--offline ./api") == []
+    assert requests("./no-such-folder") == []
 
     github.repo["has_issues"] = True
     github.refusals = {search: answer({}, 500)}  # The next ones would get the same
-    assert requests("api") == [repo, search]
+    assert requests("./api") == [repo, search]
     git.run_git_command("remote", "set-url", "origin", "https://gitlab.com/acme/api.git", cwd="api")
-    assert requests("api") == []
+    assert requests("./api") == []
 
 
 @pytest.mark.usefixtures("api")
@@ -315,7 +314,7 @@ def test_forge_cache(cli, github):
     """An answer is good for 12h, as a fetch is"""
     repo, search = "/repos/acme/api", "/search/issues"
 
-    def requests(args="api") -> list[str]:
+    def requests(args="./api") -> list[str]:
         github.requests.clear()
         cli.run(f"r h {args}")
         return list(github.requests)
@@ -326,7 +325,7 @@ def test_forge_cache(cli, github):
     def kept() -> list[str]:
         return sorted(path.name for path in folder.iterdir())
 
-    assert requests("--offline api") == []
+    assert requests("--offline ./api") == []
     assert cli.succeeded
     assert output(cli)[0] == "github.com/acme/api  fetched just now"
     assert output(cli)[5:8:2] == ["  stars     unknown", "  issues    unknown"]
@@ -341,13 +340,13 @@ def test_forge_cache(cli, github):
     for name in names:
         aged(folder / name, 11.9)
 
-    for args in ("api", "--offline api", "--since 90d api"):
+    for args in ("./api", "--offline ./api", "--since 90d ./api"):
         assert requests(args) == []
         assert output(cli)[5:8:2] == everything[5:8:2]
 
     # Each one expires on its own
     aged(folder / "issues-open.json", 12.1)
-    assert requests("--offline api") == []
+    assert requests("--offline ./api") == []
     assert output(cli)[5:8:2] == ["  stars     1,234", "  issues    unknown"]
     assert requests() == [search]
     assert output(cli) == everything
@@ -382,11 +381,11 @@ def test_forge_cache(cli, github):
 @pytest.mark.usefixtures("api")
 def test_health_fork(cli, git, github):
     """As the remotes say: nothing asked to the forge for it"""
-    cli.run("r h api")
+    cli.run("r h ./api")
     assert not cli.logged.stderr
     github.forget()
     git.run_git_command("remote", "add", "upstream", "git@github.com:upstream-org/api.git", cwd="api")
-    cli.run("r h --offline api")
+    cli.run("r h --offline ./api")
     assert cli.logged.stderr == "WARNING reporting on a fork, github.com/acme/api, not on github.com/upstream-org/api\n"
     assert not github.requests
 
@@ -399,38 +398,38 @@ def aged(path: Path, hours: float):
 def test_health_fetches(cli, git, api, github):
     """Fresh or nothing: an old fetch would look like a project no one works on"""
     fetch_head = api / ".git/FETCH_HEAD"
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert " fetch " not in cli.logged.stderr  # Just cloned
     assert not fetch_head.exists()
 
     reflog = api / ".git/logs/HEAD"
     cloned = reflog.read_text()
     reflog.write_text(re.sub(r"> \d+ ", f"> {int(time.time() - 13 * 60 * 60)} ", cloned))
-    cli.run("-vv r h --offline api")
+    cli.run("-vv r h --offline ./api")
     assert " fetch " not in cli.logged.stderr
     assert output(cli)[0] == "github.com/acme/api  fetched 13h ago"
 
     pushed = git.clone(str(Path("project/seed").absolute()), "pushed")
     commit(pushed, "Kim Poe <kim@example.net>", 0)
     pushed.push("origin", "main")
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert " fetch --all --prune" in cli.logged.stderr
     assert output(cli)[0] == "github.com/acme/api  fetched just now"
     assert output(cli)[4] == "  activity  4 commits in 1y by 3 people (3 the year before), last just now"
 
     aged(fetch_head, 11)
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert " fetch " not in cli.logged.stderr
     assert output(cli)[0] == "github.com/acme/api  fetched 11h ago"
     aged(fetch_head, 13)
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert " fetch " in cli.logged.stderr
 
     reflog.unlink()  # Nothing to tell when it was cloned, and never fetched since
     fetch_head.unlink()
-    cli.run("-vv r h --offline api")
+    cli.run("-vv r h --offline ./api")
     assert output(cli)[0] == "github.com/acme/api  no telling when it was fetched"
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert " fetch " in cli.logged.stderr
 
     # A failed fetch is an error, and doesn't count as one the next time
@@ -438,7 +437,7 @@ def test_health_fetches(cli, git, api, github):
     aged(fetch_head, 13)
     github.requests.clear()
     for _ in range(2):
-        cli.run("r h api")
+        cli.run("r h ./api")
         assert cli.failed
         assert not cli.logged.stdout
         assert "api: fetch failed, use --offline to do without" in cli.logged.stderr
@@ -446,7 +445,7 @@ def test_health_fetches(cli, git, api, github):
 
     assert not github.requests
     aged(fetch_head, 2)
-    cli.run("r h --offline api")
+    cli.run("r h --offline ./api")
     assert cli.succeeded
     assert output(cli)[0] == "github.com/acme/api  the last fetch failed, 2h ago"
 
@@ -455,7 +454,7 @@ def test_health_fetches(cli, git, api, github):
 def test_health_partial_history(cli, git, api):
     """What a checkout doesn't have isn't taken for something the project lacks"""
     git.run_git_command("clone", "-q", "--depth=2", f"file://{Path('project/seed').absolute()}", "shallow")
-    cli.run("r h --offline shallow")
+    cli.run("r h --offline ./shallow")
     assert output(cli) == [
         f"{Path('shallow').absolute()}  shallow clone, its history stops early  fetched just now",
         "  started   unknown",
@@ -470,7 +469,7 @@ def test_health_partial_history(cli, git, api):
     ]
 
     repo = git.init("bare-bones")
-    cli.run("r h bare-bones")  # No remote: nothing to fetch, nor to ask
+    cli.run("r h ./bare-bones")  # No remote: nothing to fetch, nor to ask
     assert cli.succeeded
     assert output(cli)[2:4] == ["  carried   1 person wrote it all", "  license   no license file"]
     assert output(cli)[6:9:2] == ["  bots      none", "  releases  no tags"]
@@ -482,11 +481,11 @@ def test_health_partial_history(cli, git, api):
     (repo.cwd / "LICENSE").symlink_to("texts/mit.txt")
     repo.add(".")
     repo.commit("licenses")
-    cli.run("r h bare-bones")
+    cli.run("r h ./bare-bones")
     assert "  license   MIT, BSD-2-Clause, unknown (COPYING.txt)" in output(cli)
 
     git.init("empty", include_readme=False)
-    cli.run("r h empty")
+    cli.run("r h ./empty")
     assert cli.failed
     assert "No commits on a default branch in " in cli.logged.stderr
     assert api.is_dir()
@@ -530,7 +529,7 @@ def test_token(cli, api, github, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "")  # Empty is as good as not there, as for `gh`
     assert repr(Token.from_env()) == "Token(GITHUB_TOKEN)"
     monkeypatch.setenv("GH_TOKEN", f"{SECRET}\n")
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert cli.succeeded
     assert github.tokens == {f"Bearer {SECRET}"}
     assert "GET https://api.github.com/repos/acme/api" in cli.logged
@@ -542,7 +541,7 @@ def test_token(cli, api, github, monkeypatch):
 
     github.refusals = {"/repos": answer({"message": "Bad credentials"}, 401)}
     github.forget()
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert cli.failed
     assert output(cli)[5] == "  stars     $GH_TOKEN refused"
     assert github.requests == ["/repos/acme/api"]  # Not tried again without it
@@ -550,7 +549,7 @@ def test_token(cli, api, github, monkeypatch):
 
     github.requests.clear()
     monkeypatch.setenv("GH_TOKEN", f"{SECRET}\nX-Header: x")
-    cli.run("-vv r h api")
+    cli.run("-vv r h ./api")
     assert output(cli)[5] == "  stars     $GH_TOKEN isn't a token"
     assert SECRET not in cli.logged
     assert not github.requests

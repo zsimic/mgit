@@ -1,7 +1,8 @@
 # Repo health report
 
-Run `mgit report health` (`mgit r h`) inside a clone, or give it a checkout path.
-It may fetch and contact GitHub. Use `--offline` to skip both.
+Run `mgit report health` (`mgit r h`) inside a clone. From anywhere else, give it a link, a
+[short name](clone.md#short-names), or a path like `./api`. [Clone the repo](clone.md) first if you
+don't have it yet. The report may fetch and contact GitHub. Use `--offline` to skip both.
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit report health ~/src/acme/api
 <b>github.com/acme/api</b>  <span class="dim">fetched</span> <span class="age">2h</span> <span class="dim">ago</span>

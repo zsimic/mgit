@@ -12,10 +12,14 @@ default subcommand. Short aliases such as `mgit r c` keep the extra word cheap.
 
 ## Adding a report
 
-In `src/mgit/cli.py` add a `FolderTargetCommand` to `ReportCommand.subcommands` with an unused
-`short_name`. Implement `run_single()`. The default `act()` path would print ordinary status
-afterward. Set `single_only` or implement `run_multi()` with [worker-side reads](./speed.md)
-as `IgnoredCommand` does. Keep checkout changes limited to an optional fetch.
+In `src/mgit/cli.py` add a command to `ReportCommand.subcommands` with an unused `short_name`. Keep
+checkout changes limited to an optional fetch. Its base class depends on what the report is about:
+
+- **The project**, whoever's clone it's read from: a `RepoReportCommand`, that takes a `REPO`. Implement
+  `report_on()`.
+- **What's in the checkout** (local files, settings): a `FolderTargetCommand`, that takes a `FOLDER`.
+  Implement `run_single()`, the default one would print ordinary status, and `run_multi()` with
+  [worker-side reads](./speed.md) as `IgnoredCommand` does.
 
 Offer [JSON](./contributors.md#--json) for computed results other tools can use. Keep it
 independent of display limits. The human report belongs in [render](./output.md).
