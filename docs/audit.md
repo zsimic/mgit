@@ -17,7 +17,7 @@ of `MgitConfig.roots()`.
   a shared root commit (smallest oid if several) is a hint only. `--list` includes these even
   when the verdict is OK. Only non-OK verdicts affect audit's exit status.
 - `LocalWork.lost()` checks changes, stashes, commits absent from remote-tracking refs and
-  additional worktrees for misplaced, duplicate and some unmatched clones. Its “nothing local”
+  additional worktrees for misplaced, duplicate and some unmatched clones. Its "nothing local"
   message excludes ignored files and local-only tags. Stale refs can mislead. Moving a clone
   can break absolute paths in virtual environments, worktrees and IDE settings, so mgit
   neither moves nor removes it.

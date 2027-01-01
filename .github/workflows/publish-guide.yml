@@ -1,4 +1,4 @@
-name: Guide
+name: Publish guide
 
 # Publishes the user guide to https://zsimic.github.io/mgit/ (repo Settings > Pages > Source: GitHub Actions)
 # Called by `release.yml`, so that it describes the released version. `tests.yml` checks that it builds.

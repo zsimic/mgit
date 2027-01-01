@@ -27,7 +27,7 @@ Workspace → Checkout ┬→ Git → GitRun
 ## Branches and base
 
 `Refs` indexes local and remote-tracking refs before resolving each `Branch` and `Upstream`.
-Missing tracking refs mean “gone”. `Head` also represents detached and unborn states.
+Missing tracking refs mean "gone". `Head` also represents detached and unborn states.
 
 The default name comes from `origin/HEAD`, then an existing `main` or `master` (in that order),
 finally `main`. `Refs.base` prefers `origin/<default>`, falling back to the local default.

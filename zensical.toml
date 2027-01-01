@@ -1,4 +1,4 @@
-# The user guide, published at https://zsimic.github.io/mgit/ with each release, by .github/workflows/guide.yml
+# The user guide, published at https://zsimic.github.io/mgit/ with each release, by .github/workflows/publish-guide.yml
 # Preview locally: `tox -e guide -- serve` (or `uvx zensical serve`), then open http://localhost:8000/mgit/
 [project]
 site_name = "mgit"

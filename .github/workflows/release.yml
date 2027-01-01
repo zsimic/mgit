@@ -32,4 +32,4 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: ./.github/workflows/guide.yml
+    uses: ./.github/workflows/publish-guide.yml

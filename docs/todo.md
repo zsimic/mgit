@@ -47,6 +47,18 @@ the host tells them apart. `Link` could know that:
 - **Other hosts**: as now, unless the config says which kind they are (a GitHub Enterprise, one's own
   GitLab). To decide: a setting in `[hosts]`.
 
+## Clean up what's left behind on `origin`
+
+`mgit groom` starts from local branches, and deletes the upstream of those that go. A merged branch
+without a local one stays on `origin`: it was deleted locally by other means, or it's from somebody
+else. These pile up, unless GitHub is told to delete a branch once it's merged.
+
+- An option such as `mgit groom --remote`, never the default: these can be other people's branches.
+- Same evidence as for local ones, and deleted with the same lease, see [safety](./safety.md).
+- To decide: what must stay, although all of its work is on the default branch? A long-lived branch
+  (`develop`, `release/1.x`), or a new one without any commit yet.
+- To decide: all of them, or only those whose last commit is mine?
+
 ## Fewer traps in `mgit guide`
 
 `mgit guide` has to warn about each of these. Once one is done, remove its warning from

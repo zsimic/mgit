@@ -24,7 +24,7 @@ the Git setup of the test itself, in `src/mgit/`, what mgit runs or a timeout.
 ## Before you open a PR
 
 Run `tox` for tests, coverage and linters. `tox list` shows additional environments too.
-See `tox.ini` for commands and `.tox/test-reports/htmlcov/index.html` for local coverage.
+See `tox.ini` for commands and `htmlcov/index.html` for local coverage.
 
 - `tox -e all-linters` skips tests. Add mandatory linters there and reflect new required
   environments in CI. `basedpyright` runs separately as a second opinion.
