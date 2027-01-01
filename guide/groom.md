@@ -5,7 +5,22 @@ branch only when it finds all of its work on the default branch. Start with one 
 
 ## See what can go
 
-Run `mgit fetch` to refresh remote information, then `mgit branches` (`mgit b`).
+Run `mgit groom -n` (`--dry-run`). It fetches, then shows what `mgit groom` would do. It deletes nothing
+and leaves your files alone.
+
+<pre class="mgit-term"><code><span class="p">$</span> mgit groom -n
+<span class="groom">fix-typo †</span>  <span class="dim">would switch to</span> <span class="default dim">main</span> <span class="pushed">↓3</span>; <span class="dim">would delete</span> <span class="groom">fix-typo †</span><span class="pushed">↥</span>
+</code></pre>
+
+You're on `fix-typo`, so mgit would switch to `main` and pull three commits (`↓3`). Then it would delete
+`fix-typo` locally (`†`) and on `origin` (`↥`). `†` alone means local deletion only.
+
+It also tells what would stop the cleanup, such as uncommitted changes, or a branch that another
+worktree uses. Only what Git or `origin` decides can still differ, such as a protected branch.
+
+## Why a branch can go
+
+After a fetch, `mgit branches` (`mgit b`) shows how each branch landed.
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit branches
 <span class="groom"><span class="u">fix-typo</span> †</span>      <span class="groom">squash-merged</span>  <span class="stale">3d</span>  Fix typo in quickstart
@@ -37,18 +52,16 @@ the checkout. `mgit groom ~/projects` does this across [a folder of repos](works
 <span class="default">main</span>  <span class="dim">switched to</span> <span class="default dim">main</span> <span class="pushed">↓3</span>; <span class="dim">deleted</span> <span class="groom">fix-typo †</span><span class="pushed">↥</span>
 </code></pre>
 
-You were on `fix-typo`, so mgit switched to `main` and pulled three commits (`↓3`). Then it deleted
-`fix-typo` locally (`†`) and on `origin` (`↥`). `†` alone means local deletion only.
-
 Step by step:
 
 1. It fetches again and recalculates the candidates. A failed fetch stops that checkout.
 2. If the current branch can go, mgit switches to the default branch and tries to pull it.
     A failed switch or pull stops deletion. Uncommitted changes keep the current branch, but
-    other candidates can still go.
+    other candidates can still go. A branch in use stays too: checked out in another worktree, or in the
+    middle of a rebase or a bisect.
 3. For each candidate with a live remote upstream, that upstream must also qualify and be on
-    `origin`. mgit deletes it first, even if its name differs. If it moved since the fetch,
-    deletion fails and the local branch stays.
+    `origin`. mgit deletes it first, even if its name differs: the result then shows that name too
+    (`topic †↥ origin/other`). If it moved since the fetch, deletion fails and the local branch stays.
 
 A remote deletion can succeed even if Git then refuses the local one. The result then shows `↥` alone.
 

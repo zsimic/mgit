@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 import os
 import time
+from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import astuple, dataclass
 from functools import cached_property
@@ -393,6 +394,11 @@ class BranchCleanup:
     upstream: Upstream | None  # Upstream to delete from its remote, None when gone or local
 
     @property
+    def upstream_ref(self) -> Ref | None:
+        """Ref tracking the upstream to delete, None when there isn't one"""
+        return self.upstream.ref if self.upstream else None
+
+    @property
     def remote_command(self) -> tuple[str, ...] | None:
         """Deletion of the upstream, refused by the remote if someone pushed to it since it was last fetched"""
         if self.upstream and self.upstream.ref:
@@ -465,7 +471,7 @@ class Branch:
 
     @property
     def activity(self) -> BranchActivity | None:
-        """Last commit and distances, read for all branches at once on first ask (`mgit b` only)"""
+        """Last commit and distances, read for all branches at once on first ask (`mgit b`, `mgit groom -n`)"""
         return self.refs.activity.get(self.name)
 
     @cached_property
@@ -478,6 +484,21 @@ class Branch:
         fmt = "--format=%m%x09%at%x09%ct%x09%P%x09%ae"
         run = self.refs.git.run("log", "-z", "--left-right", fmt, f"{self.ref.refname}...{upstream.ref.refname}")
         return Rewrite.detect(run.records) if run.ok else None
+
+    @property
+    def upstream_blocker(self) -> str | None:
+        """Why there's nothing to pull it from, None when there is"""
+        if not self.upstream:
+            return "no upstream"
+
+        if self.upstream.gone:
+            return "remote gone"
+
+    def lead_blocker(self, ahead: int, behind: int) -> str | None:
+        """Why pulling it could affect its own commits, given how it compares with its upstream, None when it can't"""
+        if ahead:
+            rewrite = self.rewrite if behind else None
+            return rewrite.pull_blocker if rewrite else "local commits"
 
     @property
     def protected(self) -> bool:
@@ -1040,6 +1061,35 @@ class Snapshot:
         return next((name for marker, name in self.operation_markers if (git_dir / marker).exists()), None)
 
     @property
+    def detached_from(self) -> str | None:
+        """Branch that a rebase or a bisect detached `HEAD` from, to go back to it once done"""
+        for name in ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"):
+            marker = self.checkout.git_dir / name
+            if marker.exists():
+                return marker.read_text().strip().removeprefix(LOCAL_PREFIX)
+
+    @cached_property
+    def used_branches(self) -> dict[str, Path]:
+        """Folder of the worktree using each branch, by name, this one included: checked out there, being rebased or bisected.
+        git refuses to delete such a branch, or to check it out in another worktree. Asked only by `mgit groom`.
+        """
+        result = {}
+        folder = self.checkout.path
+        for line in self.checkout.git.lines("worktree", "list", "--porcelain"):
+            key, _, value = line.partition(" ")
+            if key == "worktree":
+                folder = Path(value)
+                if Checkout.is_checkout(folder):  # Not when bare, nor when its folder was removed: git still lists those
+                    detached_from = Checkout(folder).snapshot.detached_from
+                    if detached_from:
+                        result[detached_from] = folder
+
+            elif key == "branch":
+                result[value.removeprefix(LOCAL_PREFIX)] = folder
+
+        return result
+
+    @property
     def pull_blocker(self) -> str | None:
         """Why pulling could affect something local (docs/safety.md), None when it can't"""
         refs = self.refs
@@ -1050,11 +1100,8 @@ class Snapshot:
         if not current:
             return "no commits yet"
 
-        if not current.upstream:
-            return "no upstream"
-
-        if current.upstream.gone:
-            return "remote gone"
+        if current.upstream_blocker:
+            return current.upstream_blocker
 
         if self.operation:  # Says more than "pending changes", which usually come with it
             return f"{self.operation} in progress"
@@ -1062,9 +1109,7 @@ class Snapshot:
         if not self.worktree.is_clean:
             return "pending changes"
 
-        if self.worktree.ahead:
-            rewrite = current.rewrite if self.worktree.behind else None
-            return rewrite.pull_blocker if rewrite else "local commits"
+        return current.lead_blocker(self.worktree.ahead, self.worktree.behind)
 
 
 class Checkout:
@@ -1368,15 +1413,21 @@ class Pulled:
 
     commits: int
     switched_to: str | None = None
+    dry_run: bool = False  # It would
 
 
 @dataclass(frozen=True)
 class DeletedBranch:
-    """A branch `groom` deleted: locally, and from the remote too when `remote`"""
+    """A branch `groom` deleted, or would: locally, and from the remote too when `upstream`"""
 
     name: str
     local: bool  # False when only its upstream could go (the local deletion failed, a problem says why)
-    remote: bool  # Its upstream was still on the remote, and got deleted
+    upstream: Ref | None  # Its upstream, when it was still on the remote, and got deleted
+
+    @property
+    def renamed_upstream(self) -> str | None:
+        """`origin/other`, when its upstream isn't called as it is: its name alone would say the wrong one"""
+        return self.upstream.name if self.upstream and self.upstream.branch != self.name else None
 
 
 @dataclass(frozen=True)
@@ -1384,6 +1435,7 @@ class Deleted:
     """Note of what `groom` deleted"""
 
     branches: tuple[DeletedBranch, ...]
+    dry_run: bool = False  # It would
 
 
 Note = str | Pulled | Deleted
@@ -1413,67 +1465,144 @@ class Report:
         return not run.ok
 
 
-class GroomPlan:
-    """`mgit groom` on one checkout: delete every groomable branch (see docs/safety.md)"""
+class GroomPlan(ABC):
+    """`mgit groom` on one checkout: what it decides, and in which order (see docs/safety.md). Subclasses say what becomes of
+    each step: all abstract, one added here can't be carried out by a dry run that doesn't know about it.
+    """
+
+    dry_run = False
 
     def __init__(self, checkout: Checkout):
         self.checkout = checkout
 
     def __repr__(self):
-        return f"GroomPlan({self.checkout.name})"
+        return f"{type(self).__name__}({self.checkout.name})"
+
+    @abstractmethod
+    def switch(self, default: str, report: Report) -> bool:
+        """Get on the `default` branch and pull it, telling whether deletions can go on"""
+
+    @abstractmethod
+    def pull(self, report: Report):
+        """Pull the default branch, already checked out, with nothing local in the way"""
+
+    @abstractmethod
+    def delete(self, cleanup: BranchCleanup, report: Report, /) -> DeletedBranch | None:
+        """Delete a branch, its upstream first, None when neither could be"""
+
+    def blocker(self, branch: str) -> str | None:
+        """Why `branch` can't be deleted, nor checked out if it's not the current one: it's in use. None when it isn't."""
+        snapshot = self.checkout.snapshot
+        if branch == snapshot.detached_from:  # First: a bisect that just started hasn't detached `HEAD` yet
+            return f"{snapshot.operation or 'bisect'} in progress"
+
+        if branch == snapshot.refs.head.branch:
+            return None if snapshot.worktree.is_clean else "pending changes"
+
+        folder = snapshot.used_branches.get(branch)
+        return f"used by worktree at {short_path(folder)}" if folder else None
 
     def cleanups(self, report: Report) -> list[BranchCleanup]:
-        """Branches to delete, the current one first: it's kept (reason in `report`) when it has pending changes"""
-        snapshot = self.checkout.snapshot
-        current = snapshot.refs.current
-        result = [cleanup for branch in snapshot.refs.branches.values() if (cleanup := branch.cleanup)]
-        if current and current.cleanup:
-            result.sort(key=lambda cleanup: cleanup.name != current.name)
-            if not snapshot.worktree.is_clean:
-                report.problem(f"can't groom {current.name}", "pending changes")
-                result.pop(0)
+        """Branches to delete, the current one first: those in use are kept, here and on the remote (reason in `report`)"""
+        refs = self.checkout.snapshot.refs
+        result = []
+        for branch in refs.branches.values():
+            cleanup = branch.cleanup
+            blocker = self.blocker(branch.name) if cleanup else None
+            if blocker:
+                report.problem(f"can't groom {branch.name}", blocker)
 
-        return result
+            elif cleanup:
+                result.append(cleanup)
+
+        return sorted(result, key=lambda cleanup: cleanup.name != refs.head.branch)
 
     def run(self, report: Report):
         """Fetch, get on the default branch if the current one goes, pull it, then delete each groomable branch"""
         checkout = self.checkout
-        if report.failed("fetch failed", checkout.fetch()):
+        if report.failed("fetch failed", checkout.fetch()):  # A dry run fetches too: else, it could list other branches
             return
 
         refs = checkout.snapshot.refs
         default = refs.default_branch
         cleanups = self.cleanups(report)
         if cleanups and cleanups[0].name == refs.head.branch:
-            if report.failed(f"can't check out {default}", checkout.checkout(default)):
+            blocker = self.blocker(default)
+            if blocker:
+                report.problem(f"can't check out {default}", blocker)
                 return
 
-            if not checkout.safe_pull(report, switched_to=default):  # Local commits on the default branch stop it here
-                report.note(f"switched to {default}")  # Said only then: a successful pull says it in its own note
+            if not self.switch(default, report):
                 return
 
         elif refs.head.branch == default and not checkout.snapshot.pull_blocker:
-            checkout.safe_pull(report)  # Already there: pulled when nothing local is in the way, deletions don't depend on it
+            self.pull(report)  # Already there: pulled when nothing local is in the way, deletions don't depend on it
 
-        deleted = []
-        for cleanup in cleanups:
-            run = checkout.delete(cleanup)
-            upstream = cleanup.upstream
-            remote = bool(upstream and upstream.ref)
-            if upstream and upstream.ref and run.args == cleanup.remote_command:
-                # Refused: someone pushed since the fetch, the local branch stays
-                report.problem(f"can't delete {upstream.ref.name}", run.error, run.detail)
-                continue
-
-            local = not report.failed(f"can't delete {cleanup.name}", run)
-            if local or remote:
-                deleted.append(DeletedBranch(cleanup.name, local, remote))
-
-        if deleted:
-            report.note(Deleted(tuple(deleted)))
+        branches = tuple(branch for cleanup in cleanups if (branch := self.delete(cleanup, report)))
+        if branches:
+            report.note(Deleted(branches, self.dry_run))
 
         elif not report.notes and not report.problems:
             report.note("nothing to groom")
+
+
+class GroomRun(GroomPlan):
+    """`mgit groom`: each step is carried out"""
+
+    def switch(self, default: str, report: Report) -> bool:
+        if report.failed(f"can't check out {default}", self.checkout.checkout(default)):
+            return False
+
+        if not self.checkout.safe_pull(report, switched_to=default):  # Local commits on the default branch stop it here
+            report.note(f"switched to {default}")  # Said only then: a successful pull says it in its own note
+            return False
+
+        return True
+
+    def pull(self, report: Report):
+        self.checkout.safe_pull(report)
+
+    def delete(self, cleanup: BranchCleanup, report: Report) -> DeletedBranch | None:
+        run = self.checkout.delete(cleanup)
+        upstream = cleanup.upstream_ref
+        if upstream and run.args == cleanup.remote_command:
+            # Refused: someone pushed since the fetch, the local branch stays
+            report.problem(f"can't delete {upstream.name}", run.error, run.detail)
+            return None
+
+        local = not report.failed(f"can't delete {cleanup.name}", run)
+        return DeletedBranch(cleanup.name, local, upstream) if local or upstream else None
+
+
+class GroomPreview(GroomPlan):
+    """`mgit groom --dry-run`: each step is foretold from what the fetch brought, with what would stop it. Only git or the
+    remote can still refuse one (a protected branch, a push in between).
+    """
+
+    dry_run = True
+
+    def switch(self, default: str, report: Report) -> bool:
+        behind = 0
+        branch = self.checkout.snapshot.refs.branch(default)  # None: git creates it from the remote's, up to date
+        if branch and branch.activity:
+            behind = branch.activity.behind
+            # Nothing else can be in the way: the worktree is clean, or the current branch would stay
+            blocker = branch.upstream_blocker or branch.lead_blocker(branch.activity.ahead, behind)
+            if blocker:
+                report.problem(f"can't pull {default}", blocker)
+                report.note(f"would switch to {default}")
+                return False
+
+        report.note(Pulled(behind, switched_to=default, dry_run=True))
+        return True
+
+    def pull(self, report: Report):
+        behind = self.checkout.snapshot.worktree.behind
+        if behind:
+            report.note(Pulled(behind, dry_run=True))
+
+    def delete(self, cleanup: BranchCleanup, _report: Report, /) -> DeletedBranch | None:
+        return DeletedBranch(cleanup.name, True, cleanup.upstream_ref)
 
 
 class TuneCall:

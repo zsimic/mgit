@@ -374,7 +374,9 @@ class StatusLine:
         return Text("; ").join(self._note(note) for note in notes)
 
     def _note(self, note: Note) -> Text:
-        """`deleted topic †↥, other †`: branches in their color, `↥` when deleted from the remote too; and `Pulled`"""
+        """`deleted topic †↥, other †`: branches in their color, `↥` when deleted from the remote too, with the upstream if
+        it has another name; and `Pulled`
+        """
         if isinstance(note, Pulled):
             return self._pulled(note)
 
@@ -385,18 +387,31 @@ class StatusLine:
                 if branch.local:
                     text.append(Style.cleanable_symbol, style=Style.cleanable)
 
-                if branch.remote:
+                if branch.upstream:
                     text.append(Style.remote_symbol, style=Style.remote)
+
+                if branch.renamed_upstream:
+                    text.append(f" {branch.renamed_upstream}", style=Style.remote)
 
                 branches.append(text)
 
-            return Text().append("deleted ", style=Style.note).append_text(Text(", ").join(branches))  # Only the word dim
+            verb = "would delete " if note.dry_run else "deleted "
+            return Text().append(verb, style=Style.note).append_text(Text(", ").join(branches))  # Only the verb dim
 
         return Text(note, style=Style.note)
 
     def _pulled(self, note: Pulled) -> Text:
-        """Dim but for the sync: `pulled ↓3`, `↓-` when up to date; `switched to main ↓3` after `groom` switched branch"""
-        text = Text().append("switched to " if note.switched_to else "pulled ", style=Style.note)
+        """Dim but for the sync: `pulled ↓3`, `↓-` when up to date; `switched to main ↓3` after `groom` switched branch
+
+        `would pull ↓3`, `would switch to main ↓3` in a dry run
+        """
+        if note.dry_run:
+            verb = "would switch to " if note.switched_to else "would pull "
+
+        else:
+            verb = "switched to " if note.switched_to else "pulled "
+
+        text = Text().append(verb, style=Style.note)
         if note.switched_to:
             style = f"{branch_style(self.snapshot.refs.branch(note.switched_to))} {Style.note}"
             text.append(note.switched_to, style=style).append(" ")

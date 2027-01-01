@@ -20,6 +20,9 @@ zero.
 
 ## Keep hints quiet
 
+Hints are a convenience: a heads-up on the most egregious `.gitignore` issues. They aren't a security
+scanner, nor exhaustive, and don't advise what to ignore by language or IDE.
+
 Compare `mgit r i <folder>` before and after any change on many real repos. Use
 `tests/test_ignored.py` to preserve cases the comparison turns up.
 

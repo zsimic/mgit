@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -84,6 +85,22 @@ def test_commands(cli):
     assert "Fetch remotes, then show status." in cli.logged
 
 
+def test_guide(cli):
+    cli.run("guide")
+    assert cli.succeeded
+    guide = cli.logged.stdout
+    mentioned = set(re.findall(r"`mgit\b([^`]*)`", guide))
+    assert " groom" in mentioned
+    assert "`-" not in guide  # An option goes with its command: else, it's not checked below
+    for args in mentioned:  # Agents run what it says: it must exist
+        name = re.match(r"(?: [a-z][a-z-]*)*", args)
+        assert name
+        cli.run(f"{name[0]} --help")
+        assert f"usage: mgit{name[0]} [" in cli.logged.stdout
+        for option in re.findall(r" (--?[a-z][a-z-]*)", args):
+            assert re.search(rf"{option}\b", cli.logged.stdout), f"mgit{args}"
+
+
 def test_help_color(cli, monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("FORCE_COLOR", "1")
@@ -121,9 +138,31 @@ def test_errors(cli, git):
     assert cli.failed
     assert "error: unrecognized arguments: -z" in cli.logged.stderr
 
-    cli.run("--color never missing")
+    for args, usage, unknown in (
+        ("pull -n", "mgit pull [-h]", "-n"),  # The command's own
+        ("report health --nope", "mgit report health [-h]", "--nope"),
+        ("--json report health", "mgit [GLOBAL_OPTIONS]", "--json"),  # `health` has it, but it comes too early
+        ("clone --dry nosuch", "mgit clone [-h]", "--dry"),  # Not short for `--dry-run`
+        ("--verb status", "mgit [GLOBAL_OPTIONS]", "--verb"),
+    ):
+        cli.run(args)
+        assert cli.exit_code == 2
+        assert cli.logged.stderr.startswith(f"usage: {usage}")
+        assert cli.logged.stderr.endswith(f"error: unrecognized arguments: {unknown}\n")
+
+    for args in ("nosuch", "nosuch --help", "--help nosuch", "--color never nosuch", "-v nosuch --short"):
+        cli.run(args)
+        assert cli.exit_code == 2
+        assert "error: no such command `nosuch`, nor a folder with that name\n" in cli.logged.stderr
+
+    cli.run("--color never ./missing")  # Can't be a command
     assert cli.failed
     assert f"Folder {short_path(Path('missing').absolute())} does not exist\n" in cli.logged.stderr  # Not wrapped
+
+    for before in ("--no-color", "groom"):  # `mgit groom "$unset"`: not the current folder
+        cli.run(before, "")
+        assert cli.exit_code == 2
+        assert "argument FOLDER: it's empty" in cli.logged.stderr
 
     Path("folder").mkdir()
     cli.run("folder")
@@ -135,6 +174,10 @@ def test_errors(cli, git):
     cli.run("broken")  # Not a single checkout to show the status of
     assert cli.failed
     assert "repo  git status failed: invalid gitfile format" in cli.logged.stdout
+
+    git.init("-dash")
+    cli.run("-- -dash")
+    assert cli.succeeded
 
     git.init("folder/repo")
     cli.run("main folder")
@@ -176,6 +219,10 @@ def test_status_single(cli, git):
     cli.run()
     assert cli.succeeded
     assert stdout_lines(cli)[0] == "main  Δ1 ?1"
+
+    for args in ("--short", "-v --short"):  # `status` can be left out with its options too
+        cli.run(args)
+        assert stdout_lines(cli) == ["main  Δ1 ?1"]
 
     cli.run(".")
     assert cli.failed

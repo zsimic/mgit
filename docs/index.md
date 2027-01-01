@@ -1,15 +1,16 @@
 # mgit internal docs
 
 For maintainers. See the [README](../README.md) for a first run, the [guide](../guide/index.md)
-for usage and the [changelog](../CHANGELOG.md) for release history.
+for usage and the [changelog](../guide/changelog.md) for release history.
 
 ## Follow a command
 
-Start at `main()` in `src/mgit/cli.py`. `normalized_cli_args()` inserts `status` for a bare `mgit` or a
-folder. Top-level `CliCommand` subclasses are listed in `COMMAND_CATEGORIES`, by what one uses them for,
-the most used first. `mgit commands` and `mgit --help` show these categories, and the
-[guide](../guide/commands.md) has the same ones. What a command accepts (one checkout only, say) isn't a
-category: its arguments tell. Groups own their subcommands. See [reports](./report.md) for an example.
+Start at `main()` in `src/mgit/cli.py`. `EarlyArguments` inserts `status` for a bare `mgit` or a folder,
+and refuses a word that's neither a command nor a folder. Top-level `CliCommand` subclasses are listed
+in `COMMAND_CATEGORIES`, by what one uses them for, the most used first. `mgit commands` and
+`mgit --help` show these categories, and the [guide](../guide/commands.md) has the same ones. What a
+command accepts (one checkout only, say) isn't a category: its arguments tell. Groups own their
+subcommands. See [reports](./report.md) for an example.
 
 `FolderTargetCommand` asks `find_target()` for one checkout or a workspace. The common path
 runs `act()` before showing status. Commands with different output override `run_single()`
@@ -58,7 +59,13 @@ people  forge    │         │
 - It runs plain `git` commands, with no Git library (GitPython, pygit2).
 - It caches nothing Git says between runs, only answers from GitHub and
   [placeholder commands](./config.md#placeholders).
+- **A command wins over a folder with the same name**, so a new command can have any name. `mgit status`
+  is the command, even next to a folder named `status`: `mgit s status` is for that one. Leaving out
+  `status` is a shortcut for plain `mgit`, and for paths such as `mgit ~/github`.
 - The default branch, cleanup and clone rules look at `origin` only.
+- **What coding agents need beyond `--help` is in the package**, `mgit guide` prints it: it's always
+  about the version that runs. The skill in `src/mgit/.agents/skills/` has no text of its own, since
+  people copy it, and a copy isn't updated with mgit.
 - `--json` is for what mgit works out itself, in [reports](./report.md). Status commands
   have none, as Git tells that just as well.
 

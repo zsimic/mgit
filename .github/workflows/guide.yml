@@ -1,27 +1,27 @@
 name: Guide
 
-# Builds the user guide on every change to it, publishes it to https://zsimic.github.io/mgit/ from main
-# (repo Settings > Pages > Source: GitHub Actions)
+# Publishes the user guide to https://zsimic.github.io/mgit/ (repo Settings > Pages > Source: GitHub Actions)
+# Called by `release.yml`, so that it describes the released version. `tests.yml` checks that it builds.
+# Run it by hand for a fix that can't wait: it publishes the guide as it is on the branch or tag it's run on.
 on:
-  push:
-    branches: [ main ]
-    paths: [ "guide/**", "zensical.toml", ".github/workflows/guide.yml" ]
-  pull_request:
-    branches: [ main ]
-    paths: [ "guide/**", "zensical.toml", ".github/workflows/guide.yml" ]
+  workflow_call:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 concurrency:
   group: pages
   cancel-in-progress: false  # Let a publish in progress finish
 
 jobs:
-  build:
+  publish:
 
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages  # Its settings say which branches and tags can publish
+      url: ${{ steps.deployment.outputs.page_url }}
 
     env:
       UV_PYTHON: "3.15"
@@ -33,19 +33,5 @@ jobs:
     - uses: actions/upload-pages-artifact@v5
       with:
         path: .tox/guide-site
-
-  publish:
-
-    if: github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
     - id: deployment
       uses: actions/deploy-pages@v5

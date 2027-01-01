@@ -7,8 +7,9 @@ a switch, fetch or pull is about to discard.
 - `Refs` gets HEAD and tracking data from one `for-each-ref`. A detached or unborn HEAD needs
   extra calls. This keeps the worktree scan separate. `Worktree` reads porcelain v2 with
   `-z` for literal paths and a rename's separate source.
-- Only `branches` asks for `BranchActivity`. On Git without `%(ahead-behind:)` it retries
-  without distances to the base. The [cleanup](./safety.md) test uses `--merged` independently.
+- Only `branches` asks for `BranchActivity`, and `groom --dry-run` when it would switch branch. On Git
+  without `%(ahead-behind:)` it retries without distances to the base. The [cleanup](./safety.md) test
+  uses `--merged` independently.
 - `Cleanup` shares verdicts by tip oid **and** eligibility for the gone-upstream check. It
   reads reachable tips once, then uses `merge-tree --write-tree` as needed. This can create
   Git objects without changing refs or working files.

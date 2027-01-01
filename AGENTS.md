@@ -8,6 +8,9 @@ workspace folder, and cleaning up merged branches.
 - **[`docs/`](./docs/index.md)** — how the repo works inside. Users read [`README.md`](./README.md)
   and the [`guide/`](./guide/index.md): update the guide too when changing what users see (a
   command, an option, the output, the config file), `tox -e guide` checks it builds.
+- **[`src/mgit/guide.md`](./src/mgit/guide.md)** — what `mgit guide` tells the coding agents that use
+  mgit, from any repo. Update it when changing what a command does to a checkout, or when it refuses to.
+  Keep it to about a screen.
 
 ## Working notes
 

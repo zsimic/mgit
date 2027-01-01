@@ -2,11 +2,24 @@
 
 import pytest
 
+from mgit.git import short_path
 from mgit.model import Checkout
 
 
 def stdout_lines(cli) -> list[str]:
     return [line.rstrip() for line in cli.logged.stdout.splitlines()]
+
+
+def dry_run_lines(cli, work) -> list[str]:
+    """What `groom -n` says, having checked that it changes no branch, here or on the remote"""
+
+    def state() -> tuple[str, ...]:
+        return work.current_branch, work.run_git("for-each-ref", "refs/heads"), work.run_git("ls-remote", "origin")
+
+    before = state()
+    cli.run(f"g -n {work.cwd.name}")
+    assert state() == before
+    return stdout_lines(cli)
 
 
 def make_stale_tracked_branch(work, branch="stale", merged=True):
@@ -313,10 +326,13 @@ def test_groom_keeps_current_branch_with_pending_changes(cli, git):
     work.branch("other")
     make_stale_tracked_branch(work)
     work.write_file("scratch.txt", "pending")
+    kept = [" ? scratch.txt", "can't groom stale: pending changes"]
+    assert dry_run_lines(cli, work) == ["stale † (+1†)  ?1  would delete other †", *kept]
+    assert cli.failed
 
     cli.run("groom work")
     assert cli.failed
-    assert stdout_lines(cli) == ["stale †  ?1  deleted other †", " ? scratch.txt", "can't groom stale: pending changes"]
+    assert stdout_lines(cli) == ["stale †  ?1  deleted other †", *kept]
     assert work.current_branch == "stale"
     assert work.has_branch("stale")
     assert not work.has_branch("other")
@@ -345,6 +361,8 @@ def test_groom_stops_on_local_commits_on_default_branch(cli, git):
     work = git.seeded("work")
     work.commit_file("local.txt", "local", "Local work on main")
     work.checkout("--no-track", "-b", "done", "origin/main")
+    assert dry_run_lines(cli, work) == ["done †  would switch to main", "can't pull main: local commits"]
+    assert cli.failed
 
     cli.run("g work")
     assert cli.failed
@@ -353,16 +371,81 @@ def test_groom_stops_on_local_commits_on_default_branch(cli, git):
     assert work.has_branch("done")
 
 
-def test_groom_stops_when_fetch_fails(cli, git):
+@pytest.mark.parametrize("command", ["g", "g -n"])
+def test_groom_stops_when_fetch_fails(cli, git, command):
     work = git.seeded("work")
     make_stale_tracked_branch(work)
     work.remote("set-url", "origin", "missing.git")
 
-    cli.run("g work")
+    cli.run(f"{command} work")
     assert cli.failed
+    assert "delete" not in cli.logged.stdout
     assert "fetch failed: 'missing.git' does not appear to be a git repository" in stdout_lines(cli)
     assert work.current_branch == "stale"
     assert work.has_branch("stale")
+
+
+def test_groom_dry_run(cli, git):
+    repos = git.seeded_set("work")
+    work, other = repos.work, repos.seed
+    work.checkout("-b", "renamed")
+    work.push("-u", "origin", "renamed:elsewhere")
+    work.checkout("-b", "published")
+    work.commit_file("published.txt", "completed", "published work")
+    work.push("-u", "origin", "published")
+
+    # Merged from another machine: only a fetch can tell
+    other.run_git("fetch")
+    other.run_git("merge", "--no-ff", "origin/published", "-m", "merge published")
+    other.push("origin", "main")
+
+    expected = "would switch to main ↓2; would delete published †↥, renamed †↥ origin/elsewhere"
+    assert dry_run_lines(cli, work) == [f"published † (+1†)  {expected}"]
+    assert cli.succeeded
+    cli.run("g work")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main  switched to main ↓2; deleted published †↥, renamed †↥ origin/elsewhere"]
+    assert dry_run_lines(cli, work) == ["main  nothing to groom"]
+
+    # Already on the default branch
+    work.branch("done")
+    other.commit_file("more.txt", "more", "more work")
+    other.push("origin", "main")
+    assert dry_run_lines(cli, work) == ["main (+1†) ↓1  would pull ↓1; would delete done †"]
+
+
+@pytest.mark.parametrize("operation", [None, "rebase", "bisect"])
+def test_groom_keeps_branch_used_by_another_worktree(cli, git, operation):
+    # git would refuse to delete it, once it's gone from the remote
+    work, linked = git.seeded("work"), git("linked")
+    make_absorbed_branch_that_main_changed_since(work, "squash")
+    work.checkout("main")
+    work.branch("other")
+    work.run_git("worktree", "add", str(linked.cwd), "topic")
+    if operation == "rebase":  # Both detach `HEAD`: no worktree is on the branch then
+        linked.run_git("rebase", "main", check=False)  # Stops on a conflict
+
+    elif operation == "bisect":
+        linked.run_git("bisect", "start", "HEAD", "HEAD~2")
+
+    kept = f"can't groom topic: used by worktree at {short_path(linked.cwd)}"
+    assert dry_run_lines(cli, work) == ["main (+2†)  would delete other †", kept]
+    assert cli.failed
+    cli.run("g work")
+    assert cli.failed
+    assert stdout_lines(cli) == ["main (+1†)  pulled ↓-; deleted other †", kept]
+
+    # From that worktree
+    reason = f"can't check out main: used by worktree at {short_path(work.cwd)}"
+    if operation:
+        reason = f"can't groom topic: {operation} in progress"
+
+    assert dry_run_lines(cli, linked)[-1] == reason
+    cli.run("g linked")
+    assert cli.failed
+    assert stdout_lines(cli)[-1] == reason
+    assert work.has_branch("topic")
+    assert work.run_git("ls-remote", "--heads", "origin", "refs/heads/topic")
 
 
 def test_groom_workspace(cli, git):

@@ -24,3 +24,12 @@ jobs:
     - run: uv build
     - name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1
+
+  guide:
+
+    needs: publish  # Not before people can install what it describes
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/guide.yml
