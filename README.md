@@ -56,9 +56,9 @@ Preview with `mgit groom -n` first: it fetches, then shows which branches would 
 history suggests the work landed on the default branch. mgit can recognize squash merges and rebases
 too.
 
-**`mgit groom` cleans up merged branches without prompting, locally and on `origin`.** It deletes a
-branch only when it finds all of its work on the default branch. It fetches first, so the list can
-change. Read [how cleanup works](https://zsimic.github.io/mgit/groom/) before running it.
+**`mgit groom` deletes eligible local branches and their upstreams on `origin` without prompting.** It
+fetches again, so the list can change. Read [how cleanup works](https://zsimic.github.io/mgit/groom/)
+before running it.
 
 ## More to try
 

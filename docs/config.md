@@ -44,8 +44,8 @@ to know about it.
 
 - **Not named, the rule isn't used**, when it's in another file than `mgit.ini` (`unused_rules`). In
   `mgit.ini` it's an error, more likely a typo. When only such a rule matches, `place()` raises
-  `UnnamedFolderError`, with the line to add. An audit has its own verdict for that: these checkouts
-  aren't ones that no rule knows, "safe to remove".
+  `UnnamedFolderError`, with the line to add. An audit reports `rule needs a folder` for these
+  checkouts. Even without a main file, `mgit config` shows which shared rules need a folder.
 - **A shared file shouldn't name the folder itself.** Its rules can be more specific than those someone
   already has: their repos would go somewhere else from one day to the next.
 

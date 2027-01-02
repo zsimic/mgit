@@ -125,9 +125,9 @@ def test_help_color(cli, monkeypatch):
 
 def test_help_beyond_summary(cli):
     cli.run("report --help")
-    assert "Fetches first" not in cli.logged
+    assert "Can fetch and query GitHub" not in cli.logged
     cli.run("report health --help")
-    assert "Fetches first when the last fetch is old." in " ".join(cli.logged.stdout.split())
+    assert "Can fetch and query GitHub. Use --offline to skip both." in " ".join(cli.logged.stdout.split())
 
 
 def test_errors(cli, git):
@@ -519,6 +519,7 @@ def test_pull(cli, git):
 def test_pull_refusals(cli, git, monkeypatch):
     repos = git.seeded_set("repo")
     repo = repos.work
+    repo.run_git("config", "status.showUntrackedFiles", "no")
     repo.write_file("scratch.txt", "pending")
     cli.run("pull repo")
     assert cli.failed
@@ -647,6 +648,18 @@ def test_main(cli, git):
     cli.run("m repo")
     assert cli.succeeded
     assert stdout_lines(cli) == ["main (+2†)  already on default branch"]
+
+    # A file with the fallback name is never a branch, even when git checkout would restore it.
+    other = git.init("other", initial_branch="dev")
+    other.commit_file("main", "original", "Add main")
+    other.write_file("main", "mine")
+    cli.run("m other")
+    assert cli.failed
+    assert (other.cwd / "main").read_text() == "mine\n"
+
+    other.checkout("--orphan", "fresh")
+    cli.run("pending other")
+    assert "Add main" in cli.logged  # Unborn HEAD doesn't hide the work on dev
 
 
 def test_speed_up(cli, git, monkeypatch):

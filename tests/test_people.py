@@ -286,6 +286,11 @@ def test_agents_report(cli, git):
     commit(other, robin, 1)
     cli.run("r c --agents ./other")
     assert output(cli)[-1] == "none of people's commits signed by a coding agent"
+    cli.run("r c --agents --trend --lines --json ./other")
+    found = json.loads(cli.logged.stdout)
+    for counts in (found, found["people"][0]):
+        assert counts["agent_lines_added"] == counts["agent_lines_removed"] == 0
+        assert counts["trend"]["agents"] == [0] * 12
 
 
 def test_trend(cli, git):
@@ -328,6 +333,7 @@ def test_trend(cli, git):
     }
     robin_json, jane_json = found["people"]
     assert robin_json["trend"]["agents"] == found["agents"][0]["trend"]["commits"] == by_claude
+    assert jane_json["trend"]["agents"] == [0] * 12
     assert jane_json["trend"]["commits"] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
     assert len(starts) == 12
     assert starts[0] == found["since"]
@@ -338,6 +344,13 @@ def test_trend(cli, git):
     assert sum(found["trend"]["commits"]) == found["commits"]
     cli.run("r c --json ./work")
     assert "trend" not in cli.logged.stdout
+
+    fetch = repo.cwd / ".git/FETCH_HEAD"
+    fetch.touch()
+    os.utime(fetch, (1, 1))
+    cli.run("r c --since 2026-01-31 --trend ./work")
+    assert cli.failed
+    assert "--since is after the last fetch" in cli.logged.stderr
 
 
 def test_since():

@@ -166,7 +166,7 @@ class KnownFiles:
             return False
 
     def _holds_private_key(self, path: str) -> bool:
-        """No when it can't be read, or isn't there: a file deleted here, but still committed"""
+        """No when it can't be read, or isn't there: a file deleted here, but still tracked"""
         try:
             if not self._is_file(path):  # A pipe would block
                 return False
@@ -187,8 +187,8 @@ class Tooling:
 
     known: ClassVar[list[Tooling]]
 
-    def project_file(self, committed: Collection[str]) -> str | None:
-        return next((name for name in self.project_files if name in committed), None)
+    def project_file(self, tracked: Collection[str]) -> str | None:
+        return next((name for name in self.project_files if name in tracked), None)
 
 
 Tooling.known = [
@@ -203,10 +203,10 @@ Tooling.known = [
 class HintKind(enum.Enum):
     """In the order they're shown"""
 
-    COMMITTED = "committed, not ignored"
+    TRACKED = "tracked, not ignored"
     UNTRACKED = "untracked, not ignored"  # One `git add .` away from being committed
     MISSING = "missing from .gitignore"  # There or not: what the project's tools will leave
-    COMMITTED_IGNORED = "committed, but ignored"
+    TRACKED_IGNORED = "tracked, but ignored"
     ONLY_YOU = "ignored only for you"
 
 
@@ -222,7 +222,7 @@ class Hint:
 
     @property
     def order(self) -> tuple[bool, int, int, int]:
-        """Secrets first. For files committed though ignored, a rule of the user's own last (a matter of taste, not the repo's mistake),
+        """Secrets first. For files tracked though ignored, a rule of the user's own last (a matter of taste, not the repo's mistake),
         and the one with the most files first.
         """
         scope = list(Scope).index(self.rule.scope) if self.rule else 0
@@ -247,15 +247,15 @@ class Ignored:
         self.git = checkout.git.lossless()  # Paths are piped back in
         self.known = KnownFiles(checkout.path)
         listed = self._list("--others", "--ignored", "--directory")  # A folder ignored as a whole is one entry, never walked into
-        self._committed = set(self._list("--cached"))
-        self._committed_ignored = self._list("--cached", "--ignored")
+        self._tracked = set(self._list("--cached"))
+        self._tracked_ignored = self._list("--cached", "--ignored")
         self._expected = [
             (project_file, folder, f"{folder}{file}")
             for tooling in Tooling.known
-            if (project_file := tooling.project_file(self._committed))
+            if (project_file := tooling.project_file(self._tracked))
             for folder, file in tooling.leaves.items()
         ]
-        paths = [*listed, *self._committed_ignored, *(path for _, _, path in self._expected)]
+        paths = [*listed, *self._tracked_ignored, *(path for _, _, path in self._expected)]
         self._rules = self._read_rules([path for path in paths if not self._is_behind_link(path)])
         self.entries = self._read_entries(listed)
 
@@ -264,10 +264,11 @@ class Ignored:
 
     def _list(self, *args: str) -> list[str]:
         """Each path once: git repeats those in conflict"""
-        return list(dict.fromkeys(self.git.run("ls-files", "-z", *args, "--exclude-standard").checked().records))
+        paths = self.git.run("ls-files", "-z", *args, "--exclude-standard").checked().stdout
+        return list(dict.fromkeys(paths.split("\0")[:-1]))
 
     def _is_behind_link(self, path: str) -> bool:
-        """In a folder replaced by a symbolic link (a committed one, or `.venv`): `check-ignore` stops at the first one"""
+        """In a folder replaced by a symbolic link (a tracked one, or `.venv`): `check-ignore` stops at the first one"""
         return any((self.checkout.path / parent).is_symlink() for parent in PurePosixPath(path).parents if parent.name)
 
     def _read_rules(self, paths: list[str]) -> dict[str, Rule]:
@@ -275,7 +276,7 @@ class Ignored:
         if not paths:
             return {}
 
-        # `--no-index`: committed files too. Exits with 1 when no rule matches.
+        # `--no-index`: tracked files too. Exits with 1 when no rule matches.
         run = self.git.run("check-ignore", "-z", "-v", "--no-index", "--stdin", stdin="".join(f"{path}\0" for path in paths))
         if run.exit_code != 1:
             run.checked()
@@ -315,13 +316,13 @@ class Ignored:
     @cached_property
     def hints(self) -> list[Hint]:
         found: dict[tuple[HintKind, Rule | None, bool], dict[str, None]] = defaultdict(dict)  # Paths in order, each once
-        ignored = set(self._committed_ignored)
-        committed = sorted(self._committed - ignored)
+        ignored = set(self._tracked_ignored)
+        tracked = sorted(self._tracked - ignored)
 
         def add(kind: HintKind, path: str, rule: Rule | None = None, is_secret=False):
             found[kind, rule, is_secret][path] = None
 
-        for path in self._committed_ignored:
+        for path in self._tracked_ignored:
             if self._is_behind_link(path):
                 continue
 
@@ -329,9 +330,9 @@ class Ignored:
             known = self.known.find(path)
             is_secret = bool(known and known.is_secret)
             if is_secret or not self._is_on_purpose(path, rule):
-                add(HintKind.COMMITTED_IGNORED, path, rule, is_secret)
+                add(HintKind.TRACKED_IGNORED, path, rule, is_secret)
 
-        for kind, files in ((HintKind.COMMITTED, committed), (HintKind.UNTRACKED, self._list("--others"))):
+        for kind, files in ((HintKind.TRACKED, tracked), (HintKind.UNTRACKED, self._list("--others"))):
             for known in self._find_known(files):
                 add(kind, known.path, is_secret=known.is_secret)
 
@@ -346,7 +347,7 @@ class Ignored:
 
     def _missing(self, others: list[Hint]) -> list[Hint]:
         """What the `.gitignore` at the root should have, not said when one of the `others` is about such a folder already"""
-        said = [f"/{path}" for hint in others if hint.kind is not HintKind.COMMITTED_IGNORED for path in hint.paths]
+        said = [f"/{path}" for hint in others if hint.kind is not HintKind.TRACKED_IGNORED for path in hint.paths]
         found: dict[str, list[str]] = defaultdict(list)
         for project_file, folder, path in self._expected:
             rule = self._rules.get(path)
@@ -363,7 +364,7 @@ class Ignored:
         return (known for path in paths if (known := self.known.find(path)))
 
     def _is_on_purpose(self, path: str, rule: Rule | None) -> bool:
-        """Committed though ignored: a file there to have its folder committed, or anything a `.gitignore` made for tests ignores"""
+        """Tracked though ignored: a file there to have its folder tracked, or anything a `.gitignore` made for tests ignores"""
         folder, slash, name = path.rpartition("/")
         if name == ".gitkeep":
             return True

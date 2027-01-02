@@ -124,7 +124,7 @@ class Conflict:
 
     def extended(self, git: Git) -> bool:
         """The same edits, with extra lines inserted on the base, even inside a replacement"""
-        # Let git compare the bytes first (our text reads normalize line endings). Binary files report "-".
+        # Require zero removed lines. Binary files report "-".
         stats = git.run("diff", "--no-ext-diff", "--no-textconv", "--numstat", self.topic, self.base)
         if not stats.ok or stats.stdout.split("\t")[1:2] != ["0"]:
             return False
@@ -241,7 +241,7 @@ class Cleanup:
         that's a handful of base commits instead of tens of thousands (`git cherry` took 2.5 s on one), or of a few
         hundred that touch some of the same files, giant ones included (another 4.5 s).
         """
-        commits = self._files(f"{self.base.refname}..{ref.refname}")
+        commits = self._files(f"{self.base.refname}..{ref.refname}", topic=True)
         paths = set().union(*commits.values())
         if not paths:
             return None
@@ -262,8 +262,7 @@ class Cleanup:
         matching = [commit for commit, files in candidates.items() if files in wanted]
         patch_ids = self._patch_ids(*per_commit, *matching, squash=squash) if matching else {}
         landed = {patch_ids[commit] for commit in matching if commit in patch_ids}
-        own = {patch_ids[commit] for commit in per_commit if commit in patch_ids}
-        if own and own <= landed:
+        if per_commit and all(patch_ids.get(commit) in landed for commit in per_commit):
             return Absorbed.SQUASHED  # Each commit made it: rebase-merged, or a squash-merge of a single commit
 
         if patch_ids.get(self.squash_key) in landed:
@@ -291,14 +290,19 @@ class Cleanup:
         files = frozenset(line.partition("\t")[2] for line in run.lines if line.startswith(":")) if run.ok else None
         return (files, run.stdout) if files else (None, "")
 
-    def _files(self, *args: str) -> dict[str, frozenset[str]]:
-        """Files touched by each commit `git log <args>` lists, merges skipped: all of them, even with a pathspec"""
-        fmt = "--format=%x01%H"  # git quotes control characters in paths: \x01 only starts a commit
-        args = ("log", "--no-merges", "--no-renames", "--full-diff", "--name-only", fmt, *args)
+    def _files(self, *args: str, topic: bool = False) -> dict[str, frozenset[str]]:
+        """All files per commit even with a pathspec. Skip base merges and abandon this check on topic merges."""
+        fmt = "--format=%x01%H %P"  # git quotes control characters in paths: \x01 only starts a commit
+        selection = () if topic else ("--no-merges",)
+        args = ("log", *selection, "--no-show-signature", "--no-renames", "--full-diff", "--name-only", fmt, *args)
         run = self.git.run("-c", "core.quotePath=false", *args, env=self.literal)
         result = {}
         for chunk in run.stdout.split("\x01")[1:] if run.ok else ():
-            commit, *files = chunk.split("\n")
+            header, *files = chunk.split("\n")
+            commit, *parents = header.split()
+            if len(parents) > 1:  # A topic merge can add work in the resolution alone. Ordinary patches can't account for it.
+                return {}
+
             if any(files):  # An empty commit has no patch to compare
                 result[commit] = frozenset(file for file in files if file)
 
@@ -310,8 +314,17 @@ class Cleanup:
             return {}
 
         # `--full-index`: binary changes get their patch-id from the blob ids on the `index` line, never abbreviated
-        log = self.git.run("log", "--no-walk=unsorted", *self.plain_diff, "-p", "--format=commit %H", *commits)
-        ids = self.git.run("patch-id", "--stable", stdin=squash + log.stdout) if log.ok else log
+        log = self.git.run(
+            "log",
+            "--no-walk=unsorted",
+            "--no-show-signature",
+            *self.plain_diff,
+            "-p",
+            "--format=commit %H",
+            "--stdin",
+            stdin="\n".join(commits),
+        )
+        ids = self.git.run("patch-id", "--verbatim", stdin=squash + log.stdout) if log.ok else log
         result = {commit: patch_id for patch_id, commit in (line.split() for line in ids.lines)} if ids.ok else {}
         squash_id = result.pop("0" * len(commits[0]), None)  # `squash` went first: no `commit` line, the null oid
         if squash_id:
@@ -411,7 +424,7 @@ class BranchCleanup:
         """Always forced: mgit proved it absorbed into the base, `git branch -d` would check against `HEAD` instead,
         which may be behind the base, or another branch (`groom` deletes branches whichever one is checked out)
         """
-        return ("branch", "--delete", "--force", self.name)
+        return ("branch", "--delete", "--force", "--", self.name)
 
 
 @dataclass(frozen=True)
@@ -523,7 +536,7 @@ class Branch:
 
         # An upstream still present goes too: it must be on the remote mgit works with, and absorbed as well
         eligible = upstream.remote == self.refs.remote and upstream.branch != self.refs.default_branch and not cleanup.base.is_local
-        if eligible and cleanup.absorbed(upstream.ref):
+        if eligible and self.refs.tracking[upstream] == 1 and cleanup.absorbed(upstream.ref):
             return BranchCleanup(self.name, absorbed is Absorbed.SQUASHED, upstream)
 
 
@@ -539,6 +552,8 @@ class Refs:
         self.remote_heads: dict[str, str] = {}  # Branch each remote's `HEAD` points to, by remote name
         self.branches: dict[str, Branch] = {}  # Local branches, by name
         self.head = self._read()
+        # A second local branch may still need its upstream, even when this one could go.
+        self.tracking = Counter(branch.upstream for branch in self.branches.values() if branch.upstream)
 
     def __repr__(self):
         return f"Refs({short_path(self.git.path)})"
@@ -599,7 +614,7 @@ class Refs:
 
     def _activity_run(self, distance: str) -> GitRun:
         fmt = f"%(refname)%09%(committerdate:unix)%09%(upstream:track)%09{distance}%09%(subject)%00"
-        return self.git.run("for-each-ref", f"--format={fmt}", LOCAL_PREFIX)
+        return self.git.run("for-each-ref", f"--format={fmt}", LOCAL_PREFIX, env={"LC_ALL": "C"})
 
     def ref(self, refname: str) -> Ref | None:
         return self.refs.get(refname)
@@ -726,7 +741,8 @@ class Worktree:
 
     def _read(self):
         # `-z`: paths come as they are (no quoting), each entry ends with NUL, a rename's origin is an entry of its own
-        args = ("status", "--porcelain=v2", "--branch", "-z")
+        # A user's status preferences mustn't hide local work from pull or groom.
+        args = ("status", "--porcelain=v2", "--branch", "--ahead-behind", "--untracked-files=normal", "--ignore-submodules=none", "-z")
         entries = iter(self.git.run(*args).checked().stdout.split("\0"))
         for entry in entries:
             kind, _, rest = entry.partition(" ")
@@ -930,7 +946,8 @@ class LocalWork:
     """
 
     listed = 30  # Unpushed commits listed, at most: the newest
-    unpushed_range = ("HEAD", "--branches", "--not", "--remotes")
+    # HEAD may be unborn even when other branches have work. A detached HEAD can have work of its own.
+    unpushed_range = ("--ignore-missing", "HEAD", "--branches", "--not", "--remotes", "--")
 
     def __init__(self, git: Git):
         self.git = git  # Each part is read on first access (`mgit overview` needs only the counts)
@@ -938,12 +955,12 @@ class LocalWork:
     @cached_property
     def stashes(self) -> list[str]:
         """`stash@{0} WIP on main: ...`"""
-        return [one_line(record) for record in self.git.run("stash", "list", "-z", "--format=%gd %s").records]
+        return [one_line(record) for record in self.git.run("stash", "list", "-z", "--format=%gd %s").checked().records]
 
     @cached_property
     def unpushed_count(self) -> int:
         count = self.git.run("rev-list", "--count", *self.unpushed_range)
-        return int(count.output or 0) if count.ok else 0  # Fails on an unborn branch: nothing to lose
+        return int(count.checked().output)
 
     @cached_property
     def unpushed(self) -> list[str]:
@@ -952,11 +969,11 @@ class LocalWork:
             return []
 
         log = self.git.run("log", "-z", f"--max-count={self.listed}", "--format=%h %s", *self.unpushed_range)
-        return [one_line(record) for record in log.records] if log.ok else []
+        return [one_line(record) for record in log.checked().records]
 
     @cached_property
     def other_worktrees(self) -> list[str]:
-        worktrees = self.git.run("worktree", "list", "--porcelain").lines
+        worktrees = self.git.run("worktree", "list", "--porcelain", "-z").checked().records
         return [line.partition(" ")[2] for line in worktrees if line.startswith("worktree ")][1:]
 
     def __repr__(self):
@@ -964,10 +981,7 @@ class LocalWork:
 
     @classmethod
     def lost(cls, path: Path) -> list[str]:
-        """Runs in a worker thread: what only the checkout at `path` has, lost if it were removed and cloned again, as
-        counts (`1 stash`): uncommitted changes too (untracked files included, ignored ones aside). Empty: nothing, safe
-        to clone again (a `.venv` and other ignored files aside).
-        """
+        """Counts of local work at `path` that a fresh clone would lose. Excludes ignored files and local-only tags."""
         git = Git(path)
         work = cls(git)
         counts = (
@@ -1075,7 +1089,7 @@ class Snapshot:
         """
         result = {}
         folder = self.checkout.path
-        for line in self.checkout.git.lines("worktree", "list", "--porcelain"):
+        for line in self.checkout.git.run("worktree", "list", "--porcelain", "-z").checked().records:
             key, _, value = line.partition(" ")
             if key == "worktree":
                 folder = Path(value)
@@ -1177,7 +1191,7 @@ class Checkout:
         return self._change("fetch", "--all", "--prune")
 
     def checkout(self, branch: str) -> GitRun:
-        return self._change("checkout", branch)
+        return self._change("switch", "--", branch)  # Never interpret a missing branch as a file to restore
 
     def pull(self) -> GitRun:
         """Fast-forward only: stops with nothing touched when the branch diverged from its upstream"""
@@ -1233,7 +1247,7 @@ class Workspace:
         return f"Workspace({short_path(self.path)})"
 
     @classmethod
-    def scan(cls, path: Path) -> Workspace:
+    def scan(cls, path: Path, *, allow_empty=False) -> Workspace:
         """Every checkout directly inside `path`, and those along the levels of the clone rules' folders under it
         (`~/projects/{group}/{name}` for `~/projects`, `~/ws/ha/{name}` for `~/ws`), named by their path in it, hidden
         folders excepted: a layout can mix depths, checkouts deeper than the rules say aren't looked for
@@ -1262,7 +1276,7 @@ class Workspace:
 
         checkouts = [Checkout(child, str(child.relative_to(path))) for child in sorted(found, key=lambda x: x.relative_to(path).parts)]
 
-        if not checkouts:
+        if not checkouts and not allow_empty:
             raise CulpritError("No git checkouts in ", path)
 
         return cls(path, checkouts)
@@ -1501,6 +1515,9 @@ class GroomPlan(ABC):
             return f"{snapshot.operation or 'bisect'} in progress"
 
         if branch == snapshot.refs.head.branch:
+            if snapshot.operation:
+                return f"{snapshot.operation} in progress"
+
             return None if snapshot.worktree.is_clean else "pending changes"
 
         folder = snapshot.used_branches.get(branch)

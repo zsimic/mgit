@@ -31,8 +31,8 @@ possible forks or copies and doesn't affect the exit code.
 | `origin not canonical` | The fetch or push URL differs from your [host settings](rules.md#the-url-in-origin) |
 
 Before removing a clone, check for local work. `--list` can flag changes, stashes, unpushed
-commits and other worktrees. Even `nothing local` excludes ignored files such as `.env` and
-relies on your last fetch for remote branches.
+commits and other worktrees. `no local work found` relies on your last fetch for remote
+branches. Check ignored files such as `.env` and local-only tags yourself.
 
 ## Fix origins
 

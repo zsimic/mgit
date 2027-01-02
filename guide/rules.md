@@ -13,8 +13,9 @@ mgit reads `mgit.ini`, and all other `.ini` files in the same folder. Your work 
 git.example.com/{owner}/{name} = ~/work/{owner}/{name}
 ```
 
-The order of files, and of lines, doesn't matter. If two files have a line for the same repo or host,
-the one in `mgit.ini` wins. Other files must agree. `mgit config` shows all of them.
+The order of files and lines doesn't matter. For the same pattern or host in a section,
+`mgit.ini` wins. Other files must agree. `mgit config` shows all of them, including shared rules
+waiting for a folder. Files whose names start with a dot are skipped.
 
 ### Share rules with a team
 
@@ -75,6 +76,8 @@ they're from. This rule puts `acme/web-kit` in `~/projects/web/kit`.
 [clone]
 git.example.com/acme/{group}-{name} = ~/projects/{group}/{name}
 ```
+
+If splitting the name produces a folder named `.`, `..` or `.git`, mgit refuses the destination.
 
 For `acme/web-ui-kit`, the group can be `web` or `web-ui`, and mgit stops there. A script of yours can
 tell which it is. Save this one in `~/bin/repo-group`, and make it executable with

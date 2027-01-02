@@ -54,9 +54,9 @@ Only your rules count, not what else you have cloned. `mgit clone requests` won'
 A short name is never a path, even if there's such a folder where you are. For a folder, start with
 `./`, `../`, `~/` or `/`: `mgit info ./requests`, or `mgit info .` for the current one.
 
-If the repo isn't cloned yet, mgit asks the hosts in your rules whether they have it. It stops if
-several have a repo of that name, or if one can't be reached. Give the full link then. To get a
-repo of the same name from another host than the one in your rule, give its full link too.
+For a short name with no local match, mgit asks the hosts in your rules whether they have it.
+For a single word it does this only with 2 to 29 characters. Otherwise use `owner/name` or a link.
+Use the full link to choose a host when several have the repo or one is unreachable.
 
 The repo's name must start and end with a letter or digit, without `--` in it. It can have a dot before
 that, like `.github`. For any other, give the full link, or the checkout's folder (`./my--repo`).
@@ -64,8 +64,8 @@ that, like `.github`. For any other, give the full link, or the checkout's folde
 Case doesn't matter: `nixos/nix` finds an existing `~/src/NixOS/nix`. A new clone keeps the case you
 gave, or your rule's.
 
-`mgit clone -n` asks no host. It shows what your rules say, whether the repo exists or not. If they
-allow several repos, it lists them.
+`mgit clone -n` skips remote checks and lists every repo your rules allow. It still runs
+[configured commands](rules.md#folders-not-in-the-link) to work out the destination.
 
 ## Find a clone
 
@@ -137,7 +137,7 @@ two it did, then shows the status on one line.
     `ccd reque`. If several match, they're listed and you stay where you are.
 - A word can also match a folder of checkouts: `ccd my-team` goes to `~/src/my-team`, and shows a line
     for each checkout in it. If there's only one, you go to that checkout.
-- `--if-old` only fetches if the last fetch is over 12 hours old. You're already in the folder by
+- `--if-old` skips repos [fetched or cloned recently](status.md). You're already in the folder by
     then, so you can stop it with Ctrl-C. To never wait for the network, use `mgit status --short`
     instead.
 - If the checkout you name is [misplaced](audit.md#verdicts), `ccd` warns you and clones its repo

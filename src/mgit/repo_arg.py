@@ -115,7 +115,8 @@ class Link(RepoArg):
 
         path, past_repo, _ = path.partition("/-/")
         parts = path.strip("/").split("/")
-        last = None if any(part in self.file_views for part in parts[2:]) else self._last(parts, is_ssh or bool(past_repo))
+        ends = is_ssh or bool(past_repo) or self.scheme in ("git", "git+https", "git+http")
+        last = self._last(parts, ends)
         self.is_whole = last is not None
         parts = parts if last is None else parts[: last + 1]
         names = [part.partition("@")[0] for part in parts]  # `@rev` dropped: `@` is in no owner or repo name
@@ -161,16 +162,19 @@ class Link(RepoArg):
         """`text` without its query and fragment"""
         return re.split(r"[?#]", text.strip(), maxsplit=1)[0]
 
-    @staticmethod
-    def _last(parts: list[str], ends: bool) -> int | None:
+    @classmethod
+    def _last(cls, parts: list[str], ends: bool) -> int | None:
         """Which of `parts` is the repo's name, when that's clear: the one in `.git`, or the last one when they're known to end
         with the repo (`ends`), at a revision or not (`requests@v2`, `requests@feature/x`)
         """
         for i, part in enumerate(parts):
-            if part.partition("@")[0].endswith(".git"):
+            if not ends and i >= 2 and part in cls.file_views:
+                return None  # A file inside the repo can itself end in .git
+
+            if part.partition("@")[0].endswith(".git") or (ends and "@" in part):
                 return i
 
-        return next((i for i, part in enumerate(parts) if "@" in part), len(parts) - 1) if ends else None
+        return len(parts) - 1 if ends else None
 
 
 class ShortName(RepoArg):

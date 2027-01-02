@@ -1106,8 +1106,10 @@ class OriginRepair:
         if push:
             git = Git(path)
             current = git.run("remote", "get-url", "--push", "origin").output
-            push_fix = (current, push) if current != push else None
             pushurl = git.run("config", "--get", "remote.origin.pushurl").ok
+            # Without a pushurl, changing the fetch URL can undo an already correct push destination.
+            if current != push or (fetch_fix and not pushurl and fetch != push):
+                push_fix = (current, push)
 
         return cls(path, fetch_fix, push_fix, pushurl) if fetch_fix or push_fix else None
 

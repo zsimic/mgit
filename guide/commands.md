@@ -17,7 +17,7 @@ the checkout you're in, or the current folder outside a checkout.
 | Command | Short | What it does |
 | --- | --- | --- |
 | `mgit` or `mgit status` | `s` | Show [local status](status.md). `--short` (`-s`): one line, no files |
-| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status. Also takes `-s`. `--if-old`: only if the last fetch is over 12 hours old |
+| `mgit fetch` | `f` | Fetch all remotes with pruning, then show status. Also takes `-s`. `--if-old` skips [recent fetches and clones](status.md) |
 | `mgit groom` | `g` | Fetch and [clean up merged branches](groom.md) locally and on `origin`. Preview with `-n` |
 | `mgit branches` | `b` | List local branches and [cleanup candidates](groom.md) |
 | `mgit pending` | | List edits, stashes and unpushed commits |
@@ -26,7 +26,7 @@ the checkout you're in, or the current folder outside a checkout.
 
 ### Why `mgit main`?
 
-You're working on a branch, and need to go back to the default one for a moment. `git checkout main`
+You're working on a branch, and need to go back to the default one for a moment. `git switch main`
 does it, except in the repos where that branch is called `master`, or something else. With many
 repos, `mgit m` saves you from looking up which name each one uses.
 

@@ -12,7 +12,7 @@
     [`ccd` function](https://zsimic.github.io/mgit/clone/#cd-there-in-one-go) for your shell, that takes
     you to a repo and clones it first if needed
 - `mgit clone --pull`: if the repo is already there, updates it as `mgit pull` does
-- `mgit fetch --if-old`: doesn't fetch again what was fetched in the last 12 hours
+- `mgit fetch --if-old` skips [recent fetches and clones](status.md)
 - `mgit groom --dry-run` (`-n`): shows which branches would go, and what would stop it
 - `-s` is short for `--short`, in `mgit status` and `mgit fetch`
 - `mgit report health` and `mgit report contributors` take a link or a short name, for a repo that's
@@ -41,13 +41,22 @@
     - `contributors`: `trend_starts`, `trend`, `bot_trend` and `agent_trend` are now in `trend`, as
         `starts`, `commits`, `bots` and `agents`. A person's `trend` has `commits` too. `repo` is new.
     - `health`: `releases` is now `release_count`
-    - `ignored`: one checkout is in a `checkouts` list too, as for a folder of them
+    - `ignored`: one checkout is in a `checkouts` list too, as for a folder of them. Hint kinds
+        `committed` and `committed-ignored` are now `tracked` and `tracked-ignored`, since they
+        include newly staged files.
 - Options must be given in full: `--dry` isn't taken for `--dry-run` anymore
 - `mgit groom` names the branch it deletes on `origin`, when it's not called like the local one
 - `mgit main` says `switched to main`, as `mgit groom` does
 
 ### Fixed
 
+- `mgit main` could discard edits to a file named `main` when the branch was missing
+- `mgit pull` and `mgit groom` now check for untracked files even if Git hides them in status
+- `mgit groom` distinguishes changes that differ only in whitespace and keeps branches sharing a
+  live upstream. It also keeps the current branch during a Git operation.
+- `mgit pending` finds unpushed commits on other branches even before the current one's first commit
+- `mgit upkeep fix-origin` preserves a configured push destination when changing the fetch URL
+- `mgit overview --all` continues past an empty folder
 - A web link to `gitlab.com/group/sub/repo` is never taken for `group/sub`, when you have no rule for
   subgroups
 - `mgit groom ""` cleaned up all the checkouts of the current folder, easy to run by mistake in a script

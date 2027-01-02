@@ -177,6 +177,7 @@ def console(color: bool | None = None, width: int | None = None, stderr: bool = 
     result = SafeConsole(
         highlight=False,  # `rich` would otherwise color numbers, paths and URLs on its own
         force_terminal=True if color else None,  # None: `rich` looks whether output is a terminal
+        no_color=False if color else None,  # An explicit --color always overrides NO_COLOR
         color_system=None if color is False else "auto",
         width=width,
         stderr=stderr,
@@ -715,6 +716,9 @@ def overview(found: Overview, rules: Sequence[CloneRule], shown: int = 5) -> Gro
     lines: list[RenderableType] = [head]
     if rules:
         lines.extend(detail_lines([("rule", Text(repr(rule))) for rule in rules]))
+
+    if not found.workspace.checkouts:
+        return Group(*lines)
 
     table = Table.grid(padding=(0, 2))
     table.add_column(no_wrap=True, overflow="ellipsis", max_width=40)  # The one cut when the terminal is too narrow
@@ -1429,8 +1433,8 @@ class IgnoredReport:
             text.append(f"  ({hint.project_file})", style=Style.note)
 
         if hint.is_secret:
-            committed = hint.kind in (HintKind.COMMITTED, HintKind.COMMITTED_IGNORED)
-            text.append("  may hold a private key" + (", to revoke if it was pushed" if committed else ""))
+            tracked = hint.kind in (HintKind.TRACKED, HintKind.TRACKED_IGNORED)
+            text.append("  may hold a private key" + (", to revoke if it was pushed" if tracked else ""))
 
         return [Text(hint.kind.value, style=Style.problem if hint.is_secret else Style.severities["manual"]), text]
 
@@ -1772,7 +1776,7 @@ def detail_lines(rows: list[tuple[str, Text]]) -> list[Text]:
 
 
 def checkout_text(entry: AuditEntry) -> Text:
-    """`~/a/b  misplaced, nothing local: safe to re-clone`: a checkout `mgit info` was pointed at, away from its folder
+    """`~/a/b  misplaced, no local work found`: a checkout `mgit info` was pointed at, away from its folder
     (or with none)
     """
     text = Text(short_path(entry.path)).append("  ")
@@ -1810,15 +1814,12 @@ def audit_entry(entry: AuditEntry, name: str, width: int) -> Text:
 
 
 def local_work_text(entry: AuditEntry) -> Text:
-    """`, nothing local: safe to re-clone` (or `to remove`, for a duplicate or when no rule matches its origin), or what
-    would be lost, see `LocalWork.lost()`
-    """
+    """What LocalWork.lost() found. Ignored files and local-only tags are outside the scan."""
     if entry.local_work is None:
         return Text()
 
     if not entry.local_work:
-        action = "remove" if entry.verdict.name in ("NO_RULE", "DUPLICATE") else "re-clone"
-        return Text(f", nothing local: safe to {action}", style=Style.note)
+        return Text(", no local work found", style=Style.note)
 
     return Text(", ").append(f"local work: {', '.join(entry.local_work)}", style=Style.severities["manual"])
 

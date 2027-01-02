@@ -70,6 +70,17 @@ def test_groom_deletes_every_groomable_branch(cli, git):
     assert stdout_lines(cli) == ["main (+1)  pulled ↓-"]
 
 
+def test_groom_keeps_shared_upstream(cli, git):
+    work = git.seeded("work")
+    make_cleanable_remote_branch(work)
+    work.run_git("branch", "--track", "other", "origin/published")
+    work.write_file("pending", "still using published")
+    cli.run("g work")
+    assert cli.succeeded
+    assert work.has_branch("other")
+    assert work.run_git("ls-remote", "origin", "refs/heads/published")
+
+
 def test_groom_on_default_branch(cli, git):
     # `published` was merged on `origin/main` only, local `main` is behind: `git branch -d` would refuse it
     # Pending changes are in the way of a pull, not of deletions
@@ -147,7 +158,7 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
     assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
     # Squash check: the branch's changes since its fork point, as one patch, all patch-ids in one run
     assert "refs/remotes/origin/main...refs/heads/topic" in cli.logged.stderr
-    assert cli.logged.stderr.count(" patch-id --stable") == 1
+    assert cli.logged.stderr.count(" patch-id --verbatim") == 1
     assert cli.logged.stderr.count(" merge-tree --write-tree") == 1  # Found before any retry at earlier commits
 
     cli.run(f"g {work.cwd.name}")
@@ -166,7 +177,7 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic †"]
     assert " patch-id " in cli.logged  # Recognized by patch-ids, not by `--merged`
-    assert cli.logged.stderr.count(" patch-id --stable") == 1  # Each commit has its equivalent
+    assert cli.logged.stderr.count(" patch-id --verbatim") == 1  # Each commit has its equivalent
 
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
@@ -253,6 +264,35 @@ def test_groom_keeps_partially_landed_branch(cli, git):
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic ↑gone  nothing to groom"]
+    assert work.has_branch("topic")
+
+
+def test_groom_keeps_merge_resolution(cli, git):
+    work = git.init("work")
+    work.checkout("-b", "topic")
+    work.commit_file("file", "topic", "topic")
+    work.checkout("main")
+    work.commit_file("other", "main", "other")
+    work.checkout("topic")
+    work.run_git("merge", "--no-commit", "main")
+    work.commit_file("file", "only in the merge", "resolve")
+    work.checkout("main")
+    work.run_git("cherry-pick", "topic^1")
+    work.commit_file("file", "revised", "revise")
+    cli.run("g work")
+    assert cli.succeeded
+    assert work.has_branch("topic")
+
+
+@pytest.mark.parametrize("contents", ["a b", "ab\r"])
+def test_groom_keeps_distinct_text(cli, git, contents):
+    work = git.init("work")
+    work.checkout("-b", "topic")
+    work.commit_file("file", contents, "topic")
+    work.checkout("main")
+    work.commit_file("file", "ab", "different")
+    cli.run("g work")
+    assert cli.succeeded
     assert work.has_branch("topic")
 
 

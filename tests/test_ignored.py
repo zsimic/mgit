@@ -111,13 +111,13 @@ def test_ignored(cli, work):
 
     hints = [(hint["kind"], hint["secret"], hint["paths"], hint["rule"] and hint["rule"]["pattern"]) for hint in report["hints"]]
     assert hints == [
-        ("committed", True, ["api/id_rsa", "api/server.pem"], None),
+        ("tracked", True, ["api/id_rsa", "api/server.pem"], None),
         ("only-you", True, ["cli/id_rsa"], "/cli/id_rsa"),
-        ("committed", False, ["api/__pycache__/"], None),
+        ("tracked", False, ["api/__pycache__/"], None),
         ("untracked", False, ["cli/node_modules/", "env/"], None),
         ("missing", False, [".venv/"], None),  # It ignores itself. Not `__pycache__/`: there's a hint about one already
-        ("committed-ignored", False, ["build/api.md", "build/index.md"], "build/"),  # The most files first
-        ("committed-ignored", False, ["deploy.gen"], "*.gen"),
+        ("tracked-ignored", False, ["build/api.md", "build/index.md"], "build/"),  # The most files first
+        ("tracked-ignored", False, ["deploy.gen"], "*.gen"),
         ("only-you", False, [".tox/"], ".tox/"),
     ]
 
@@ -135,16 +135,24 @@ def test_ignored(cli, work):
         < lines.index("pkg/.gitignore:1 *.tmp pkg/c.tmp")
         < lines.index(".git/info/exclude:1 notes/ notes/")
     )
-    assert "committed, but ignored api/id_rsa .gitignore:7 id_rsa may hold a private key, to revoke if it was pushed" in lines
+    assert "tracked, but ignored api/id_rsa .gitignore:7 id_rsa may hold a private key, to revoke if it was pushed" in lines
     assert sum("api/id_rsa" in line for line in lines) == 1
     assert "c2VjcmV0" not in cli.logged
 
 
 def test_nothing_ignored(cli, git):
-    git.init("work")
+    repo = git.init("work")
     cli.run("report ignored work")
     assert cli.succeeded
     assert cli.logged.stdout.split() == [cli.logged.stdout.split()[0], "nothing", "ignored"]
+
+    repo.write_file(".gitignore", "*.log")
+    repo.write_file("\nodd\r.log", "")
+    repo.add_file(".DS_Store", "staged only")
+    cli.run("report ignored work --json")
+    (report,) = json.loads(cli.logged.stdout)["checkouts"]
+    assert report["ignored"][0]["path"] == "\nodd\r.log"
+    assert report["hints"][0]["kind"] == "tracked"
 
 
 def test_ignored_workspace(cli, git):

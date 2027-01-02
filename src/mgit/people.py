@@ -18,7 +18,7 @@ from functools import cached_property
 from itertools import zip_longest
 from typing import ClassVar, NamedTuple, TYPE_CHECKING
 
-from mgit.git import CulpritError, in_parallel
+from mgit.git import CulpritError, in_parallel, MgitError
 from mgit.model import one_line
 
 if TYPE_CHECKING:
@@ -72,6 +72,9 @@ class Since:
 
     def start(self, end: float) -> float:
         """Where the window starts, epoch seconds: a duration counts back from `end`"""
+        if self.date is not None and self.date > end:
+            raise MgitError(f"--since is after the last fetch ({iso_date(end)}). Fetch again or choose an earlier date.")
+
         return self.date if self.date is not None else max(0, end - (self.duration or 0))
 
 
@@ -772,7 +775,8 @@ class Contributors:
     def count_lines(self, counter: LineCounter):
         """`--lines`: how many each one added and removed, takes a few seconds on a long history"""
         counted = counter.by_credit(self.credits)
-        by_author = self.credited({credit: CommitStats(lines=counted.get(credit, Lines())) for credit in self.commit_times})
+        stats = {credit: CommitStats(lines=counted.get(credit, Lines())) for credit in self.commit_times}
+        by_author = self.credited(stats, CommitStats(lines=Lines()))
         for who in (*self.people, *self.bots):
             who.lines = sum((by_author[author].lines or Lines() for author in who.authors), Lines())
 
@@ -781,12 +785,13 @@ class Contributors:
 
     def count_trends(self, periods: Periods):
         """`--trend`: how many commits in each period"""
-        by_author = self.credited({credit: CommitStats(trend=periods.trend(times)) for credit, times in self.commit_times.items()})
+        none = periods.trend(())  # A count for each period, even when there's no one
+        stats = {credit: CommitStats(trend=periods.trend(times)) for credit, times in self.commit_times.items()}
+        by_author = self.credited(stats, CommitStats(trend=none))
         for who in (*self.people, *self.bots):
             who.trend = sum((by_author[author].trend or Trend() for author in who.authors), Trend())
 
         self.periods = periods
-        none = periods.trend(())  # A count for each period, even when there's no one
         self.trend = sum((who.trend or Trend() for who in self.people), none)
         self.bot_trend = sum((who.trend or Trend() for who in self.bots), none)
 
@@ -796,7 +801,7 @@ class Contributors:
         trends = [who.trend.counts for who in self.people if who.trend]
         return Trend(tuple(sum(map(bool, counts)) for counts in zip(*trends, strict=True))) if trends else self.trend or Trend()
 
-    def credited(self, counted: Mapping[Credit, CommitStats]) -> dict[Author, CommitStats]:
+    def credited(self, counted: Mapping[Credit, CommitStats], empty: CommitStats) -> dict[Author, CommitStats]:
         """What was `counted`, by author, also added to what agents signed"""
         by_author: defaultdict[Author, CommitStats] = defaultdict(CommitStats)
         agents: defaultdict[Author, AgentUse] = defaultdict(AgentUse)
@@ -806,16 +811,20 @@ class Contributors:
                 agents[credit.author] += AgentUse.of(credit.agents, tally)
 
         if self.agents:
-            self.add_agents(agents)
+            self.add_agents(agents, empty)
 
         return by_author
 
-    def add_agents(self, by_author: Mapping[Author, AgentUse]):
-        """`--agents`: what they signed of each author's commits, people's only"""
+    def add_agents(self, by_author: Mapping[Author, AgentUse], empty: CommitStats = CommitStats()):
+        """`--agents`: include zeroes for counts requested even when no agent signed a commit."""
+        zero = AgentUse(empty)
+        total = (self.agents or AgentUse()) + zero
         for person in self.people:
-            person.agents = sum((by_author.get(author, AgentUse()) for author in person.authors), person.agents or AgentUse())
+            signed = sum((by_author[author] for author in person.authors if author in by_author), zero)
+            person.agents = person.agents + signed if person.agents else signed
+            total += signed
 
-        self.agents = sum((person.agents or AgentUse() for person in self.people), AgentUse())
+        self.agents = total
 
     @property
     def agent_people(self) -> Counter[str]:

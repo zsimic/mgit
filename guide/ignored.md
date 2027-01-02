@@ -13,9 +13,9 @@ give it a path.
   <span class="dim">~/.config/git/ignore:2</span>  node_modules/  web/node_modules/
 
 <b>worth a look</b>
-  <span class="problem">committed, not ignored</span>  <span class="problem">deploy/server.key</span>  may hold a private key, to revoke if it was pushed
-  <span class="manual">committed, but ignored</span>  docs/build/api.md, docs/build/index.md  <span class="dim">.gitignore:12 build/</span>
-  <span class="manual">ignored only for you</span>    web/node_modules/  <span class="dim">~/.config/git/ignore:2 node_modules/</span>
+  <span class="problem">tracked, not ignored</span>  <span class="problem">deploy/server.key</span>  may hold a private key, to revoke if it was pushed
+  <span class="manual">tracked, but ignored</span>  docs/build/api.md, docs/build/index.md  <span class="dim">.gitignore:12 build/</span>
+  <span class="manual">ignored only for you</span>  web/node_modules/  <span class="dim">~/.config/git/ignore:2 node_modules/</span>
 </code></pre>
 
 Each row shows a rule, its location and up to three examples. A whole ignored directory counts
@@ -28,13 +28,13 @@ These hints don't change files or make the command fail.
 
 | Hint | Means |
 | --- | --- |
-| `committed, not ignored` | Git tracks a file nobody means to commit: generated, `.DS_Store`, a private key |
+| `tracked, not ignored` | Git tracks a file nobody means to commit: generated, `.DS_Store`, a private key |
 | `untracked, not ignored` | The same, not tracked yet: `git add .` would add it |
 | `missing from .gitignore` | The root `.gitignore` lacks what your project's tools create, such as `node_modules/` |
-| `committed, but ignored` | Git tracks a file that a rule ignores. New files like it would go unnoticed |
+| `tracked, but ignored` | Git tracks a file that a rule ignores. New files like it would go unnoticed |
 | `ignored only for you` | Only your own rules hide it, so someone else could commit it |
 
-Here `committed` includes newly staged files.
+A newly staged file is already tracked.
 
 **If a private key was pushed, replace it and revoke the old one.** Deleting the file, even from
 the history, doesn't take it back from anyone who has it.
@@ -52,7 +52,7 @@ On a [folder of checkouts](workspaces.md), mgit shows just the hints.
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit r i ~/src
 <b>acme/api</b>
-  <span class="problem">committed, not ignored</span>   <span class="problem">deploy/server.key</span>  may hold a private key, to revoke if it was pushed
+  <span class="problem">tracked, not ignored</span>     <span class="problem">deploy/server.key</span>  may hold a private key, to revoke if it was pushed
 <b>acme/web</b>
   <span class="manual">missing from .gitignore</span>  node_modules/  <span class="dim">(package.json)</span>
 <span class="dim">nothing worth a look in 14 other checkouts</span>

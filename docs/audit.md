@@ -17,7 +17,7 @@ of `MgitConfig.roots()`.
   a shared root commit (smallest oid if several) is a hint only. `--list` includes these even
   when the verdict is OK. Only non-OK verdicts affect audit's exit status.
 - `LocalWork.lost()` checks changes, stashes, commits absent from remote-tracking refs and
-  additional worktrees for misplaced, duplicate and some unmatched clones. Its "nothing local"
+  additional worktrees for misplaced, duplicate and some unmatched clones. Its "no local work found"
   message excludes ignored files and local-only tags. Stale refs can mislead. Moving a clone
   can break absolute paths in virtual environments, worktrees and IDE settings, so mgit
   neither moves nor removes it.
@@ -37,6 +37,7 @@ planned writes. Without `-n`, it checks proposed URLs with `ls-remote <url> HEAD
 That only shows a repo is there, not that it's the same one: placement has to
 [match the whole origin](./clone.md#from-a-link-to-a-checkout).
 
-`OriginRepair.commands` sets fetch first, adding a push URL only when needed. Re-reading
-effective URLs catches `insteadOf` surprises. A later error doesn't roll back earlier writes.
-Its exit status reflects failed fixes, so run the audit again to find remaining verdicts.
+`OriginRepair.commands` sets fetch first, adding a push URL only when needed. If the current fetch URL
+doubles as the desired push URL, preserve it with an explicit `pushurl` when fetch changes. Re-reading
+effective URLs catches `insteadOf` surprises. A later error doesn't roll back earlier writes. Its exit
+status reflects failed fixes, so run the audit again to find remaining verdicts.

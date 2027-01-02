@@ -19,7 +19,7 @@ a switch, fetch or pull is about to discard.
 The last push may never have reached this clone. With a gone `origin` upstream and remote
 base, `Cleanup._conflicts()` checks that merging changes only regular files in conflict.
 `Conflict.extended()` first compares blobs with `--numstat`. It rejects deletions and binary
-data before text processing can normalize line endings.
+data before comparing the added lines.
 
 If both sides added a file, insertions suffice. Otherwise they might restore a deletion.
 Require identical ancestor ranges and preserve local additions in order within each range,
@@ -31,12 +31,15 @@ paths. One tree must account for the **whole** branch at once.
 
 ## Patch-ids without `git cherry`
 
-On conflicts `_landed()` first compares file sets from non-merge commits. Equivalent patches
+On conflicts `_landed()` skips base merges and stops if the topic has a merge of its own.
+A resolution can contain work missing from both parents. For ordinary commits, equivalent patches
 touch the same files. Filter by paths where possible, using literal pathspecs and `--full-diff`
 to retain changes outside them. Only read a potential squash diff if some candidate touches
 a subset of the topic's paths. Its raw headers give the exact set.
 
-One `log -p` and one `patch-id --stable` cover remaining candidates. The squash patch goes
+One `log -p` and one `patch-id --verbatim` cover remaining candidates. Spaces can change
+a string literal or indentation. Every nonempty topic commit needs a match unless the
+whole squash matches or an earlier tree accounts for the branch. The squash patch goes
 first, identified by the null oid. Disable external diffs, text conversion, color and renames.
 Full blob IDs matter for binary changes. See [decoding](./running-git.md#decoding).
 
@@ -46,7 +49,7 @@ A branch adding then deleting 11,521 files went from 226 MB and a decoding crash
 
 ## Freshness is the `FETCH_HEAD` mtime
 
-Git 2.54 touched it even on a failed fetch. A linked worktree considers the newest of its own
-and the common file. A fresh clone can lack both. Status then omits the age. For history reports
-`Snapshot.as_of` also tries the initial clone reflog entry. [Health](./health.md) treats an
-empty `FETCH_HEAD` as suspect even when recent.
+Git 2.54 touched it even on a failed fetch. A linked worktree considers the newest of its own and the
+common file. A fresh clone can lack both. Status then omits the age. For history reports
+`Snapshot.as_of` also tries the initial clone reflog entry. [Health](./health.md) and `fetch --if-old`
+treat an empty `FETCH_HEAD` as suspect even when recent.

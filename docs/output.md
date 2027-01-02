@@ -29,7 +29,7 @@ update it too. Check on actual terminals, particularly narrow ones, and through 
 - Use `Text` for paths containing brackets. Disable automatic highlighting of numbers and
   URLs. Append styled spans separately so later additions don't inherit the first style.
 - Keep `force_terminal=None` in auto mode for terminal and environment detection. Test
-  `NO_COLOR` and pipes separately from interactivity.
+  `NO_COLOR` and pipes separately from interactivity. Explicit `--color always` wins over `NO_COLOR`.
 - Use single-cell symbols. Emoji width and variation selectors differ by terminal. Rich
   strips some trailing spaces, so pad on the left.
 - Use purple for local state and teal for remote. Dim counts superseded by a likely rewrite.

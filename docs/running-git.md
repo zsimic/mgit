@@ -33,7 +33,7 @@ so Git can clean up lock files and SSH stops too. Escalate only after five secon
 
 - Default decoding replaces invalid bytes for display. `Git.lossless()` uses surrogate escapes
   for patches and paths passed back to Git. Replacement could make different bytes compare
-  equal. Text mode still normalizes line endings.
+  equal. Decode bytes explicitly so CR and CRLF survive both ways.
 - Split lines at newline only. `splitlines()` also splits on characters allowed in branch
   names. Free text can contain a carriage return. Use NUL-ended records, free text last,
   then `one_line()` for display. See `test_hostile_content`.

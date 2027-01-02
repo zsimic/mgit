@@ -14,7 +14,6 @@ uv sync
 Prefer the `cli` and `git` fixtures in `tests/conftest.py`. They isolate configuration and
 use throwaway checkouts. Leave pytest's temporary directory outside the mgit checkout so
 the fixtures can verify their location and discovery tests don't find an enclosing repo.
-If color assertions fail, check whether the shell exports `NO_COLOR`.
 
 [Main command tests](../tests/test_cli.py) count Git calls using `-vv`.
 `tests/test_model.py` covers distinctions that don't show in the CLI.

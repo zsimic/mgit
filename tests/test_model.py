@@ -338,12 +338,12 @@ def test_cleanup(cli, git, caplog):  # noqa: ARG001
         "origin",
         "refs/heads/squashed",
     )
-    assert squashed.cleanup.local_command == ("branch", "--delete", "--force", "squashed")
+    assert squashed.cleanup.local_command == ("branch", "--delete", "--force", "--", "squashed")
     fresh = refs.branch("fresh")
     assert fresh
     assert fresh.cleanup
     assert fresh.cleanup.remote_command is None
-    assert fresh.cleanup.local_command == ("branch", "--delete", "--force", "fresh")
+    assert fresh.cleanup.local_command == ("branch", "--delete", "--force", "--", "fresh")
 
 
 def test_cleanup_without_remote(cli, git):  # noqa: ARG001

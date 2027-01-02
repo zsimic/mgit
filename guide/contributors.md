@@ -64,6 +64,8 @@ mgit r c --json --emails | jq '.people[] | select(.name == "Jane Doe").authors'
 `--json` includes everyone, bots included. Addresses are counted unless you request `--emails`.
 An `id` is unique within one report and can change between reports. With `--trend`, `.trend.starts` has
 the start of each period, and every `.trend.commits` the commits in each, for the project or a person.
+With `--agents`, the corresponding `.trend.agents` counts commits signed by agents, including zeroes.
+If your `--since` date is later than the last fetch, fetch again or choose an earlier date.
 
 ## Bots
 

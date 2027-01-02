@@ -41,7 +41,9 @@ The bars on `carried` count people with commits in each part. A `·` means zero.
 
 mgit uses the last fetch time, or the clone time when available. It fetches if that's unknown,
 over 12 hours old, or the last fetch left an empty `FETCH_HEAD`. If the fetch fails, try
-`mgit r h --offline` to use local history and any recent GitHub answers.
+`mgit r h --offline` to use local history and any recent GitHub answers. Choose a `--since` date
+no later than the last fetch. To skip [configured commands](rules.md#folders-not-in-the-link)
+that resolve names, give the checkout's path.
 
 For github.com repos, mgit asks GitHub for archive status, stars and issues. It caches each answer for
 12 hours: delete `~/.cache/mgit/forge` to ask again sooner. For private repos or higher limits, it uses

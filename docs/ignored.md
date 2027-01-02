@@ -9,8 +9,7 @@ Hints alone leave exit status zero.
 
 - `ls-files --others --ignored --directory` counts entire ignored directories once. On one
   checkout this took 0.02 s versus 7 s for `status --ignored`. Separate index reads find
-  tracked paths and the subset that matches ignore rules. The "committed" label includes
-  newly staged files.
+  tracked paths and the subset that matches ignore rules. A newly staged file is already tracked.
 - Batch `check-ignore -v --no-index` so tracked files get rules too. Keep NUL delimiters and
   [lossless paths](./running-git.md#decoding). Filter paths behind symlinks first. One such
   path can abort the whole batch. A final negated rule means the path isn't ignored.

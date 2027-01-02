@@ -101,7 +101,7 @@ class Repo:
     """A repo as its canonical host and path (`github.com`, `psf/requests`): one name per repo, whatever the link was"""
 
     def __init__(self, host: str, path: list[str]):
-        self.host = host
+        self.host = host.lower()
         self.path = "/".join(path)
 
     def __repr__(self):
@@ -284,6 +284,7 @@ class PlaceholderCommand:
 
         self.needs_folder = any("{folder}" in arg for arg in self.args)
         self._answers: dict[tuple[Repo, Path | None], CommandAnswer] = {}  # This run's: it runs once per repo (and folder)
+        self._pending: dict[tuple[Repo, Path | None], threading.Lock] = {}
         self._failures = 0
         self._worked = False  # It ran fine at least once
         self._broken: str | None = None  # Why it's not run anymore
@@ -299,10 +300,14 @@ class PlaceholderCommand:
     def lookup(self, repo: Repo, folder: Path) -> str:
         """The value of the placeholder for `repo`, `NoKnownValue` raised when there's none. `folder`: see `folder_in()`"""
         key = repo, folder if self.needs_folder else None
-        if key not in self._answers:
-            self._answers[key] = CommandAnswer(why=self._broken, failed=True) if self._broken else self._ask(repo, folder)
+        with self._lock:
+            lock = self._pending.setdefault(key, threading.Lock())
 
-        answer = self._answers[key]
+        with lock:  # Two clones of one repo can be audited at once. Other repos needn't wait.
+            if key not in self._answers:
+                self._answers[key] = CommandAnswer(why=self._broken, failed=True) if self._broken else self._ask(repo, folder)
+
+            answer = self._answers[key]
         if answer.value is None:
             raise NoKnownValue(repo, self.name, answer.why, answer.failed, answer.hint)
 
@@ -316,7 +321,7 @@ class PlaceholderCommand:
         try:
             run = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=COMMAND_TIMEOUT, check=False)  # noqa: S603
 
-        except OSError as e:
+        except (OSError, UnicodeError) as e:
             return self._failed(str(e), for_good=True)
 
         except subprocess.TimeoutExpired as e:
@@ -353,7 +358,7 @@ class NamedFolder:
     def __init__(self, line: ConfigLine):
         self.name = line.placeholder
         self.folder = line.right.rstrip("/")
-        if RE_PLACEHOLDER.search(self.folder) or not Path(line.right).expanduser().is_absolute():
+        if RE_PLACEHOLDER.search(self.folder) or not Path(os.path.expanduser(line.right)).is_absolute():
             raise line.problem("a folder goes on the right, like `~/dev`")
 
     def __repr__(self):
@@ -398,7 +403,7 @@ class CloneRule:
         looked_up = [commands[name] for name in used if name in commands]
         self.command = looked_up[0] if looked_up else None
         self.bound = bool(self.command and self.command.name in names)
-        self.folder_parts = Path(folder).expanduser().parts
+        self.folder_parts = Path(os.path.expanduser(folder)).parts
         self.problem = "two placeholders with a command, only one is supported" if len(looked_up) > 1 else self._problem(names, folders)
         self._names: dict[Path, dict[str, list[str]]] = {}  # By folder, see `names_in()`
 
@@ -433,7 +438,7 @@ class CloneRule:
         if unused := set(names) - used:
             return f"folder doesn't use {', '.join(sorted(unused))}: different repos would get the same folder"
 
-        if not Path(self.folder).expanduser().is_absolute():
+        if not Path(*self.folder_parts).is_absolute():
             return "folder must be absolute (or start with `~`)"
 
         command = self.command
@@ -614,7 +619,12 @@ class CloneRule:
         if self.command and value:
             values[self.command.name] = value
 
-        folder = Path(RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.folder)).expanduser()
+        # Splitting a repo name like `..-kit` can produce a parent directory even when the link has none.
+        destination = RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.folder)
+        if any(part.lower() in (".", "..", ".git") for part in destination.split("/")):
+            raise MgitError(f"{repo}: unsafe checkout folder '{destination}'")
+
+        folder = Path(destination).expanduser()
         return Placement(self, repo, self.on_disk(folder), value)
 
 
@@ -977,7 +987,7 @@ class MgitConfig:
         return (origin, upstream) if origin and upstream and origin != upstream else None
 
     def host(self, name: str) -> Host:
-        return self.hosts.get(name) or Host(name)
+        return self.hosts.get(name.lower()) or Host(name.lower())
 
     def roots(self) -> list[Path]:
         """Every folder the rules place checkouts in, sorted: the topmost ones (`~/a` covers `~/a/b`), an error if none"""

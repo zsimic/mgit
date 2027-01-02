@@ -68,8 +68,8 @@ one subgroup. Add a rule for each deeper level: without one, mgit says that no r
 On github.com and gitlab.com, mgit knows where the repo ends in a link, and skips `/pull/12` or
 `/-/blob/main/...`. On any other host, a pattern matches the **start** of a link. With your own GitLab,
 check the `repo` line in `mgit info`: if you only have a rule for `{group}/{name}`, a web link to
-`group/sub/repo` is taken for `group/sub`. A clone URL, like
-`https://gitlab.example.com/group/sub/repo.git`, never is.
+`group/sub/repo` is taken for `group/sub`. Use an explicit clone URL such as
+`git@gitlab.example.com:group/sub/repo.git` to specify the whole path.
 
 See [more rules](rules.md) for several files, aliases, SSH URLs and folders that depend on a script.
 Use [audit](audit.md) to check existing clones.

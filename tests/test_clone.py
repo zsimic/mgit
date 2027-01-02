@@ -111,6 +111,7 @@ LINKS = {  # Each form of link a forge (or code search) shows, and the repo it p
         "https://gitlab.com/group/repo/-/blob/main/x.py",
         "https://gitlab.com/group/repo/-/merge_requests/3",
         "git@gitlab.com:group/repo.git",
+        "git+https://gitlab.com/group/repo@feature/x",
         "https://sourcegraph.com/gitlab.com/group/repo/-/blob/x.py",
     ],
     "git.example.com/acme/web-ui-kit": [
@@ -256,6 +257,8 @@ def test_link_forms(cli, config):
     # GitLab has groups in groups: with a rule for each depth, none takes a page of a repo for a deeper one
     depths = ("{a}/{name}", "{a}/{b}/{name}", "{a}/{b}/{c}/{name}")
     config.write_text("\n".join(["[clone]", *(f"gitlab.com/{depth} = ~/lab/{depth}" for depth in depths)]))
+    assert shown(cli, "git@gitlab.com:group/sub/tree")["repo"] == "gitlab.com/group/sub/tree"
+    assert shown(cli, "gitlab.com/group/sub/tree/-/issues/2")["repo"] == "gitlab.com/group/sub/tree"
     for repo in ("group/repo", "group/sub/repo", "group/sub/deeper/repo"):
         for page in ("", "/", ".git", "/-/issues/3", "/blob/main/x.py"):
             assert shown(cli, f"https://gitlab.com/{repo}{page}")["repo"] == f"gitlab.com/{repo}"
@@ -442,10 +445,11 @@ def test_named_folders(cli, git, monkeypatch):
         assert f"No folder for git.example.com/acme/dev-kit: {needed}" in cli.logged.stderr
         assert "More in https://zsimic.github.io/mgit/rules/#share-rules-with-a-team\n" in cli.logged.stderr
 
+        cli.run("config")
+        assert cli.succeeded
+        assert cli.logged.stdout.endswith("\n\n2 rules in team.ini not used: no `work` in [folders]\n")
+
     assert shown(cli, "github.com/psf/requests")["folder"] == "<root>/src/psf/requests  not cloned"
-    cli.run("config")
-    assert cli.succeeded
-    assert cli.logged.stdout.endswith("\n\n2 rules in team.ini not used: no `work` in [folders]\n")
 
     # A checkout of such a repo isn't one that no rule knows, nor "safe to remove"
     git.init("src/acme/dev-kit").remote("add", "origin", "https://git.example.com/acme/dev-kit.git")
@@ -471,6 +475,13 @@ def test_named_folders(cli, git, monkeypatch):
     main.write_text(f"{named}[clone]\ngit.example.com/acme/{{x}}-{{name}} = {{work}}/{{x}}/{{x}}-{{name}}\n")
     assert shown(cli, link)["folder"] == "<root>/dev/dev/dev-kit  not cloned"
     assert shown(cli, "git.example.com/other/tool")["folder"] == "<root>/dev/other/tool  not cloned"
+
+
+def test_clone_split_name(cli, config):
+    config.write_text("[clone]\na.com/{x}-{y} = ~/src/{x}/{y}\n")
+    cli.run("clone -n a.com/..-kit")
+    assert cli.failed
+    assert "unsafe checkout folder" in cli.logged
 
 
 def test_info_errors(cli, config, monkeypatch):
@@ -596,9 +607,10 @@ def test_audit_clones(cli, git, monkeypatch):
         "  origin not canonical    2  web/kit-copy, web/kit2",
     ]
 
+    assert Path("asked.txt").read_text().splitlines().count("https://git.example.com/acme/web-kit") == 1
     cli.run("upkeep", "audit-clones", "--list", "projects")
     stdout = cli.logged.stdout.replace(str(Path.cwd()), "<root>")
-    assert "acme/zz-tool    misplaced -> <root>/projects/zz/tool (group zz from command), nothing local" in stdout
+    assert "acme/zz-tool    misplaced -> <root>/projects/zz/tool (group zz from command), no local work found" in stdout
     assert "web/ui-kit      misplaced -> <root>/projects/web-ui/kit (group web-ui from command), local work: 1 uncommitted" in stdout
 
     lines = [line.rstrip() for line in shown_raw(cli, "./projects/web/ui-kit").replace(str(Path.cwd()), "<root>").splitlines()]
@@ -623,9 +635,9 @@ def test_audit_clones(cli, git, monkeypatch):
     cli.run("info", "./projects/old/plato")
     assert cli.failed
     assert "\nhttps://elsewhere.example.com/plato.git\n" in cli.logged.stdout  # What's known is shown, laid out the same
-    assert "projects/old/plato  origin matches no rule, nothing local: safe to remove" in cli.logged.stdout
+    assert "projects/old/plato  origin matches no rule, no local work found" in cli.logged.stdout
     assert "web/kit2        origin not canonical git@github.example.com:acme/web-kit2" in stdout
-    assert "web/kit-copy    duplicate of web/kit, nothing local: safe to remove, origin not canonical" in stdout
+    assert "web/kit-copy    duplicate of web/kit, no local work found, origin not canonical" in stdout
 
     Path("group.sh").write_text("#!/bin/sh\necho oops >&2; exit 3\n")  # Failing every time (offline, say): not run anymore
     cli.run("upkeep", "audit-clones", "projects")
@@ -697,8 +709,11 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     cli.run("overview --all projects")
     assert cli.failed
     assert "not allowed with argument" in cli.logged.stderr
+    Path("gitlab").mkdir()
     cli.run("overview --all")  # Every folder the rules place checkouts in
     assert "<root>/projects  2 checkouts" in cli.logged.stdout.replace(str(Path.cwd()), "<root>")
+    assert cli.succeeded
+    assert "gitlab  0 checkouts" in cli.logged.stdout
     assert "github  not there yet" in cli.logged.stdout
     cli.run("overview projects/web/kit")
     assert cli.failed
@@ -801,7 +816,7 @@ kind = '{root}/kind.sh' {{url}}
     assert shown(cli, "tool")["folder"] == "<root>/mine/tool"  # The checkout there says which
     git.init("mine/gadget", include_readme=False).remote("add", "origin", "local.example.com:acme/web-gadget.git")
     stdout = shown_raw(cli, "gadget").replace(str(root), "<root>")  # Judged as its folder would be: misplaced
-    assert "  checkout  <root>/mine/gadget  misplaced, nothing local: safe to re-clone" in stdout
+    assert "  checkout  <root>/mine/gadget  misplaced, no local work found" in stdout
 
     git.init("apps/web/kit", include_readme=False).remote("add", "origin", "local.example.com:acme/web-kit.git")
     assert shown(cli, "kit")["folder"] == "<root>/apps/web/kit"  # Found looking in `apps/*/kit`, no network
@@ -1462,7 +1477,7 @@ def test_fix_origin(cli, git, monkeypatch):
     git.init("local/other", include_readme=False).remote("add", "origin", "local.example.com:oldie/other.git")
     git.init("local/lost", include_readme=False).remote("add", "origin", "local.example.com:oldie/lost.git")
     cli.run("upkeep", "audit-clones", "--list", "local")
-    assert "lost   origin matches no rule local.example.com/oldie/lost (doesn't answer), nothing local: safe to remove" in cli.logged
+    assert "lost   origin matches no rule local.example.com/oldie/lost (doesn't answer), no local work found" in cli.logged
     assert "other  origin matches no rule local.example.com/oldie/other (still answers, under a name its folder doesn't give)" in cli.logged
     assert "tool   origin not canonical https://local.example.com/acme/tool.git push https://local.example.com/acme/tool.git" in cli.logged
     assert "kit    origin not canonical (renamed local.example.com/acme/kit) local.example.com:oldie/kit.git" in cli.logged
@@ -1495,6 +1510,18 @@ def test_fix_origin(cli, git, monkeypatch):
     assert cli.succeeded
     assert "1 fixed" in cli.logged
     assert "gone" not in cli.logged
+
+
+def test_fix_inherited_push_url(cli, git, monkeypatch, config):
+    local_ssh(monkeypatch, git, "acme/tool")
+    config.write_text(config.read_text().replace("local.example.com:push/", "git@local.example.com:"))
+    tool = git.init("local/tool")
+    push = "git@local.example.com:acme/tool.git"
+    tool.remote("add", "origin", push)
+    cli.run("upkeep fix-origin local")
+    assert cli.succeeded
+    assert tool.remote("get-url", "origin") == "local.example.com:acme/tool.git"
+    assert tool.remote("get-url", "--push", "origin") == push
 
 
 @pytest.mark.usefixtures("config")

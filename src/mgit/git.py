@@ -145,7 +145,7 @@ class GitRun:
     @property
     def records(self) -> list[str]:
         """Non-empty NUL-ended entries of stdout (`-z`, or `%00` ending a format), for what holds free text: a subject or an
-        author can have any line break in it, `\r` included (read as `\n`)
+        author can have any line break in it, `\r` included
         """
         return [record for record in (entry.strip("\n") for entry in self.stdout.split("\0")) if record]
 
@@ -284,7 +284,7 @@ class Git:
     raises `GitPrompted`. ssh agents and git credential helpers work as usual.
     """
 
-    _running: ClassVar[set[subprocess.Popen[str]]] = set()  # Across threads, see `interrupt_all()`
+    _running: ClassVar[set[subprocess.Popen[bytes]]] = set()  # Across threads, see `interrupt_all()`
     _lock: ClassVar[threading.Lock] = threading.Lock()
     stats: ClassVar[GitStats | None] = None  # Set by `main()` with `-v`
 
@@ -319,20 +319,19 @@ class Git:
             stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            errors=self.errors,
             env={**self.env(), **(env or {})},
             start_new_session=True,
         )
         with popen as proc, self._tracked(proc):
             try:
-                stdout, stderr = proc.communicate(stdin)
+                stdout, stderr = proc.communicate(stdin.encode(errors=self.errors) if stdin is not None else None)
 
             except BaseException:  # Ctrl-C: in its own session, git didn't get it
                 self._interrupt(proc)
                 raise
 
-        run = GitRun(args, proc.returncode, stdout, stderr)
+        # Text mode changes CR and CRLF to LF, even inside patches and NUL-delimited filenames.
+        run = GitRun(args, proc.returncode, stdout.decode(errors=self.errors), stderr.decode(errors="replace"))
         if self.stats:
             self.stats.add(GitCall(GitCall.subcommand(args), self.path, time.perf_counter() - started, run.ok))
 
@@ -343,7 +342,7 @@ class Git:
 
     @classmethod
     @contextlib.contextmanager
-    def _tracked(cls, proc: subprocess.Popen[str]):
+    def _tracked(cls, proc: subprocess.Popen[bytes]):
         with cls._lock:
             cls._running.add(proc)
 
@@ -364,7 +363,7 @@ class Git:
             cls._interrupt(proc)
 
     @staticmethod
-    def _interrupt(proc: subprocess.Popen[str]):
+    def _interrupt(proc: subprocess.Popen[bytes]):
         """What Ctrl-C would have done: SIGINT to git and its children (ssh, ...), git then removes its lock files"""
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGINT)

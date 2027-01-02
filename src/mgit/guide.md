@@ -38,14 +38,15 @@ out of date, and why.
   `mgit report contributors`, `mgit report ignored`, `mgit upkeep audit-clones`.
 - **Only what's known of the remotes**: `mgit fetch`, `mgit groom -n`, and `mgit report health` when the
   last fetch is old. That one asks GitHub too, `mgit report health --offline` does neither.
-- **The checkout**: `mgit pull`, `mgit clone --pull`, `mgit main` (switches to the default branch),
+- **New checkouts**: `mgit clone` and `mgit find-or-clone` can create one. `mgit clone -n` previews it.
+- **Existing checkouts**: `mgit pull`, `mgit clone --pull`, `mgit main` (switches to the default),
   `mgit upkeep speed-up` (git's settings and caches), `mgit upkeep fix-origin` (the URLs of `origin`,
   `mgit upkeep fix-origin -n` previews that).
-- **Deletes branches**: `mgit groom` deletes all those already merged, locally **and on `origin`**. It
-  doesn't ask first: only run it if the user asked for that. `mgit groom -n` fetches, then shows which
+- **Deletes branches**: `mgit groom` deletes eligible local branches **and their upstreams on `origin`**
+  without prompting. Only run it if the user asked for that. `mgit groom -n` fetches, then shows which
   ones would go (`†` locally, `↥` on `origin`), and what would stop it.
 
-Without a folder, a command applies to the checkout you're in. Anywhere else, it applies to **all the
+Commands that take a `FOLDER` default to the current checkout. Outside one, they apply to **all the
 checkouts in the current folder**, `mgit groom` too.
 
 ## Good to know

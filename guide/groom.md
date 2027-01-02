@@ -1,7 +1,7 @@
 # Sweep up branches
 
-**`mgit groom` cleans up merged branches without prompting, locally and on `origin`.** It deletes a
-branch only when it finds all of its work on the default branch. Start with one checkout.
+**`mgit groom` deletes eligible local branches and their upstreams on `origin` without prompting.**
+A branch on `origin` that no local branch tracks stays there. Start with one checkout.
 
 ## See what can go
 
@@ -37,11 +37,9 @@ mgit protects the default branch itself. It checks `origin/HEAD` first, then loo
 - `merged` means the branch tip is in the default branch's history.
 - `squash-merged` can also mean a rebase, a cherry-pick or a merge that would change nothing.
 
-**A branch goes only if mgit finds all of its work on the default branch.** If any part is missing,
-even a single line, the branch stays.
-
-mgit reads Git history, not pull requests. A branch whose squash was edited elsewhere can stay
-without a `†`. Work that landed can still count after the default branch changed or reverted it.
+mgit looks for evidence in Git history that the whole branch landed. Later edits and reverts
+can leave that evidence intact. Conversely, an edited squash can leave a merged branch without
+a `†`. Review the preview if you still need a branch, even if its pull request was merged.
 
 ## What groom does
 
@@ -58,10 +56,11 @@ Step by step:
 2. If the current branch can go, mgit switches to the default branch and tries to pull it.
     A failed switch or pull stops deletion. Uncommitted changes keep the current branch, but
     other candidates can still go. A branch in use stays too: checked out in another worktree, or in the
-    middle of a rebase or a bisect.
+    middle of a rebase or a bisect. An operation in progress keeps the current branch.
 3. For each candidate with a live remote upstream, that upstream must also qualify and be on
-    `origin`. mgit deletes it first, even if its name differs: the result then shows that name too
-    (`topic †↥ origin/other`). If it moved since the fetch, deletion fails and the local branch stays.
+    `origin`. If several local branches track it, mgit keeps them all. Otherwise it deletes
+    the upstream first, showing its name when it differs (`topic †↥ origin/other`). If it moved
+    since the fetch, deletion fails and the local branch stays.
 
 A remote deletion can succeed even if Git then refuses the local one. The result then shows `↥` alone.
 

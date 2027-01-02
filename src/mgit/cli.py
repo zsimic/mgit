@@ -404,7 +404,7 @@ class LegendCommand(CliCommand):
 
 
 class GroomCommand(FolderTargetCommand):
-    """Fetch, then delete every merged branch, local and remote. Doesn't ask first."""
+    """Fetch, then delete eligible local branches and their upstreams on origin. Doesn't ask first."""
 
     short_name = "g"
     doing = "grooming"
@@ -502,7 +502,8 @@ class CloneCommand(CliCommand):
     def add_arguments(cls, parser: argparse.ArgumentParser):
         what = "A link (web page, clone URL, code search result...), a short name (`psf/requests`), or `-`: links from stdin, one per line"
         parser.add_argument("link", metavar="REPO", help=what)
-        parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none: no remote is asked.")
+        what = "Show the clone commands without cloning or probing remotes. Configured commands can run."
+        parser.add_argument("-n", "--dry-run", action="store_true", help=what)
         parser.add_argument("--pull", action="store_true", help="If the repo is already there, update it as `mgit pull` does.")
         what = f"With `-`: how many repos to clone at once (default: {cls.default_workers})."
         parser.add_argument("--workers", type=workers_option, metavar="N", help=what)
@@ -665,7 +666,7 @@ class OverviewCommand(CliCommand):
                 console.print(Text(short_path(folder), style=render.Style.heading).append("  not there yet", style=render.Style.note))
                 continue
 
-            workspace = Workspace.scan(folder)
+            workspace = Workspace.scan(folder, allow_empty=self.all_folders)
             found = Overview(workspace)
             progress = render.OverviewProgress(console, folder, len(workspace.checkouts))
             with progress.shown(live_view(console)):
@@ -752,7 +753,7 @@ class ReportCommand(CommandGroup, ABC):
             snapshot = checkout.snapshot
             end = snapshot.as_of or time.time()
             start = self.since.start(end) or None if self.since else None
-            with render.spinner(console, "counting lines", self.lines and live_view(console)):
+            with render.spinner(console, "counting lines", self.lines and not self.as_json and live_view(console)):
                 found = Contributors.read(checkout, Bots(config.bots), start, self.lines, self.agents)
 
             first = start if start is not None else found.first_commit
@@ -776,7 +777,7 @@ class ReportCommand(CommandGroup, ABC):
     class HealthCommand(RepoReportCommand):
         """Show a repo's health: people behind it, pace, license.
 
-        Fetches first when the last fetch is old.
+        Can fetch and query GitHub. Use --offline to skip both.
         """
 
         short_name = "h"
@@ -793,7 +794,7 @@ class ReportCommand(CommandGroup, ABC):
             super().add_arguments(parser)
             what = "The time to look at: a duration (90d, 26w), a date (2026-01-31), or `start` (default: 1y)."
             parser.add_argument("--since", type=since_option, default=Since.parse("1y"), metavar="WHEN", help=what)
-            what = "Use no network: as of the last fetch, and what the forge answered in the last 12h, if anything."
+            what = "Skip the fetch and GitHub requests. Use local history and any answers cached in the last 12h."
             parser.add_argument("--offline", action="store_true", help=what)
             what = "Show how commits, people, bots and releases went: 12 bars, for as many equal parts of the time looked at."
             parser.add_argument("--trend", action="store_true", help=what)
@@ -805,7 +806,7 @@ class ReportCommand(CommandGroup, ABC):
 
         def report_on(self, console: Console, checkout: Checkout, config: MgitConfig) -> bool:
             if not self.offline and not checkout.snapshot.is_fresh:
-                with render.spinner(console, f"fetching {short_path(checkout.path)}", live_view(console)):
+                with render.spinner(console, f"fetching {short_path(checkout.path)}", not self.as_json and live_view(console)):
                     run = checkout.fetch()
 
                 if not run.ok:
@@ -815,7 +816,7 @@ class ReportCommand(CommandGroup, ABC):
             if self.trend:
                 health.count_trends()
 
-            with render.spinner(console, "asking the forge", live_view(console)) as progress:
+            with render.spinner(console, "asking the forge", not self.as_json and live_view(console)) as progress:
                 health.ask_forge(progress)
 
             if fork := config.forked_from(checkout.path):
@@ -868,7 +869,7 @@ class ReportCommand(CommandGroup, ABC):
 
         def run_multi(self, console: Console, workspace: Workspace) -> bool:
             def look_at(checkout: Checkout) -> tuple[list[Hint], JsonObject]:
-                ignored = Ignored(checkout)  # Not kept: it has the paths of every committed file
+                ignored = Ignored(checkout)  # Not kept: it has the paths of every tracked file
                 return ignored.hints, ignored.as_json() if self.as_json else {}
 
             names = [checkout.name for checkout in workspace.checkouts]
@@ -940,7 +941,7 @@ class UpkeepCommand(CommandGroup, ABC):
         @classmethod
         def add_arguments(cls, parser: argparse.ArgumentParser):
             add_folder_argument(parser)
-            parser.add_argument("-n", "--dry-run", action="store_true", help="Show the git commands, run none.")
+            parser.add_argument("-n", "--dry-run", action="store_true", help="Preview URL changes. Rename checks can contact remotes.")
 
         @classmethod
         def from_namespace(cls, namespace: argparse.Namespace) -> UpkeepCommand.FixOriginCommand:
@@ -1035,7 +1036,7 @@ class ConfigCommand(CliCommand):
             origin = "$MGIT_CONFIG" if os.environ.get("MGIT_CONFIG") else None
             console.print(render.config_files(texts, origin))
 
-        config = MgitConfig.load()  # None, or anything wrong in it: an error, once its files are shown
+        config = MgitConfig(files) if texts else MgitConfig.load()  # Show unused team rules even without mgit.ini
         if unused := render.unused_rules(config):
             console.print(Text(), *unused, sep="\n")
 

@@ -56,7 +56,8 @@ fetch can reset this clock.
 
 Ages turn orange after 12 hours and red after four weeks. Ages under
 a minute and unknown ages stay hidden. Use `mgit fetch` to refresh remote information,
-or `mgit fetch --if-old` to do so only where it's over 12 hours old.
+or `mgit fetch --if-old` to skip repos fetched or cloned in the last 12 hours.
+It fetches if the age is unknown or the last fetch left an empty `FETCH_HEAD`.
 
 ## Speed up Git
 

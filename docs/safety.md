@@ -7,7 +7,8 @@ See `test_pull_refusals` in `tests/test_cli.py` and the histories in `tests/test
 ## Pull
 
 `Checkout.safe_pull()` checks the current branch, commits, upstream, operation markers,
-worktree (including untracked files) and local lead before pulling. An operation explains
+worktree and local lead before pulling. Ask Git explicitly for untracked files, submodule changes
+and ahead/behind counts even if the user hides them in ordinary status. An operation explains
 pending changes, so report it first. A [rewrite](./model.md#divergence) can explain a lead.
 
 A refusal here skips the pull entirely. A later `git pull --ff-only` failure on divergence
@@ -29,16 +30,19 @@ After a successful `git fetch --all --prune`, `Branch.cleanup` checks local bran
    A failed initial `--merged` read aborts planning. A failed individual check supplies no
    evidence, but another check can still succeed.
 4. A live remote upstream must itself qualify, be on `origin`, differ from the default branch
-   and have a remote base. An absent, gone or local upstream needs no remote deletion.
+   and have a remote base. Keep branches sharing a live upstream. Deleting it for one
+   could strand another that is still in use. An absent, gone or local upstream needs no
+   remote deletion.
 
 ## Ordering matters
 
-- If the current branch qualifies but has pending changes, keep it, report a problem and
-  continue with other candidates. A detached HEAD or unrelated branch needn't move.
+- If the current branch qualifies but has pending changes or an operation in progress, keep it, report a
+  problem and continue with other candidates. A detached HEAD or unrelated branch needn't move.
 - Same for a branch in use: checked out in another worktree, or being rebased or bisected in any of
   them (HEAD is detached then, and `git worktree list` doesn't name the branch). Git would refuse the
   local deletion, with the upstream already gone. See `Snapshot.used_branches`.
-- To delete the current branch, first switch to the default and pull it. Failure of either
+- To delete the current branch, first switch to the default and pull it. Use `git switch` here
+  and in `mgit main`. With no such branch, `checkout` can restore a file instead. Failure of either
   stops all deletions in that checkout. A successful switch stays in effect even if pull fails.
   If already on the default, a pull is optional and ordinary pull errors don't block deletion.
 - Delete the tracked upstream first, using `--force-with-lease` with its observed oid. A
