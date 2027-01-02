@@ -108,7 +108,7 @@ def api(cli, git, monkeypatch) -> Path:  # noqa: ARG001, `cli` runs the test in 
         commit(seed, "dependabot[bot] <49+dependabot[bot]@users.noreply.github.com>", 3)
         git.clone(str(folder / "seed"), str(folder / "api"))
 
-    monkeypatch.setenv("MGIT_CONFIG", str(Path("mgit.toml").absolute()))
+    monkeypatch.setenv("MGIT_CONFIG", str(Path("mgit.ini").absolute()))
     project = Path("project")
     git.run_git_command("clone", "-q", "--mirror", str(git.template(("health",), build) / "seed"), str(project / "seed"))
     git.clone(str(project / "seed"), "api")

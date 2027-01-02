@@ -57,14 +57,14 @@ people  forge    │         │
 
 - **mgit never changes what Git does.** See [speeding up Git](./tune.md) before writing to a checkout.
 - It runs plain `git` commands, with no Git library (GitPython, pygit2).
-- It caches nothing Git says between runs, only answers from GitHub and
-  [placeholder commands](./config.md#placeholders).
+- It caches nothing Git says between runs, only answers from GitHub.
 - **A command wins over a folder with the same name**, so a new command can have any name. `mgit status`
   is the command, even next to a folder named `status`: `mgit s status` is for that one. Leaving out
   `status` is a shortcut for plain `mgit`, and for paths such as `mgit ~/github`.
-- **Only commands about a project take a link** (`REPO`): `clone`, `info`, `report health` and
-  `report contributors`. The others are about what's local, and take a folder: `mgit status <link>`
-  would read as the state of the project, and `mgit groom <link>` as a cleanup of it on its host.
+- **Only commands about a project take a link** (`REPO`): `clone`, `find-or-clone`, `info`,
+  `report health` and `report contributors`. The others are about what's local, and take a folder:
+  `mgit status <link>` would read as the state of the project, and `mgit groom <link>` as a cleanup of
+  it on its host.
 - **A `REPO` is found by the clone rules only**, not by looking for its name among the checkouts: what a
   command just did must be clear from how it was typed. `info` and `find-or-clone` also take a word
   to search for, their output being where the repo is. See [names](./clone.md#names).

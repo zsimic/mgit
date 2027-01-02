@@ -278,7 +278,7 @@ class GitStats:
 
 
 class Git:
-    """Runs git commands in one checkout, logging each run at debug level (shown with `-v`), timed in `stats`
+    """Runs git commands in one checkout, logging each run at debug level (shown with `-vv`), timed in `stats`
 
     git never prompts (docs/running-git.md): no terminal, no askpass helper, nothing on stdin. A run that wanted to ask
     raises `GitPrompted`. ssh agents and git credential helpers work as usual.

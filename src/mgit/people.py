@@ -291,7 +291,7 @@ class AgentUse:
 
 
 class Bots:
-    """Which authors aren't people: the ones named so, the known ones, and those of the config (`[report]` `bots`)"""
+    """Which authors aren't people: the ones named so, the known ones, and those of the config (`[bots]`)"""
 
     # Without GitHub's `[bot]`, besides `Agents`
     known_addresses = frozenset({"action@github.com", "actions@github.com", "github-actions@github.com"})

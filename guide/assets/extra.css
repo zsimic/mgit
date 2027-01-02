@@ -71,18 +71,9 @@ pre.mgit-term code {
 .mgit-term .old { color: #d75f5f; }
 .mgit-term .u { text-decoration: underline; }
 
-/* TOML: a quoted key is highlighted as any string, tell it from its value (`"~/src/{name}" = "github.com/me/{name}"`) */
-.language-toml.highlight .k {
+/* Config files: `[clone]` stands out from the lines under it */
+.language-ini.highlight .k {
   font-weight: 700;
-}
-.language-toml.highlight .k + .s2 {                      /* `[hosts."github.com"]` */
-  color: var(--md-code-hl-keyword-color);
-  font-weight: 700;
-}
-.language-toml.highlight .n,
-.language-toml.highlight .s2:has(+ .o, + .w + .o) {      /* A key: followed by `=` */
-  color: var(--md-code-hl-constant-color);
-  font-weight: inherit;
 }
 
 /* Terminal output isn't for copying: no copy button on it */

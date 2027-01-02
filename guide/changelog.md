@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`[folders]`](https://zsimic.github.io/mgit/rules/#share-rules-with-a-team) in the config: a team can
+  share rules, and each person says where the repos go
 - `mgit guide`: what [coding agents](https://zsimic.github.io/mgit/commands/#coding-agents) should know
   before using mgit. A skill that points to it comes with the package.
 - `mgit find-or-clone`: goes with a
@@ -18,6 +20,16 @@
 
 ### Changed
 
+- The config file is now `mgit.ini`, next to the former `mgit.toml`, which isn't read anymore.
+    [Rewrite your rules](https://zsimic.github.io/mgit/config/) with the repo first, and no quotes:
+    `github.com/me/{name} = ~/github/{name}`. `[hosts]` is split in `[aliases]`, `[fetch]` and `[push]`.
+- `include` is gone: mgit reads [all `.ini` files](https://zsimic.github.io/mgit/rules/#several-files)
+    next to `mgit.ini`
+- `[placeholders]` is now
+    [`[commands]`](https://zsimic.github.io/mgit/rules/#folders-not-in-the-link). The command gets the
+    repo's `{url}` and prints one folder name. If it prints nothing, the next rule that matches applies.
+    `cached` and `folders` are gone: the command can do both, and takes your folder as `{folder}`.
+- `[bots]` has names and addresses, one per line, with `*` for anything, instead of regular expressions
 - `mgit clone requests` goes by your [clone rules](https://zsimic.github.io/mgit/clone/#short-names)
     only, instead of settling for any clone with that in its name. `mgit info` still searches.
 - `mgit clone --print` is gone. If your `ccd` function uses it, replace `mgit clone --print=checkout` or

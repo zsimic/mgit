@@ -14,9 +14,9 @@ With only the rule below, `mgit clone -n https://gitlab.com/group/sub/repo` prop
 `https://gitlab.com/group/sub.git`. In a list (`mgit clone -`), all the repos of `group/sub` are taken
 for that one.
 
-```toml
+```ini
 [clone]
-"~/src/{owner}/{name}" = "gitlab.com/{owner}/{name}"
+gitlab.com/{owner}/{name} = ~/src/{owner}/{name}
 ```
 
 An existing `origin` has no such problem, nor a link that tells where the repo ends (`.git`, SSH,
@@ -45,7 +45,7 @@ the host tells them apart. `Link` could know that:
   no `/-/`: stop at the names [no project can have](https://docs.gitlab.com/user/reserved_names/)
   (`tree`, `blob`...). `issues` isn't one of them, `/issues/3` stays a guess.
 - **Other hosts**: as now, unless the config says which kind they are (a GitHub Enterprise, one's own
-  GitLab). To decide: a setting in `[hosts]`.
+  GitLab). To decide: a section such as `[forges]`.
 
 ## Clean up what's left behind on `origin`
 

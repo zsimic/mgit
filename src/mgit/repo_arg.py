@@ -133,6 +133,10 @@ class Link(RepoArg):
         return "://" in address or bool(cls.re_scp_like.match(address)) or ("." in first and bool(slash))
 
     @classmethod
+    def is_host(cls, text: str) -> bool:
+        return "." in text and bool(cls.re_host.fullmatch(text))
+
+    @classmethod
     def with_host(cls, text: str) -> Link:
         """The link for what git or the config gives, an `origin` or an alias: an error only if it says no host"""
         link = cls(text)
@@ -149,7 +153,7 @@ class Link(RepoArg):
             raise self.invalid("only a host")
 
     def validate_host(self):
-        if not self.re_host.fullmatch(self.host) or "." not in self.host or any(name in (".", "..") for name in self.segments):
+        if not self.is_host(self.host) or any(name in (".", "..") for name in self.segments):
             raise CulpritError("Can't resolve a repo URL from ", f"'{clipped(self.text)}'")
 
     @staticmethod

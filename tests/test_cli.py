@@ -189,8 +189,8 @@ def test_errors(cli, git):
 def test_deleted_cwd(cli, git, monkeypatch):
     git.init("repo")
     repo = Path("repo").absolute()
-    config = Path("mgit.toml").absolute()  # `info` needs one
-    config.write_text('[clone]\n"~/src/{owner}/{name}" = "github.com/{owner}/{name}"\n')
+    config = Path("mgit.ini").absolute()  # `info` needs one
+    config.write_text("[clone]\ngithub.com/{owner}/{name} = ~/src/{owner}/{name}\n")
     monkeypatch.setenv("MGIT_CONFIG", str(config))
     gone = Path("gone").absolute()
     gone.mkdir()

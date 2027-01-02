@@ -36,9 +36,9 @@ surname. A known name such as `robobun` can matter more than a general rule (16%
 Match agents by login or address, as Claude and Devin are people's names too. Match words like `Robot`
 in names only, as people use `robot@` addresses.
 
-Patterns from [includes](./config.md#include) accumulate. There is no override to force an author into
-the human population: no person was taken for a bot in 43 repos. For bots, even one-word names can link
-and the most frequent name wins.
+Patterns from [several files](./config.md#several-files) accumulate. There is no override to force an
+author into the human population: no person was taken for a bot in 43 repos. For bots, even one-word
+names can link and the most frequent name wins.
 
 ## Changing the rules
 

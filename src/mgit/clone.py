@@ -1,7 +1,7 @@
 """`mgit clone`: from a pasted link to the folder its repo goes in, per the config file, see docs/clone.md
 
-Anything unclear (no rule matching, two rules as specific, a placeholder with more than one possible value, a folder
-holding another repo) is an error: guessing would put a checkout in the wrong place.
+Anything unclear (no rule matching, two rules as specific, a placeholder that can't be told, a folder holding another
+repo) is an error: guessing would put a checkout in the wrong place.
 """
 
 from __future__ import annotations
@@ -159,9 +159,6 @@ class Cloner:
         target = self.place_of(found) if isinstance(found, Path) else found
         if target is None:
             return found
-
-        if target.placement.arbitrary_note:
-            LOG.warning("%s: %s", target.repo, target.placement.declared_source)
 
         if not (target.cloned or target.problem):
             for path in target.misplaced:
@@ -390,7 +387,7 @@ class Cloner:
         return any(rule.names_owner for rule in self.config.matching([repo.host, *repo.path.split("/")], whole=True))
 
     def folder_of(self, repo: Repo) -> Path | None:
-        """Where the rules place `repo`, if they can tell (a placeholder's command consulted, if declared)"""
+        """Where the rules place `repo`, if they can tell (the command of its placeholder consulted, if it has one)"""
         try:
             return self.config.place([repo.host, *repo.path.split("/")], whole=True).folder
 
@@ -478,9 +475,7 @@ class Cloner:
         return target
 
     def listed(self, text: str) -> CloneTarget:
-        """Where the repo of a line of `mgit clone -` goes: a link's only, and only when nothing had to be picked for it, as
-        nobody looks at each line of a list
-        """
+        """Where the repo of a line of `mgit clone -` goes: a link's only"""
         if len(text.split()) > 1:
             raise CulpritError("One link per line, not ", f"'{clipped(text, 80)}'")
 
@@ -489,10 +484,6 @@ class Cloner:
             raise CulpritError(f"A list takes only links, not {link.kind}: ", f"'{clipped(text)}'")
 
         target = self.linked(link)
-        placement = target.placement
-        if placement.arbitrary and placement.rule.declared:
-            raise MgitError(f"{target.repo}: {placement.rule.declared.name} can be {', '.join(placement.arbitrary)}")
-
         if target.problem:
             raise MgitError(f"{target.repo}: {short_path(target.folder)}  {target.problem}")
 
@@ -869,7 +860,7 @@ class AuditEntry:
         self.checkout = checkout
         self.placement: Placement | None = None  # Where its `origin` says it goes, when the rules can tell
         self.repair: OriginRepair | None = None  # When its `origin` isn't canonical
-        self.failure: tuple[str, str] | None = None  # Not placeable since a placeholder's command failed: which, why
+        self.failure: NoKnownValue | None = None  # Not placeable since the command of a placeholder failed
         self.local_work: list[str] | None = None  # Misplaced, or no rule: what only this checkout has (empty: nothing)
         self.repo: Repo | None = None  # The repo its `origin` names (once resolved, renamed), when it could be read
         self.url: str | None = None  # Not placed: its repo's canonical clone URL, else its `origin` as is
@@ -1050,14 +1041,14 @@ class FolderAudit:
             segments = [renamed.host, *renamed.path.split("/")]
             matching = self.config.matching(segments, whole=True)
 
-        declared = matching[0].declared if matching else None
-        self._step(path, f"looking up its {declared.name}" if declared and declared.command else "placing it")
+        command = matching[0].command if matching else None
+        self._step(path, f"looking up its {command.name}" if command else "placing it")
         try:
             placement = self.config.place(segments, whole=True)
 
         except MgitError as e:
             entry = AuditEntry(path, Verdict.NOT_PLACEABLE, str(e), checkout=True)
-            entry.failure = e.failure if isinstance(e, NoKnownValue) else None
+            entry.failure = e if isinstance(e, NoKnownValue) and e.failed else None
             entry.repo = Repo(segments[0], segments[1:])
             entry.url = self.config.host(entry.repo.host).fetch_url(entry.repo)
             return entry
@@ -1065,8 +1056,8 @@ class FolderAudit:
         repo, folder = Repo(segments[0], segments[1:]), placement.folder  # Any case will do in `origin`: not `placement.repo`
         repair = OriginRepair.needed(path, self.config.host(repo.host), repo, url)
         notes = [f"renamed {repo}"] if renamed else []
-        if placement.declared_source:
-            notes.append(placement.declared_source)
+        if placement.note:
+            notes.append(placement.note)
 
         why = f" ({', '.join(notes)})" if notes else ""
         if folder != path:

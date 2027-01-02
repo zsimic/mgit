@@ -26,7 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 from mgit.clone import RefusedLinks, ShortNameError, Verdict
-from mgit.config import CONFIG_DOCS, NoConfigError
+from mgit.config import NoConfigError, UnnamedFolderError
 from mgit.git import CulpritError, short_path
 from mgit.health import State
 from mgit.ignored import HintKind, readable
@@ -1578,8 +1578,8 @@ def clone_details(
     config: MgitConfig | None = None,
 ) -> Group:
     """`mgit info`: the folder first (ready to `cd` into, its state only when not cloned, or `state`), the clone URL (a
-    link to follow), then the details: what `mgit upkeep audit-clones` makes of `checkout`, the declared placeholder's value,
-    the rule, the repo, the files of `config` when it includes others; `after` last
+    link to follow), then the details: what `mgit upkeep audit-clones` makes of `checkout`, what the command of its placeholder
+    said, the rule, the repo, the files of `config` when there are several; `after` last
     """
     there = checkout is not None and checkout.path == target.folder  # The checkout `info` was pointed at is in its place
     folder = Text().append(short_path(target.folder), style=Style.heading)
@@ -1605,41 +1605,36 @@ def clone_details(
             rows.append(("push", Text(checkout.repair.push[0]).append("  not canonical", style=fixable)))
 
     placement = target.placement
-    if placement.rule.declared and placement.value:  # Where the declared placeholder's value came from
-        value = Text(placement.value).append(f"  {placement.source_text(full=True)}", style=Style.note)
-        if placement.arbitrary_note:
-            value.append(", ").append(placement.arbitrary_note, style=Style.severities["manual"])
+    if (command := placement.rule.command) and placement.value:
+        rows.append((command.name, Text(placement.value).append(f"  from command: {command.command}", style=Style.note)))
 
-        rows.append((placement.rule.declared.name, value))
+    elif placement.unknown:
+        rows.append((placement.unknown.name, Text("none").append(f": {placement.unknown.reason}", style=Style.note)))
 
     rows.append(("rule", Text(repr(target.rule))))
     rows.append(("repo", Text(repr(target.repo))))
-    if config and config.included:
+    if config and len(config.files) > 1:
         rows.append(("config", config_files_text(config)))
 
     return Group(folder, url_text(target.url), *detail_lines(rows), *after)
 
 
 def config_files_text(config: MgitConfig) -> Text:
-    """The config file, then the ones it includes (named as written when next to it), those not there said so"""
-    text = Text(short_path(config.path))
-    for path, there in config.included:
-        name = path.name if path.parent == config.path.parent else short_path(path)
-        text.append(", ").append(name if there else f"{name} (not there)", style="" if there else Style.note)
-
-    return text
+    """The config files that are there: the first one's path, then the names of those next to it"""
+    first, *others = config.files
+    return Text(", ").join(Text(text) for text in (short_path(first), *(path.name for path in others)))
 
 
-class TomlText:
-    """TOML text, highlighted in the terminal's own colors (any background), indented: a long line wraps, indented too
+class IniText:
+    """The text of a config file, highlighted in the terminal's own colors (any background), indented: a long line wraps, indented too
     `Syntax.highlight()` rather than `Syntax` itself, and no `Padding`: both pad every line to the terminal's width
     """
 
     indent = 2
 
     def __init__(self, text: str):
-        toml = Syntax("", "toml", theme="ansi_dark", background_color="default")
-        self.lines = toml.highlight(text.strip("\n")).split("\n")
+        ini = Syntax("", "ini", theme="ansi_dark", background_color="default")
+        self.lines = ini.highlight(text.strip("\n")).split("\n")
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         width = max(options.max_width - self.indent, 20)
@@ -1660,7 +1655,7 @@ def problem_text(error: MgitError) -> Text:
 
 def problem(error: MgitError) -> RenderableType:
     """What stopped a command, as `main()` shows it on stderr: its `problem_text()`, but what a short name can mean as a list
-    to pick from, a list's problems one per line, a missing config file with a first rule to paste
+    to pick from, a list's problems one per line, a missing config file (or folder in it) with a first line to paste
     """
     if isinstance(error, ShortNameError):
         text = Text().append(error.found, style=Style.problem).append(" found for ")
@@ -1677,18 +1672,32 @@ def problem(error: MgitError) -> RenderableType:
         lines = [Text().append(f"{where}: ", style=Style.note).append_text(problem_text(what)) for where, what in error.problems]
         return Group(*lines, Text(error.hint))
 
-    if not isinstance(error, NoConfigError):
+    if isinstance(error, NoConfigError):
+        before, after = Text("No config file ", style=Style.problem), ": it says where repos go, for example:"
+
+    elif isinstance(error, UnnamedFolderError):
+        before = Text.assemble(("No folder", Style.problem), " for ", (error.repo, Style.unclear))
+        before.append(f": {error.rules_file} has a rule for it, once you say where in ")
+        after = ", for example:"
+
+    else:
         return problem_text(error)
 
-    header = Text().append("No config file", style=Style.problem).append(" ")
-    header.append(short_path(error.path), style=Style.config_file).append(": it says where repos go, for example:")
-    docs = Text().append("More in ", style=Style.note).append(CONFIG_DOCS, style=f"{Style.link} link {CONFIG_DOCS}")
-    return Group(header, Text(), TomlText(error.starter), Text(), docs)
+    header = Text().append_text(before).append(short_path(error.path), style=Style.config_file).append(after)
+    docs = Text().append("More in ", style=Style.note).append(error.docs, style=f"{Style.link} link {error.docs}")
+    return Group(header, Text(), IniText(error.starter), Text(), docs)
+
+
+def unused_rules(config: MgitConfig) -> list[Text]:
+    """`mgit config`: the rules set aside, since they start with a folder that `[folders]` doesn't name"""
+    counts = Counter((rule.line.path.name, rule.unnamed) for rule in config.unused_rules)
+    lines = [f"{plural(n, 'rule')} in {file} not used: no `{name}` in [folders]" for (file, name), n in counts.items()]
+    return [Text(line, style=Style.note) for line in lines]
 
 
 def config_files(texts: list[tuple[Path, str | None]], origin: str | None = None) -> Group:
-    """`mgit config`: each file of the config (the main one, then those it includes), its path then its text as written,
-    highlighted as TOML in the terminal's own colors. `origin`: where the main file's path came from, if not the default
+    """`mgit config`: each config file, its path then its text as written, highlighted in the terminal's own colors.
+    `origin`: where the path came from, if not the default
     """
     parts: list[RenderableType] = []
     for path, text in texts:
@@ -1697,14 +1706,14 @@ def config_files(texts: list[tuple[Path, str | None]], origin: str | None = None
             header.append(f"  from {origin}", style=Style.note)
 
         if text is None:
-            header.append("  not there", style=Style.note)
+            header.append("  can't be read", style=Style.problem)
 
         if parts:
             parts.append(Text())
 
         parts.append(header)
         if text and text.strip():
-            parts.append(TomlText(text))
+            parts.append(IniText(text))
 
     return Group(*parts)
 
@@ -1798,8 +1807,7 @@ def audit_entry(entry: AuditEntry, name: str, width: int) -> Text:
 
 def local_work_text(entry: AuditEntry) -> Text:
     """`, nothing local: safe to re-clone` (or `to remove`, for a duplicate or when no rule matches its origin), or what
-    would be lost, see
-    `LocalWork.lost()`
+    would be lost, see `LocalWork.lost()`
     """
     if entry.local_work is None:
         return Text()
@@ -1891,10 +1899,10 @@ def clone_audit(audit: FolderAudit, listed: bool) -> Group:
         failures: dict[str, list[str]] = {}  # Why the command of each placeholder failed
         for entry in entries:
             if entry.failure:
-                failures.setdefault(entry.failure[0], []).append(entry.failure[1])
+                failures.setdefault(entry.failure.name, []).append(entry.failure.why)
 
         for name, whys in failures.items():
-            text = Text(f"    {len(whys)} as [placeholders.{name}] command failed: ", no_wrap=True, overflow="ellipsis")
+            text = Text(f"    {len(whys)} as [commands] {name} failed: ", no_wrap=True, overflow="ellipsis")
             lines.append(text.append(whys[0], style=Style.note))
 
     if shared:

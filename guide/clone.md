@@ -8,9 +8,9 @@ repo's default branch. A file link with a revision won't switch you to that revi
 Run `mgit config --path` to find your [config file](config.md). If you're starting from
 scratch, create the parent folder and save these two lines in the file.
 
-```toml
+```ini
 [clone]
-"~/src/{owner}/{name}" = "github.com/{owner}/{name}"
+github.com/{owner}/{name} = ~/src/{owner}/{name}
 ```
 
 Check the destination with `mgit info https://github.com/psf/requests`.
@@ -43,7 +43,7 @@ For a repo that your rules know, `owner/name` is enough. With the rule above, `m
 clones `https://github.com/psf/requests`.
 
 For your own repos, a [rule for one owner](config.md#keep-your-own-repos-together) lets you leave the
-owner out. With `"~/github/{name}" = "github.com/me/{name}"`, `mgit clone tool` means
+owner out. With `github.com/me/{name} = ~/github/{name}`, `mgit clone tool` means
 `github.com/me/tool`, in `~/github/tool`. If you have such rules for several owners, and more than one
 has a `tool`, mgit lists them. Add the owner then: `mgit clone me/tool`. Once it's cloned, `tool` means
 that one.

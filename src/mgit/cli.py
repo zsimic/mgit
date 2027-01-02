@@ -20,7 +20,7 @@ from rich.text import Text
 
 from mgit import render
 from mgit.clone import CheckoutsFolder, CloneList, Cloner, CloneTarget
-from mgit.config import ConfigFile, MgitConfig
+from mgit.config import ConfigFiles, MgitConfig
 from mgit.git import CulpritError, Git, GitStats, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
 from mgit.ignored import Ignored
@@ -237,7 +237,7 @@ class RepoReportCommand(CliCommand, ABC):
 
 
 def live_view(console: Console) -> bool:
-    """Whether to show progress drawn in place: on a real terminal, and not with `-v` (its lines would garble it)"""
+    """Whether to show progress drawn in place: on a real terminal, and not with `-vv` (its lines would garble it)"""
     return console.is_interactive and not LOG.isEnabledFor(logging.DEBUG)
 
 
@@ -312,7 +312,7 @@ class PullCommand(FolderTargetCommand):
 
 
 class MainCommand(FolderTargetCommand):
-    """Checkout the default branch, whatever its name (`main`, `master`...)."""
+    """Check out the default branch, whatever its name (`main`, `master`...)."""
 
     short_name = "m"
     single_only = True
@@ -441,7 +441,8 @@ class InfoCommand(CliCommand):
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser):
         what = "A link (web page, clone URL...), a short name (`psf/requests`), a path (`./requests`, default: this checkout), or a word"
-        parser.add_argument("repo", nargs="?", metavar="REPO|WORD", help=f"{what} to search your checkouts for (`reque`).")
+        what = f"{what} to search your checkouts for (`reque`), or the folders they're in (`psf`)."
+        parser.add_argument("repo", nargs="?", metavar="REPO|WORD", help=what)
 
     @classmethod
     def from_namespace(cls, namespace: argparse.Namespace) -> InfoCommand:
@@ -999,14 +1000,14 @@ class UpkeepCommand(CommandGroup, ABC):
 
 
 class ConfigCommand(CliCommand):
-    """Show the config file, and the files it includes."""
+    """Show the config files."""
 
     def __init__(self, path_only=False):
         self.path_only = path_only
 
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser):
-        what = "Only print the path of the config file (absolute), there or not: `$EDITOR $(mgit config --path)`."
+        what = "Only print the path of the main config file (absolute), there or not: `$EDITOR $(mgit config --path)`."
         parser.add_argument("--path", action="store_true", dest="path_only", help=what)
 
     @classmethod
@@ -1014,17 +1015,19 @@ class ConfigCommand(CliCommand):
         return cls(namespace.path_only)
 
     def run(self, console: Console) -> bool:
-        path = ConfigFile.default_path()
+        files = ConfigFiles.default()
         if self.path_only:
-            print(path.absolute())  # Plain: no wrapping, no `~`, no color
+            print(files.main.absolute())  # Plain: no wrapping, no `~`, no color
             return True
 
-        if not path.is_file():
-            MgitConfig.load(path)  # An error saying where the file goes, with a first rule to start from
+        if texts := files.texts():
+            origin = "$MGIT_CONFIG" if os.environ.get("MGIT_CONFIG") else None
+            console.print(render.config_files(texts, origin))
 
-        origin = "$MGIT_CONFIG" if os.environ.get("MGIT_CONFIG") else None
-        console.print(render.config_files(ConfigFile.texts(path), origin))
-        MgitConfig.load(path)  # Anything wrong in the files: an error, once they're shown
+        config = MgitConfig.load()  # None, or anything wrong in it: an error, once its files are shown
+        if unused := render.unused_rules(config):
+            console.print(Text(), *unused, sep="\n")
+
         return True
 
 

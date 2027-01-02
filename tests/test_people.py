@@ -367,7 +367,7 @@ def output(cli) -> list[str]:
 @pytest.fixture
 def project(cli, git, monkeypatch) -> Path:  # noqa: ARG001, `cli` runs the test in a temp folder
     """A clone, on a branch of its own, of a project with an old history"""
-    monkeypatch.setenv("MGIT_CONFIG", str(Path("mgit.toml").absolute()))
+    monkeypatch.setenv("MGIT_CONFIG", str(Path("mgit.ini").absolute()))
 
     def build(folder: Path):
         seed = git.init(str(folder / "seed"), include_readme=False)
@@ -588,22 +588,21 @@ def test_closed_pipe(args):
 
 def test_contributors_setup(cli, git, project):
     """What the config, the remotes and the kind of clone change"""
-    config = Path("mgit.toml")
-    config.write_text('include = ["more.toml"]\n[report]\nbots = ["robin.*"]\n')
-    Path("more.toml").write_text('[report]\nbots = ["kim@example\\\\.net"]\n')
+    config = Path("mgit.ini")
+    config.write_text("[bots]\nrobin*\nKim@example.net\n")
     cli.run("r c ./project")
     assert output(cli)[0].startswith("6 commits by 1 person since ")
     assert output(cli)[-1] == "4 more commits by 3 bots, 40% of all, --bots to see them"
 
-    for text, problem in (
-        ("[report]\nbots = 1", "[report] bots: a list of regexes"),
-        ("[report]\nx = 1", "[report] takes `bots`, nothing else"),
-        ('[report]\nbots = ["(x"]', "[report] bots: '(x': missing )"),
-    ):
-        config.write_text(text)
-        cli.run("r c ./project")
-        assert cli.failed
-        assert f"mgit.toml: {problem}" in cli.logged.stderr
+    for text, is_bot in (("ROBIN*", True), ("*@example.net", True), ("rob", False), ("[r]obin*", None), ("robin.*", False)):
+        config.write_text(f"[bots]\n{text}\n")  # A whole name or address, where only `*` is special
+        cli.run("r c ./project --json")
+        if is_bot is None:
+            assert "not a section" in cli.logged.stderr
+            continue
+
+        names = [bot["name"] for bot in json.loads(cli.logged.stdout)["bots"]]
+        assert any(name.startswith("Robin") for name in names) == is_bot, text
 
     config.unlink()
     git.run_git_command("remote", "add", "upstream", "git@github.com:someone/project.git", cwd=project)

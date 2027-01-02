@@ -1,4 +1,4 @@
-"""The config file, and what its tables describe: hosts, clone rules, placeholders, bots, see docs/config.md
+"""The config file, and what its sections describe: clone rules, hosts, commands, bots, see docs/config.md
 
 Below the model: it knows of folders and URLs, and asks git no more than a checkout's remotes.
 """
@@ -7,14 +7,15 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import itertools
 import json
 import os
 import re
 import shlex
 import subprocess
 import threading
-import tomllib
+from dataclasses import dataclass
+from functools import cached_property
+from itertools import takewhile
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
@@ -22,18 +23,19 @@ from mgit.git import CulpritError, Git, LOG, MgitError, required, short_path
 from mgit.repo_arg import clipped, Link
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Collection, Iterable, Sequence
 
 CONFIG_DOCS = "https://zsimic.github.io/mgit/config/"  # The user guide's page, from guide/config.md
+FOLDERS_DOCS = "https://zsimic.github.io/mgit/rules/#share-rules-with-a-team"  # From guide/rules.md
 BUILTIN_ALIASES = {  # Well-known other names of public hosts, on top of the config's, see docs/config.md#hosts
     "github.com": ["sourcegraph.com/github.com", "sourcegraph.com/r/github.com"],
     "gitlab.com": ["sourcegraph.com/gitlab.com", "sourcegraph.com/r/gitlab.com"],
 }
 RE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
-COMMAND_TIMEOUT = 10  # Seconds a placeholder's command has to answer for one repo
-GIVE_UP_AFTER = 3  # A placeholder's command failing that many times first, never working: it's broken
+COMMAND_TIMEOUT = 10  # Seconds a command of `[commands]` has to answer for one repo
+GIVE_UP_AFTER = 3  # A command failing that many times first, never working: it's broken
 NAME_MAX = 255  # Characters a folder's name can have, on all usual disks
-RE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # A value a placeholder's command may give: a plain folder name
+RE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # What a command may answer: a plain folder name
 
 
 def is_too_long(path: Path) -> bool:
@@ -56,20 +58,35 @@ def part_regex(part: str) -> re.Pattern[str]:
     return re.compile(".+".join(re.escape(literal) for literal in RE_PLACEHOLDER.split(part)[::2]))
 
 
-def starter_config(link: Link | None) -> str:
-    """A first `[clone]` rule, for the host of `link` (github.com without one): shown when there's no config"""
-    host = clipped(link.segments[0], 100) if link else "github.com"
-    return f'[clone]\n"~/src/{{owner}}/{{name}}" = "{host}/{{owner}}/{{name}}"'
+def starter_config(host: str) -> str:
+    """A first `[clone]` rule, for the repos of `host`: shown when there's no config"""
+    return f"[clone]\n{clipped(host, 100)}/{{owner}}/{{name}} = ~/src/{{owner}}/{{name}}"
 
 
 class NoConfigError(MgitError):
     """No config file at `path`: the message suggests a first rule to paste (`starter`), `render.problem()` colors it"""
 
+    docs = CONFIG_DOCS
+
     def __init__(self, path: Path, starter: str):
         self.path = path
         self.starter = starter
         example = "\n".join(f"  {line}" for line in starter.splitlines())
-        super().__init__(f"No config file {short_path(path)}: it says where repos go, for example:\n\n{example}\n\nMore in {CONFIG_DOCS}")
+        super().__init__(f"No config file {short_path(path)}: it says where repos go, for example:\n\n{example}\n\nMore in {self.docs}")
+
+
+class UnnamedFolderError(MgitError):
+    """The rule for `repo` starts with a folder that `[folders]` doesn't name: `render.problem()` shows the line to add (`starter`)"""
+
+    docs = FOLDERS_DOCS
+
+    def __init__(self, repo: str, rule: CloneRule, path: Path):
+        self.repo = repo
+        self.rules_file = rule.line.path.name
+        self.path = path
+        self.starter = f"[folders]\n{rule.unnamed} = ~/{rule.unnamed}"
+        needed = f"`{rule.unnamed} = <folder>` under [folders], in {short_path(path)}"
+        super().__init__(f"No folder for {repo}: {self.rules_file} has a rule for it, that needs {needed}")
 
 
 class Repo:
@@ -91,48 +108,58 @@ class Repo:
 
 class Host:
     """A host repos are cloned from, the other names it goes by (a web UI host, a code search prefix), and the URLs a
-    checkout's `origin` should use: `canonical` in the config, see docs/config.md#hosts
+    checkout's `origin` should use: its lines in `[aliases]`, `[fetch]` and `[push]`, see docs/config.md#hosts
     """
 
     default_fetch = "https://{host}/{path}.git"
 
-    def __init__(self, name: str, aliases: list[list[str]], fetch: str = default_fetch, push: str | None = None):
+    def __init__(self, name: str):
         self.name = name
-        self.aliases = aliases  # Each as segments, `search.example.com/r/git.example.com` -> 3 segments
-        self.fetch = fetch
-        self.push = push  # `None`: push isn't checked, git pushes where it does (`pushInsteadOf`, `pushurl`, the fetch URL)
+        self.aliases: list[list[str]] = []  # Each as segments, `search.example.com/r/git.example.com` -> 3 segments
+        self.fetch = self.default_fetch
+        self.push: str | None = None  # `None`: push isn't checked, git pushes where it does (`pushInsteadOf`, `pushurl`, the fetch URL)
 
     @classmethod
-    def from_config(cls, name: str, table: ConfigTable) -> Host:
-        """The host a `[hosts."<name>"]` table describes"""
-        table.only("aliases", "canonical")
-        aliases = table.strings("aliases", "a list of strings")
-        canonical = table.settings.get("canonical", {})
-        fetch: str | None
-        push: str | None
-        if isinstance(canonical, str):
-            fetch = push = canonical
+    def from_config(cls, config: ConfigFiles) -> dict[str, Host]:
+        """The hosts that `[aliases]`, `[fetch]` and `[push]` name"""
+        aliases = {tuple(cls.segments(line, line.left.lower())): line for line in config.lines("aliases")}
+        hosts: dict[str, Host] = {}
 
-        elif isinstance(canonical, dict):
-            urls = table.subtable("canonical")
-            urls.only("fetch", "push")
-            fetch, push = urls.string("fetch"), urls.string("push")
+        def named(line: ConfigLine, text: str) -> Host:
+            name, *path = cls.segments(line, text)
+            if path:
+                raise line.problem(f"'{text}' isn't a host alone, like `git.example.com`")
 
-        else:
-            raise table.problem("canonical: a URL, or a table with `fetch` and `push`")
+            if alias := aliases.get((name,)):
+                raise line.problem(f"{name} is itself an alias, of {alias.right}")
 
-        if not all("{path}" in url for url in (fetch, push) if url is not None):
-            raise table.problem("canonical: URLs using {path}")
+            return hosts.setdefault(name, cls(name))
 
-        prefixes = []
-        for alias in aliases:
-            try:
-                prefixes.append(Link.with_host(alias).segments)
+        for alias, line in aliases.items():
+            named(line, line.right).aliases.append(list(alias))
 
-            except MgitError:
-                raise table.problem(f"aliases: '{alias}' doesn't start with a host") from None
+        for line in config.lines("fetch"):
+            named(line, line.left).fetch = cls.template(line)
 
-        return cls(name.lower(), prefixes, fetch or cls.default_fetch, push)
+        for line in config.lines("push"):
+            named(line, line.left).push = cls.template(line)
+
+        return hosts
+
+    @staticmethod
+    def segments(line: ConfigLine, text: str) -> list[str]:
+        try:
+            return Link.with_host(text).segments
+
+        except MgitError:
+            raise line.problem(f"'{text}' doesn't start with a host") from None
+
+    @staticmethod
+    def template(line: ConfigLine) -> str:
+        if "{path}" not in line.right:
+            raise line.problem("a URL with `{path}` goes on the right")
+
+        return line.right
 
     @staticmethod
     def url(template: str, repo: Repo) -> str:
@@ -162,252 +189,183 @@ def write_cache(path: Path, data: object):
         LOG.warning("Can't write %s: %s", short_path(path), e)
 
 
-class PlaceholderCache:
-    """What a placeholder's command answered (its possible values), by repo, kept between runs: `cached = true`, see
-    docs/config.md#placeholders
+class NoKnownValue(MgitError):
+    """The command of a rule's placeholder has no value fitting the repo: `MgitConfig.place()` tries the next rule, unless it `failed`"""
 
-    Read on first use, written on each new answer (merged with what another run may have written since). Answers from
-    another command than the configured one are ignored, a file that can't be read is an empty cache.
+    def __init__(self, repo: Repo, name: str, why: str, failed=False, hint=""):
+        said = ": ".join(part for part in ("failed" if failed else "", why, hint) if part)
+        super().__init__(f"{repo}: no known {name} (its command {said})")
+        self.name = name
+        self.why = why
+        self.failed = failed
+        self.hint = hint
+
+    @property
+    def reason(self) -> str:
+        """Why there's none: in the command's own words, if it had any"""
+        return self.hint or f"its command {self.why}"
+
+
+@dataclass(frozen=True)
+class CommandAnswer:
+    """What a command said of a repo: a value, or why there's none. Having `failed`, it may well have one another time."""
+
+    value: str | None = None
+    why: str = ""
+    failed: bool = False
+    hint: str = ""  # What the command said on stderr, giving nothing
+
+
+class PlaceholderCommand:
+    """A line of `[commands]`, `group = nfty git group {url}`: run with the link of a repo, it prints what `{group}` is for it
+
+    It can take the folder that has the groups too, as `{folder}`. Nothing printed, and exit code 0: there's none. Any other
+    exit code, or something else than a plain folder name: it failed. See docs/config.md#commands.
     """
 
-    def __init__(self, name: str, command: str):
-        self.name = name
-        self.command = command
-        self.path = cache_path("placeholders", f"{name}.json")
-        self._values: dict[str, list[str]] | None = None
-        self._lock = threading.Lock()  # `mgit upkeep audit-clones` asks from worker threads
-
-    def __repr__(self):
-        return f"PlaceholderCache({short_path(self.path)})"
-
-    def _read(self) -> dict[str, list[str]]:
+    def __init__(self, line: ConfigLine):
+        self.name = line.placeholder
+        self.command = line.right  # As configured
         try:
-            data = json.loads(self.path.read_text())
+            self.args = [os.path.expanduser(arg) for arg in shlex.split(self.command)]
 
-        except (OSError, ValueError):
-            return {}
+        except ValueError as e:
+            raise line.problem(f"can't split the command in words: {e}") from None
 
-        values = data.get("values") if isinstance(data, dict) and data.get("command") == self.command else None
-        if not isinstance(values, dict):
-            return {}
+        if not any("{url}" in arg for arg in self.args):
+            raise line.problem("the command needs a `{url}`: it's where the repo's link goes")
 
-        result = {}
-        for key, value in values.items():
-            listed = [value] if isinstance(value, str) else value if isinstance(value, list) else []  # One value: as written before
-            if isinstance(key, str) and (usable := sorted({v for v in listed if isinstance(v, str) and RE_VALUE.match(v)})):
-                result[key] = usable
-
-        return result
-
-    def get(self, repo: Repo) -> list[str] | None:
-        if self._values is None:
-            with self._lock:
-                if self._values is None:
-                    self._values = self._read()
-
-        return self._values.get(repr(repo))
-
-    def put(self, repo: Repo, value: list[str]):
-        with self._lock:
-            values = {**self._read(), repr(repo): value}
-            self._values = {**(self._values or {}), **values}
-            write_cache(self.path, {"command": self.command, "values": dict(sorted(values.items()))})
-
-
-class Placeholder:
-    """`[placeholders.<name>]`: where the values of `{name}` come from, instead of anything within one path segment
-
-    `command`, the authority: prints the possible values for the repo it's given (`{host}`, `{path}`), one per line, or
-    nothing; its answers are kept with `cached = true`, the rule picks among several (`CloneRule.pick()`). `folders`, when
-    the command says nothing: the folders already where `{name}` sits in a rule's folder, the longest fitting one wins.
-    See docs/config.md#placeholders.
-    """
-
-    def __init__(self, name: str, folders: bool, command: str | None, cached=False):
-        self.name = name
-        self.token = f"{{{name}}}"  # As written in patterns and folders
-        self.folders = folders
-        self.command = command
-        self.cache = PlaceholderCache(name, command) if cached and command else None
-        self.failures: dict[Repo, str] = {}  # This run's: why the command failed, by repo
-        self._answers: dict[Repo, tuple[list[str], str | None]] = {}  # This run's (values, note): it runs once per repo
+        self.needs_folder = any("{folder}" in arg for arg in self.args)
+        self._answers: dict[tuple[Repo, Path | None], CommandAnswer] = {}  # This run's: it runs once per repo (and folder)
+        self._failures = 0
         self._worked = False  # It ran fine at least once
         self._broken: str | None = None  # Why it's not run anymore
         self._lock = threading.Lock()  # `mgit upkeep audit-clones` asks from worker threads
 
-    @classmethod
-    def from_config(cls, name: str, table: ConfigTable) -> Placeholder:
-        """The placeholder a `[placeholders.<name>]` table describes"""
-        table.only("folders", "command", "cached")
-        if not name.isidentifier():
-            raise table.problem("its name: letters, digits and `_`, no digit first")
+    def __repr__(self):
+        return f"{self.name} = {self.command}"
 
-        folders, command, cached = table.flag("folders"), table.string("command"), table.flag("cached")
-        if command is not None and "{path}" not in command:
-            raise table.problem("command: a string using {path}")
+    def folder_in(self, parts: Sequence[str]) -> Path:
+        """What `{folder}` is for a rule's folder, given as `parts`: what comes before the placeholder, `~/dev` in `~/dev/{group}/{name}`"""
+        return Path(*takewhile(lambda part: f"{{{self.name}}}" not in part, parts))
 
-        if not folders and not command:
-            raise table.problem("needs `folders = true`, a `command`, or both")
+    def lookup(self, repo: Repo, folder: Path) -> str:
+        """The value of the placeholder for `repo`, `NoKnownValue` raised when there's none. `folder`: see `folder_in()`"""
+        key = repo, folder if self.needs_folder else None
+        if key not in self._answers:
+            self._answers[key] = CommandAnswer(why=self._broken, failed=True) if self._broken else self._ask(repo, folder)
 
-        if cached and not command:
-            LOG.warning("%s cached = true does nothing without a `command`", table.where)
+        answer = self._answers[key]
+        if answer.value is None:
+            raise NoKnownValue(repo, self.name, answer.why, answer.failed, answer.hint)
 
-        return cls(name, folders, command, cached)
+        return answer.value
 
-    def lookup(self, repo: Repo) -> tuple[list[str], str]:
-        """The possible values of `{name}` for `repo` (sorted), from the cache, else from the command, and where they came
-        from (`cache`, `command`), or why there are none
+    def _ask(self, repo: Repo, folder: Path) -> CommandAnswer:
+        """Run the command for `repo`. One that can't be run, or fails the first few times, is broken (offline, say): a warning,
+        then it's not run anymore, and fails for every repo it's asked.
         """
-        if not (command := self.command):
-            return [], ""
-
-        if self.cache and (values := self.cache.get(repo)):
-            return values, "cache"
-
-        if repo not in self._answers:
-            self._answers[repo] = answer = self.ask(command, repo)
-            if answer[0] and self.cache:
-                self.cache.put(repo, answer[0])
-
-        values, note = self._answers[repo]
-        if values:
-            return values, "command"
-
-        if failure := self.failures.get(repo):
-            return [], f"its command failed: {failure}"
-
-        return [], f"its command gave nothing: {note}" if note else "its command gave nothing"
-
-    def ask(self, command: str, repo: Repo) -> tuple[list[str], str | None]:
-        """What `command` (the configured one) says `{name}` can be for `repo` (sorted), and the last line of its stderr.
-        A line that isn't a plain folder name (`RE_VALUE`: no space, no `/`...) is dropped, with a warning.
-
-        A failure for `repo` is noted in `failures`, the run goes on. A command that can't be run, or fails the first few
-        times, is broken (offline, say): a warning, then it's not run anymore, its failure noted for every repo it's asked.
-        """
-        if self._broken:
-            self.failures[repo] = self._broken
-            return [], None
-
-        args = [arg.replace("{host}", repo.host).replace("{path}", repo.path) for arg in shlex.split(command)]
-        args[0] = os.path.expanduser(args[0])
+        args = [arg.replace("{folder}", str(folder)).replace("{url}", f"https://{repo}") for arg in self.args]
         try:
             run = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=COMMAND_TIMEOUT, check=False)  # noqa: S603
 
         except OSError as e:
-            self._broke(repo, str(e))
-            return [], None
+            return self._failed(str(e), for_good=True)
 
         except subprocess.TimeoutExpired as e:
-            failure = f"timed out after {e.timeout}s"
+            return self._failed(f"timed out after {e.timeout}s")
 
-        else:
-            note = run.stderr.strip().splitlines()[-1].strip() if run.stderr.strip() else None
-            if not run.returncode:
-                self._worked = True
-                return self.usable(repo, run.stdout), note
+        note = run.stderr.strip().splitlines()[-1].strip() if run.stderr.strip() else ""
+        if run.returncode:
+            return self._failed(note or f"exit code {run.returncode}")
 
-            failure = note or f"exit code {run.returncode}"
+        self._worked = True
+        value = run.stdout.strip()
+        if value and not RE_VALUE.fullmatch(value):
+            return self._failed(f"it gave '{clipped(' '.join(value.split()))}', not a plain folder name")
 
-        self.failures[repo] = failure
-        if not self._worked and len(self.failures) >= GIVE_UP_AFTER:
-            self._broke(repo, f"failed the first {GIVE_UP_AFTER} times, last: {failure}")
+        return CommandAnswer(value) if value else CommandAnswer(why="gave nothing", hint=note)
 
-        return [], None
-
-    def usable(self, repo: Repo, output: str) -> list[str]:
-        """The values in a command's `output`, one per line, sorted: the ones that aren't plain folder names dropped"""
-        values = set()
-        for line in filter(None, (line.strip() for line in output.splitlines())):
-            if RE_VALUE.match(line):
-                values.add(line)
-
-            else:
-                LOG.warning("[placeholders.%s] command gave '%s' for %s: not a plain folder name, dropped", self.name, line, repo)
-
-        return sorted(values)
-
-    def _broke(self, repo: Repo, why: str):
-        """Don't run the command anymore: warn once, why"""
+    def _failed(self, why: str, for_good=False) -> CommandAnswer:
+        """The answer when it failed: after too many, don't run the command anymore, and warn once"""
         with self._lock:
-            self.failures[repo] = why
-            if not self._broken:
+            self._failures += 1
+            if not self._worked and not for_good and self._failures >= GIVE_UP_AFTER:
+                why, for_good = f"failed the first {GIVE_UP_AFTER} times, last: {why}", True
+
+            if for_good and not self._broken:
                 self._broken = f"not run, {why}"
-                LOG.warning("[placeholders.%s] command %s: not running it anymore", self.name, why)
+                LOG.warning("[commands] %s: %s: not running it anymore", self.name, why)
+
+        return CommandAnswer(why=why, failed=True)
 
 
-class NoKnownValue(MgitError):
-    """A rule's declared placeholder has no value fitting the repo: `MgitConfig.place()` may fall back to another rule"""
+class NamedFolder:
+    """A line of `[folders]`, `work = ~/dev`: what `{work}` is at the start of a rule's folder, see docs/config.md#folders"""
 
-    def __init__(self, message: str, failure: tuple[str, str] | None = None):
-        super().__init__(message)
-        self.failure = failure  # The placeholder whose command failed, and why, if it did
+    def __init__(self, line: ConfigLine):
+        self.name = line.placeholder
+        self.folder = line.right.rstrip("/")
+        if RE_PLACEHOLDER.search(self.folder) or not Path(line.right).expanduser().is_absolute():
+            raise line.problem("a folder goes on the right, like `~/dev`")
+
+    def __repr__(self):
+        return f"{self.name} = {self.folder}"
 
 
 class Placement:
-    """Where a rule places a repo, and the value of its declared placeholder (and where that came from), if any"""
+    """Where a rule places a repo, and what the command of its placeholder said, if it has one"""
 
-    def __init__(self, rule: CloneRule, repo: Repo, folder: Path, value: str | None = None, source: str | None = None, origin=""):
+    def __init__(self, rule: CloneRule, repo: Repo, folder: Path, value: str | None = None):
         self.rule = rule
         self.repo = repo
         self.folder = folder
         self.value = value
-        self.source = source  # Where `value` came from: `cache` (the command's earlier answer), `command`, `folder`
-        self.origin = origin  # Which command (as configured), or folder (`~/projects/web`)
-        self.arbitrary: list[str] | None = None  # The values `value` was picked among, arbitrarily, see `CloneRule.pick()`
+        self.unknown: NoKnownValue | None = None  # Why a more specific rule, that has a command, doesn't apply
 
     @property
-    def arbitrary_note(self) -> str | None:
-        return f"picked arbitrarily among {', '.join(self.arbitrary)}" if self.arbitrary else None
-
-    def source_text(self, full=False) -> str:
-        """`from command`, `from folder`: where the declared placeholder's value came from. `full` (`mgit info`) says
-        which command (as configured, `(cached)` when its answer was kept from an earlier run) or folder
-        """
-        kind = "folder" if self.source == "folder" else "command"
-        if not full:
-            return f"from {kind}"
-
-        return f"from {kind}: {self.origin}{' (cached)' if self.source == 'cache' else ''}"
-
-    @property
-    def declared_source(self) -> str | None:
-        """`group web from command`: the value of the declared placeholder, where it came from, and how it was picked"""
-        declared = self.rule.declared
-        if not declared or not self.value:
-            return None
-
-        return ", ".join(filter(None, [f"{declared.name} {self.value} {self.source_text()}", self.arbitrary_note]))
+    def note(self) -> str | None:
+        """`group web from command`: what the folder owes to a command"""
+        return f"{self.rule.command.name} {self.value} from command" if self.rule.command else None
 
 
 class CloneRule:
-    """One `folder = pattern` of the `[clone]` table: repos matching `pattern` go to `folder`, see docs/config.md
+    """A line of `[clone]`, `pattern = folder`: repos matching `pattern` go to `folder`, see docs/config.md
 
-    `{placeholders}` match within one path segment, the folder uses their values. A declared placeholder (at most one
-    per rule) only matches the values its `[placeholders.<name>]` table gives, see `Placeholder`. One with a command can
-    be in the folder only: "bound" in the pattern or not, its value is looked up.
+    `{placeholders}` match within one path segment, the folder uses their values. One of them can have a command, that
+    tells its value: it's "bound" when it's in the pattern too, that must then match with that value. The folder can start
+    with the name of another one.
     """
 
-    def __init__(self, folder: str, pattern: str, placeholders: dict[str, Placeholder]):
-        self.folder = folder
-        self.pattern = pattern
+    def __init__(self, line: ConfigLine, commands: dict[str, PlaceholderCommand], folders: dict[str, NamedFolder]):
+        self.line = line
+        self.pattern = pattern = line.left
         self.segments = pattern.strip("/").split("/")
         self.specificity = len(RE_PLACEHOLDER.sub("", pattern))  # Literal characters: the most specific rule wins
         names = RE_PLACEHOLDER.findall(pattern)
+        start, slash, rest = line.right.partition("/")
+        named = m.group(1) if (m := RE_PLACEHOLDER.fullmatch(start)) and m.group(1) not in {*names, *commands} else None
+        self.unnamed = named if named not in folders else None  # What its folder starts with, when `[folders]` doesn't name it
+        self.folder = folder = f"{folders[named].folder}{slash}{rest}" if named in folders else line.right
         used = dict.fromkeys([*names, *RE_PLACEHOLDER.findall(folder)])
-        declared = [placeholders[name] for name in used if name in placeholders]
-        self.declared = declared[0] if declared else None
-        self.bound = bool(self.declared and self.declared.name in names)  # Matched in the URL, or looked up only
-        self.problem = "two declared placeholders, only one is supported" if len(declared) > 1 else self._problem(names)
+        looked_up = [commands[name] for name in used if name in commands]
+        self.command = looked_up[0] if looked_up else None
+        self.bound = bool(self.command and self.command.name in names)
         self.folder_parts = Path(folder).expanduser().parts
-        self._known: list[str] | None = None
+        self.problem = "two placeholders with a command, only one is supported" if len(looked_up) > 1 else self._problem(names, folders)
         self._names: dict[Path, dict[str, list[str]]] = {}  # By folder, see `names_in()`
 
     def __repr__(self):
         return f"{self.pattern} -> {self.folder}"
 
-    def _problem(self, names: list[str]) -> str | None:
+    def _problem(self, names: list[str], folders: Collection[str]) -> str | None:
         """Why this rule can't be used, if it can't: reported when loading the config"""
+        if self.pattern.startswith(("~", "/")):
+            return "the repo goes on the left, its folder on the right"
+
+        if not self._can_match():
+            return "a repo is its host, then its path, like `github.com/{owner}/{name}`: no `https://`, `git@`, nor `.git`"
+
         if any(not name.isidentifier() for name in names):
             return "placeholders are `{name}`, a letter first, letters, digits or `_` after"
 
@@ -418,9 +376,12 @@ class CloneRule:
             return "two placeholders in a row can't be told apart"
 
         used = set(RE_PLACEHOLDER.findall(self.folder))
-        looked_up = {self.declared.name} if self.declared and self.declared.command else set()
-        if unknown := used - set(names) - looked_up:
-            return f"folder uses {', '.join(sorted(unknown))}, not in the pattern (nor declared with a command)"
+        looked_up = {self.command.name} if self.command else set()
+        if unknown := sorted(used - set(names) - looked_up):
+            if unknown[0] in folders:
+                return f"`{{{unknown[0]}}}` is a whole folder, it can only come first"
+
+            return f"folder uses {', '.join(unknown)}, not in the pattern, [commands] or [folders]"
 
         if unused := set(names) - used:
             return f"folder doesn't use {', '.join(sorted(unused))}: different repos would get the same folder"
@@ -428,16 +389,17 @@ class CloneRule:
         if not Path(self.folder).expanduser().is_absolute():
             return "folder must be absolute (or start with `~`)"
 
-        if self.declared and self.declared.folders:
-            token = self.declared.token
-            parts = self.folder.split("/")
-            if token not in parts:
-                return f"`{token}` must be a whole folder level, like `~/projects/{token}/{{name}}`"
-
-            if RE_PLACEHOLDER.search("/".join(parts[: parts.index(token)])):
-                return f"`{token}` must come before any other placeholder in the folder"
+        command = self.command
+        if command and command.needs_folder and RE_PLACEHOLDER.search(str(command.folder_in(self.folder_parts))):
+            return f"no placeholder can come before {{{command.name}}}: that's the `{{folder}}` its command gets"
 
         return None
+
+    def _can_match(self) -> bool:
+        """Whether the pattern looks like the `segments` of a link: a pasted URL doesn't, its rule would never apply"""
+        host, *path = self.segments
+        is_host = bool(RE_PLACEHOLDER.search(host)) or Link.is_host(host)
+        return is_host and bool(path) and all(path) and not path[-1].endswith(".git")
 
     @property
     def root(self) -> Path:
@@ -551,36 +513,17 @@ class CloneRule:
         found = (path for folder in folders for path in self.spellings(folder.joinpath(*parts)))
         return [folder for folder in found if (folder / ".git").exists() and self.repo_at(folder)]
 
-    def folder_root(self, declared: Placeholder) -> Path:
-        """The folder holding the known values of `declared` (this rule's declared placeholder), as folders"""
-        parts = self.folder.split("/")
-        return Path("/".join(parts[: parts.index(declared.token)])).expanduser()
-
-    def known_values(self) -> list[str]:
-        """Values the declared placeholder can be, longest first: the folders already in `folder_root()`, checkouts aside
-        Read once per run: `mgit upkeep audit-clones` asks for each checkout.
-        """
-        if self._known is None:
-            known = []  # Assigned once complete: worker threads may be reading it
-            if self.declared and self.declared.folders and (root := self.folder_root(self.declared)).is_dir():
-                paths = (p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
-                known = sorted((path.name for path in paths if not (path / ".git").exists()), key=lambda name: (-len(name), name))
-
-            self._known = known
-
-        return self._known
-
-    def segment_regex(self, segment: str, greedy: bool, known: list[str] | None) -> re.Pattern[str]:
-        """Regex for one pattern segment: `known` constrains the declared placeholder (`None`: anything). Case is ignored, as
-        forges do
+    def segment_regex(self, segment: str, greedy: bool, value: str | None) -> re.Pattern[str]:
+        """Regex for one pattern segment: `value` is the one its placeholder with a command has (`None`: anything). Case is
+        ignored, as forges do
         """
         parts = []
         position = 0
         for m in RE_PLACEHOLDER.finditer(segment):
             parts.append(f"(?i:{re.escape(segment[position : m.start()])})")
             name = m.group(1)
-            if self.declared and name == self.declared.name and known is not None:
-                parts.append(f"(?P<{name}>(?i:{'|'.join(map(re.escape, known)) or '(?!)'}))")  # Alternatives tried in order
+            if self.command and name == self.command.name and value is not None:
+                parts.append(f"(?P<{name}>(?i:{re.escape(value)}))")
 
             else:
                 parts.append(f"(?P<{name}>.+{'' if greedy else '?'})")
@@ -590,14 +533,14 @@ class CloneRule:
         parts.append(f"(?i:{re.escape(segment[position:])})")
         return re.compile("".join(parts))
 
-    def values(self, segments: list[str], greedy=False, known: list[str] | None = None) -> dict[str, str] | None:
+    def values(self, segments: list[str], greedy=False, value: str | None = None) -> dict[str, str] | None:
         """Placeholder values when this rule matches the start of `segments`, `None` otherwise"""
         if len(segments) < len(self.segments):
             return None
 
         values: dict[str, str] = {}
         for pattern, segment in zip(self.segments, segments, strict=False):
-            m = self.segment_regex(pattern, greedy, known).fullmatch(segment)
+            m = self.segment_regex(pattern, greedy, value).fullmatch(segment)
             if not m or len(segment) > NAME_MAX:  # Neither an owner nor a repo: no folder can have that name
                 return None
 
@@ -606,254 +549,189 @@ class CloneRule:
         return values
 
     def placement(self, segments: list[str]) -> Placement:
-        """Where the repo `segments` point to goes: raises `MgitError` when a placeholder isn't clear (`NoKnownValue`
-        when the declared one has no fitting value)
+        """Where the repo `segments` point to goes: raises `MgitError` when a placeholder isn't clear (`NoKnownValue` when its
+        command has no fitting value)
         """
         repo = Repo(segments[0], segments[1 : len(self.segments)])
-        value, source, origin, known, arbitrary = None, None, "", None, None
-        if declared := self.declared:
-            candidates, how = declared.lookup(repo)
-            fitting = [c for c in candidates if self.values(segments, known=[c])] if self.bound else candidates
-            failure = (declared.name, declared.failures[repo]) if repo in declared.failures else None
-            if fitting:
-                value, arbitrary = self.pick(declared, segments, fitting)
-                source, origin, known = how, declared.command or "", [value]
+        value = self.command.lookup(repo, self.command.folder_in(self.folder_parts)) if self.command else None
+        known = value if self.bound else None
+        values = self.values(segments, value=known)
+        if values is None:
+            raise NoKnownValue(repo, required(self.command, f"{self.pattern} stopped matching {repo}").name, f"gave {value}, not a fit")
 
-            elif not self.bound:
-                raise NoKnownValue(f"{repo}: no known {declared.name} ({how or 'no command'})", failure)
-
-            elif candidates:  # The command is the authority: the next rule may take its answer, folders don't
-                raise NoKnownValue(f"{repo}: no known {declared.name} (its command gave {', '.join(candidates)}, not a fit)", failure)
-
-            else:
-                known = self.known_values()
-                if not self.values(segments, known=known):
-                    why = [how] if how else []
-                    if declared.folders:
-                        why.insert(0, f"no fitting folder in {short_path(self.folder_root(declared))}")
-
-                    raise NoKnownValue(f"{repo}: no known {declared.name} ({', '.join(why)})", failure)
-
-        values = required(self.values(segments, known=known if self.bound else None), f"{self.pattern} stopped matching {repo}")
-        if values != self.values(segments, greedy=True, known=known):
+        if values != self.values(segments, greedy=True, value=known):
             raise MgitError(f"{repo}: placeholders in '{self.pattern}' can be split in more than one way")
 
         path = RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.pattern).strip("/").split("/")[1:]
         repo = Repo(repo.host, path)  # Spelled as the rule does, for what's literal in it
-        if declared and self.bound and not value:
-            value, source = values[declared.name], "folder"
-            if known and value not in known:  # As the folder is spelled
-                value = next(name for name in known if name.casefold() == value.casefold())
-                values[declared.name] = value
+        if self.command and value:
+            values[self.command.name] = value
 
-            origin = short_path(self.folder_root(declared) / value)
-
-        elif declared:
-            values[declared.name] = value or ""
-
-        placement = Placement(self, repo, self.on_disk(self.folder_with(values)), value, source, origin)
-        placement.arbitrary = arbitrary
-        return placement
-
-    def folder_with(self, values: dict[str, str]) -> Path:
-        return Path(RE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), self.folder)).expanduser()
-
-    def pick(self, declared: Placeholder, segments: list[str], candidates: list[str]) -> tuple[str, list[str] | None]:
-        """The value of the declared placeholder, among `candidates` (sorted, fitting `segments`), and the ones it was
-        picked among arbitrarily, if it was: the one whose folder for the repo is already there, else the one whose own
-        folder is (the group's), else the first. Deterministic: the same candidates and folders, the same pick.
-        """
-        if len(candidates) == 1:
-            return candidates[0], None
-
-        parts = self.folder.split("/")
-        level = next(i for i, part in enumerate(parts) if declared.token in part)
-
-        def folder(candidate: str, level_only: bool) -> Path:
-            values = {**(self.values(segments, known=[candidate] if self.bound else None) or {}), declared.name: candidate}
-            if level_only:  # The folder named after the candidate, not deeper (`~/projects/web` for `~/projects/{group}/{name}`)
-                path = RE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), "/".join(parts[: level + 1]))
-                return self.on_disk(Path(path).expanduser())
-
-            return self.on_disk(self.folder_with(values))
-
-        for level_only in (False, True):
-            there = [candidate for candidate in candidates if folder(candidate, level_only).is_dir()]
-            if len(there) == 1:
-                return there[0], None
-
-            if there:
-                return there[0], there
-
-        return candidates[0], candidates
+        folder = Path(RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.folder)).expanduser()
+        return Placement(self, repo, self.on_disk(folder), value)
 
 
-class ConfigTable:
-    """A table of a config file, `name` as in its `[<name>]` (empty: the top of the file). What its methods give is
-    checked, anything wrong an error saying where. `settings` is as written, unchecked.
-    """
+class ConfigLine:
+    """A line of a config file, without its comment: `left = right`, or `text` alone in `[bots]`"""
 
-    def __init__(self, path: Path, name: str, settings: object):
+    def __init__(self, path: Path, number: int, text: str):
         self.path = path
-        self.name = name
-        if not isinstance(settings, dict):
-            raise self.problem("must be a table")
-
-        self.settings: dict[str, object] = settings
+        self.number = number
+        self.text = text
+        left, _, right = text.partition("=")
+        self.left = left.strip()
+        self.right = right.strip()
 
     def __repr__(self):
-        return f"ConfigTable({self.where})"
+        return f"{self.where}: {self.text}"
 
     @property
     def where(self) -> str:
-        return f"{short_path(self.path)}:{f' [{self.name}]' if self.name else ''}"
+        return f"{short_path(self.path)}:{self.number}"
+
+    @property
+    def placeholder(self) -> str:
+        """Its left side, when that's the name of a placeholder"""
+        if not self.left.isidentifier():
+            raise self.problem(f"'{self.left}' can't be a placeholder: letters, digits and `_`, no digit first")
+
+        return self.left
 
     def problem(self, message: str) -> MgitError:
-        return MgitError(f"{self.where} {message}")
-
-    def only(self, *keys: str):
-        """Refuse any other key"""
-        if set(self.settings) - set(keys):
-            *others, last = [f"`{key}`" for key in keys]
-            raise self.problem(f"takes {f'{", ".join(others)} and ' if others else ''}{last}, nothing else")
-
-    def subtable(self, key: str) -> ConfigTable:
-        """The `[<name>.<key>]` table, empty when not there, `key` quoted when TOML wants it to be"""
-        quoted = key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else f'"{key}"'
-        return ConfigTable(self.path, f"{self.name}.{quoted}", self.settings.get(key, {}))
-
-    def flag(self, key: str) -> bool:
-        """False when not there"""
-        value = self.settings.get(key, False)
-        if not isinstance(value, bool):
-            raise self.problem(f"{key}: true or false")
-
-        return value
-
-    def string(self, key: str) -> str | None:
-        value = self.settings.get(key)
-        if value is not None and not isinstance(value, str):
-            raise self.problem(f"{key}: a string")
-
-        return value
-
-    def strings(self, key: str, expected: str, or_one=False) -> list[str]:
-        """Empty when not there. `expected`: what it should be, for the error. `or_one`: a string can stand for a list of one"""
-        value = self.settings.get(key, [])
-        value = [value] if or_one and isinstance(value, str) else value
-        if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
-            raise self.problem(f"{key}: {expected}")
-
-        return value
+        return MgitError(f"{self.where}: {message}\n  {self.text}")
 
 
 class ConfigFile:
-    """One file of the config: the main one, or one its `include` names, see docs/config.md#include"""
+    """The lines of a config file, by section. What a line says is for its section's class to check."""
 
-    def __init__(self, path: Path, data: dict[str, object], include: list[Path]):
+    examples: ClassVar = {  # Its sections, and what a line looks like in each
+        "clone": "github.com/{owner}/{name} = ~/src/{owner}/{name}",
+        "folders": "work = ~/dev",
+        "aliases": "github.example.com = git.example.com",
+        "fetch": "github.com = git@github.com:{path}.git",
+        "push": "github.com = git@github.com:{path}.git",
+        "commands": "group = ~/bin/repo-group {url}",
+        "bots": "release-*",
+    }
+    re_comment = re.compile(r"(^|\s)#.*")
+    host_sections = ("aliases", "fetch", "push")  # A host on the left: its case doesn't matter
+
+    def __init__(self, path: Path, text: str):
         self.path = path
-        self.data = data
-        self.include = include  # The files it names (only the main one can), relative to its folder
+        self.sections: dict[str, dict[str, ConfigLine]] = {name: {} for name in self.examples}  # By what's on the left
+        section = None
+        for number, content in enumerate(text.splitlines(), 1):
+            line = ConfigLine(path, number, self.re_comment.sub("", content).strip())
+            if line.text.startswith("["):
+                section = self._section(line)
 
-    @staticmethod
-    def default_path() -> Path:
-        """`$MGIT_CONFIG`, or `mgit/mgit.toml` in `$XDG_CONFIG_HOME` (`~/.config` by default)"""
-        if path := os.environ.get("MGIT_CONFIG"):
-            return Path(path).expanduser()
+            elif line.text:
+                if section is None:
+                    raise line.problem("goes under a section, like [clone]")
 
-        return Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser() / "mgit" / "mgit.toml"
+                self._add(line, section)
+
+    def __repr__(self):
+        return f"ConfigFile({short_path(self.path)})"
 
     @classmethod
-    def read(cls, path: Path, included=False) -> ConfigFile | None:
+    def read(cls, path: Path) -> ConfigFile | None:
         """The file at `path`, `None` when it's not there, anything wrong in it an error"""
         try:
-            data = tomllib.loads(path.read_text())
+            return cls(path, path.read_text(encoding="utf-8"))
 
         except FileNotFoundError:
             return None
 
-        except (OSError, tomllib.TOMLDecodeError) as e:
+        except (OSError, UnicodeError) as e:
             raise MgitError(f"{short_path(path)}: {e}") from None
 
-        top = ConfigTable(path, "", data)
-        include = top.strings("include", "a file, or a list of files", or_one=True)
-        if included and include:
-            raise top.problem("include: only in the main config file")
+    def _section(self, line: ConfigLine) -> str:
+        name = line.text[1:-1].strip()
+        if not line.text.endswith("]") or name not in self.examples:
+            *others, last = [f"[{known}]" for known in self.examples]
+            raise line.problem(f"not a section, those are {', '.join(others)} and {last}")
 
-        unknown = set(data) - {"include", "hosts", "clone", "placeholders", "report"}
-        if unknown:
-            raise top.problem(f"unknown table {', '.join(sorted(unknown))}")
+        return name
 
-        return cls(path, data, [path.parent / Path(name).expanduser() for name in include])
+    def _add(self, line: ConfigLine, section: str):
+        if self._is_quoted(line.left) or (section != "commands" and self._is_quoted(line.right)):
+            raise line.problem("no quotes nor brackets needed")
 
-    @classmethod
-    def texts(cls, path: Path) -> list[tuple[Path, str | None]]:
-        """The main config file at `path`, then each file its `include` names, with their text as written (`None` when not
-        there): what `mgit config` shows, even when something in them is wrong (reported by `MgitConfig.load()`)
-        """
-        try:
-            main = cls.read(path)
+        if section != "bots" and not (line.left and line.right):
+            raise line.problem(f"expected something like `{self.examples[section]}`")
 
-        except MgitError:
-            main = None  # Its includes can't be told: shown alone
-
-        texts: list[tuple[Path, str | None]] = []
-        for file in (path, *(main.include if main else ())):
-            try:
-                texts.append((file, file.read_text()))
-
-            except OSError:
-                texts.append((file, None))
-
-        return texts
-
-    def table(self, name: str) -> ConfigTable:
-        """The `[<name>]` table of this file, empty when not there"""
-        return ConfigTable(self.path, name, self.data.get(name, {}))
+        key = line.text if section == "bots" else line.left.lower() if section in self.host_sections else line.left
+        known = self.sections[section].setdefault(key, line)
+        if known is not line:
+            raise line.problem(f"already on line {known.number}")
 
     @staticmethod
-    def declared(files: list[ConfigFile], name: str) -> dict[str, ConfigTable]:
-        """The `[<name>.<key>]` tables of `files`, by key: the same key in two files is an error, unless both say the same"""
-        seen: dict[str, ConfigTable] = {}
-        for file in files:
-            tables = file.table(name)
-            for key in tables.settings:
-                table = tables.subtable(key)
-                known = seen.setdefault(key.lower() if name == "hosts" else key, table)  # Host names ignore case
-                if known.settings != table.settings:
-                    raise table.problem(f"also in {short_path(known.path)}, set differently")
+    def _is_quoted(text: str) -> bool:
+        return text.startswith(('"', "'", "["))
 
-        return seen
 
-    def rules(self, placeholders: dict[str, Placeholder]) -> Iterator[CloneRule]:
-        """The rules of this file's `[clone]` table, `placeholders` those declared in all the files"""
-        table = self.table("clone")
-        for folder in table.settings:
-            expected = "a pattern, or a list of patterns"
-            patterns = table.strings(folder, expected, or_one=True)
-            if not patterns:
-                raise table.problem(f"{folder}: {expected}")
+class ConfigFiles:
+    """All config files: `mgit.ini`, then the other `.ini` files next to it, see docs/config.md#several-files"""
 
-            for pattern in patterns:
-                rule = CloneRule(folder, pattern, placeholders)
-                if rule.problem:
-                    raise table.problem(f"'{folder}' = '{pattern}': {rule.problem}")
+    def __init__(self, main: Path, others: Iterable[Path] = ()):
+        self.main = main
+        self.paths = [main, *others]
 
-                yield rule
+    def __repr__(self):
+        return f"ConfigFiles({', '.join(map(short_path, self.paths))})"
 
-    def bots(self) -> list[re.Pattern[str]]:
-        """The `bots` of this file's `[report]` table: authors that aren't people, see docs/who-is-who.md#bots"""
-        table = self.table("report")
-        table.only("bots")
-        patterns = []
-        for bot in table.strings("bots", "a list of regexes"):
+    @classmethod
+    def default(cls) -> ConfigFiles:
+        """The one file that `$MGIT_CONFIG` names, or those in `mgit/`, in `$XDG_CONFIG_HOME` (`~/.config` by default)"""
+        if path := os.environ.get("MGIT_CONFIG"):
+            return cls(Path(path).expanduser())
+
+        folder = Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser() / "mgit"
+        main = folder / "mgit.ini"
+        return cls(main, sorted(p for p in folder.glob("*.ini") if p != main and p.is_file() and not p.name.startswith(".")))
+
+    @cached_property
+    def files(self) -> list[ConfigFile]:
+        """Those that are there, `mgit.ini` first"""
+        return [file for path in self.paths if (file := ConfigFile.read(path))]
+
+    def lines(self, section: str) -> list[ConfigLine]:
+        """What they all say in `section`. For the same left side, `mgit.ini` wins: the others may be maintained by a tool, and
+        can't break it. Those have to agree: no order between them.
+        """
+        found: dict[str, ConfigLine] = {}
+        for file in self.files:
+            for key, line in file.sections[section].items():
+                known = found.setdefault(key, line)
+                if known.right != line.right and known.path != self.main:
+                    raise line.problem(f"also in {known.where}, set differently")
+
+        return list(found.values())
+
+    def check_placeholders(self):
+        """A placeholder is either in `[commands]` or in `[folders]`"""
+        commands = {line.left: line for line in self.lines("commands")}
+        for line in self.lines("folders"):
+            if command := commands.get(line.left):
+                raise line.problem(f"also in [commands], {command.where}")
+
+    def texts(self) -> list[tuple[Path, str | None]]:
+        """Those that are there, with their text as written (`None` when it can't be read): what `mgit config` shows, even when
+        something in them is wrong (reported by `MgitConfig.load()`)
+        """
+        texts: list[tuple[Path, str | None]] = []
+        for path in self.paths:
             try:
-                patterns.append(re.compile(bot, re.IGNORECASE))
+                texts.append((path, path.read_text(encoding="utf-8")))
 
-            except re.error as e:
-                raise table.problem(f"bots: '{bot}': {e}") from None
+            except FileNotFoundError:
+                continue
 
-        return patterns
+            except (OSError, UnicodeError):
+                texts.append((path, None))
+
+        return texts
 
 
 class Layout:
@@ -890,67 +768,57 @@ class Layout:
 
 
 class MgitConfig:
-    """The config file, see docs/config.md: its `[hosts]`, `[clone]` and `[placeholders]` tables, and the bots of `[report]`"""
+    """What the config files say, see docs/config.md"""
 
-    def __init__(self, path: Path, hosts: list[Host], rules: list[CloneRule], included: list[tuple[Path, bool]] | None = None):
-        self.path = path
-        self.bots: list[re.Pattern[str]] = []
-        self.included = included or []  # The files `include` names, and whether each was there (a missing one is skipped)
-        self.hosts = {host.name: host for host in hosts}
-        self.rules = rules
-        self._remote_urls: dict[tuple[Path, str], str | None] = {}  # By checkout and remote, see `remote_url()`
-        claimed = {tuple(alias) for host in hosts for alias in host.aliases}
+    def __init__(self, config: ConfigFiles):
+        self.path = config.main
+        self.files = [file.path for file in config.files]
+        self.hosts = Host.from_config(config)
+        claimed = {tuple(alias) for host in self.hosts.values() for alias in host.aliases}
         for name, aliases in BUILTIN_ALIASES.items():  # Added to the config's, which wins for a prefix it claims
             builtin = [segments for alias in aliases if tuple(segments := Link.with_host(alias).segments) not in claimed]
             if builtin:
-                self.hosts.setdefault(name, Host(name, [])).aliases.extend(builtin)
+                self.hosts.setdefault(name, Host(name)).aliases.extend(builtin)
+
+        config.check_placeholders()
+        commands = {line.left: PlaceholderCommand(line) for line in config.lines("commands")}
+        folders = {line.left: NamedFolder(line) for line in config.lines("folders")}
+        self.rules: list[CloneRule] = []
+        self.unused_rules: list[CloneRule] = []  # From other files than `mgit.ini`, starting with a folder that nobody named
+        for line in config.lines("clone"):
+            rule = CloneRule(line, commands, folders)
+            if rule.unnamed and line.path != self.path:
+                self.unused_rules.append(rule)
+                continue
+
+            if rule.problem:
+                raise line.problem(rule.problem)
+
+            if (segments := self.unaliased(rule.segments)) != rule.segments:  # Links lose their alias first: it would match none
+                raise line.problem(f"starts with an alias, of {segments[0]}: use that one")
+
+            self.rules.append(rule)
+
+        self.bots = [re.compile(".*".join(map(re.escape, line.text.split("*"))), re.IGNORECASE) for line in config.lines("bots")]
+        self._remote_urls: dict[tuple[Path, str], str | None] = {}  # By checkout and remote, see `remote_url()`
 
     @classmethod
-    def load(cls, path: Path | None = None, link: Link | None = None) -> MgitConfig:
-        """The config file at `path` (`ConfigFile.default_path()` by default), with the files its `include` names that are there, a
-        missing one an error suggesting a first rule for the host of `link` (what the command was given), if any
-
-        The files' tables add up, in no particular order: the same host, placeholder or pattern in two of them is an error,
-        unless both say the same.
+    def load(cls, link: Link | None = None) -> MgitConfig:
+        """The config. Without any, an error suggesting a first rule, for the host of `link` (what the command was given) if any.
+        The same when only other files than `mgit.ini` are there, without a clone rule to use: one that a tool maintains, say.
         """
-        path = path or ConfigFile.default_path()
-        main = ConfigFile.read(path)
-        if main is None:
-            raise NoConfigError(path, starter_config(link))
+        config = cls.load_if_any()
+        if not config.rules and config.path not in config.files:
+            segments = config.unaliased(link.segments) if link else ["github.com"]  # Rules are for hosts, not for their aliases
+            if not config.matching(segments, rules=config.unused_rules):  # Else `place()` says what that rule needs
+                raise NoConfigError(config.path, starter_config(segments[0]))
 
-        files = [main]
-        included = []
-        for other in main.include:
-            file = ConfigFile.read(other, included=True)
-            included.append((other, file is not None))  # Not there (not on this machine): skipped
-            if file:
-                files.append(file)
-
-        hosts = [Host.from_config(name, table) for name, table in ConfigFile.declared(files, "hosts").items()]
-        placeholders = {name: Placeholder.from_config(name, table) for name, table in ConfigFile.declared(files, "placeholders").items()}
-
-        rules: dict[str, tuple[ConfigFile, CloneRule]] = {}
-        for file in files:
-            for rule in file.rules(placeholders):
-                if rule.pattern in rules:
-                    seen, known = rules[rule.pattern]
-                    if seen is not file and known.folder == rule.folder:
-                        continue  # The same rule in another file
-
-                    also = "" if seen is file else f", also in {short_path(seen.path)}"
-                    raise file.table("clone").problem(f"'{rule.pattern}' appears twice{also}")
-
-                rules[rule.pattern] = (file, rule)
-
-        config = cls(path, hosts, [rule for _, rule in rules.values()], included)
-        config.bots = [bot for file in files for bot in file.bots()]
         return config
 
     @classmethod
     def load_if_any(cls) -> MgitConfig:
-        """The config file, an empty config when there's none: for what works without. Anything wrong in it is an error."""
-        path = ConfigFile.default_path()
-        return cls.load(path) if path.is_file() else cls(path, [], [])
+        """The config, an empty one when there's none: for what works without. Anything wrong in it is an error."""
+        return cls(ConfigFiles.default())
 
     def unaliased(self, segments: list[str]) -> list[str]:
         """`segments` with the longest alias at their start replaced by the host it stands for"""
@@ -963,32 +831,45 @@ class MgitConfig:
 
         return segments if best is None else [best[1], *segments[best[0] :]]
 
-    def matching(self, segments: list[str], whole=False) -> list[CloneRule]:
-        """Rules matching `segments`, the most specific first. `whole`: they're a repo's and nothing more (an `origin`), a rule
-        matching only their start would take it for another repo (`group/sub` for `group/sub/repo`, on a GitLab).
+    def matching(self, segments: list[str], whole=False, rules: list[CloneRule] | None = None) -> list[CloneRule]:
+        """Rules (`rules`: among those) matching `segments`, the most specific first. `whole`: they're a repo's and nothing more
+        (an `origin`), a rule matching only their start would take it for another repo (`group/sub` for `group/sub/repo`, on a
+        GitLab).
         """
-        rules = (rule for rule in self.rules if not whole or len(rule.segments) == len(segments))
-        return sorted((rule for rule in rules if rule.values(segments) is not None), key=lambda r: -r.specificity)
+        fitting = (rule for rule in (self.rules if rules is None else rules) if not whole or len(rule.segments) == len(segments))
+        return sorted((rule for rule in fitting if rule.values(segments) is not None), key=lambda r: -r.specificity)
 
     def place(self, segments: list[str], whole=False) -> Placement:
         """Where the most specific rule matching `segments` places them: a link's, which can go on past the repo, unless `whole`
 
-        When its declared placeholder has no fitting value, the next rule takes over if it looks that placeholder up
-        (in its folder only): `acme/{group}-{name}`, then `acme/{name}`, both to `~/projects/{group}/{name}`.
+        When the command of its placeholder has no fitting value, the next rule that fits takes over, if it's for the same repo:
+        one of another depth isn't (`gitlab.com/{group}/{name}`, for `group/sub/repo`). When the command failed, none does.
         """
+        unknown: NoKnownValue | None = None
         matching = self.matching(segments, whole)
-        if len(matching) > 1 and matching[0].specificity == matching[1].specificity:
-            raise MgitError(f"{clipped('/'.join(segments), 80)} matches '{matching[0].pattern}' and '{matching[1].pattern}' equally")
+        while matching:
+            rule = matching.pop(0)
+            if matching and matching[0].specificity == rule.specificity:
+                raise MgitError(f"{clipped('/'.join(segments), 80)} matches '{rule.pattern}' and '{matching[0].pattern}' equally")
 
-        first: NoKnownValue | None = None
-        for rule, fallback in itertools.zip_longest(matching, matching[1:]):  # Each rule, and the next one (or `None`)
             try:
-                return rule.placement(segments)
+                placement = rule.placement(segments)
+                placement.unknown = unknown
+                return placement
 
             except NoKnownValue as e:
-                first = first or e
-                if not (fallback and rule.bound and fallback.declared is rule.declared and not fallback.bound):
-                    raise first from None  # The last rule has no fallback: the loop ends here, unless no rule matched
+                if e.failed:
+                    raise
+
+                unknown = unknown or e
+                matching = [other for other in matching if len(other.segments) == len(rule.segments)]
+
+        if unknown:
+            raise unknown
+
+        if unused := self.matching(segments, whole, self.unused_rules):
+            repo = "/".join(segments[: len(unused[0].segments)])
+            raise UnnamedFolderError(clipped(repo, 80), unused[0], self.path)
 
         raise CulpritError(f"No rule in {short_path(self.path)} matches ", clipped("/".join(segments), 80))
 
@@ -1020,7 +901,7 @@ class MgitConfig:
         return (origin, upstream) if origin and upstream and origin != upstream else None
 
     def host(self, name: str) -> Host:
-        return self.hosts.get(name) or Host(name, [])
+        return self.hosts.get(name) or Host(name)
 
     def roots(self) -> list[Path]:
         """Every folder the rules place checkouts in, sorted: the topmost ones (`~/a` covers `~/a/b`), an error if none"""

@@ -141,5 +141,5 @@ by path and succeed by link.
 - `find-or-clone` doesn't fetch, the function does so once it's in the folder. After a Ctrl-C during
   `folder=$(mgit ...)`, zsh drops the rest of the function, even if mgit printed the folder and exited
   with 0: one couldn't skip a slow fetch and still get there.
-- No forge API in the cloner. Git can contact remotes and configured placeholder commands can
-  run. Tests use `local_ssh()` and local bare repos. See [running Git](./running-git.md).
+- No forge API in the cloner. Git can contact remotes, and the [commands](./config.md#commands) of the
+  config can run. Tests use `local_ssh()` and local bare repos. See [running Git](./running-git.md).

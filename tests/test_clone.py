@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import os
 from pathlib import Path
 
@@ -15,42 +14,43 @@ from mgit.git import Git, MgitError, short_path
 from mgit.repo_arg import RepoArg
 
 CONFIG = """
-[hosts."git.example.com"]
-aliases = ["github.example.com", "search.example.com/r/github.example.com"]
-
-[hosts."local.example.com"]  # Reached over a fake ssh, see `local_ssh()`
-canonical.fetch = "local.example.com:{path}.git"
-canonical.push = "local.example.com:push/{path}.git"
-
 [clone]
-"{root}/local/{name}" = "local.example.com/acme/{name}"
-"{root}/github/{name}" = ["github.com/zsimic/{name}", "github.com/codrsquad/{name}"]
-"{root}/src/{owner}/{name}" = "github.com/{owner}/{name}"
-"{root}/gitlab/{owner}/{name}" = "gitlab.com/{owner}/{name}"
-"{root}/projects/{group}/{name}" = ["git.example.com/acme/{group}-{name}", "git.example.com/acme/{name}"]
+local.example.com/acme/{name} = {root}/local/{name}
+github.com/zsimic/{name} = {root}/github/{name}
+github.com/codrsquad/{name} = {root}/github/{name}
+github.com/{owner}/{name} = {root}/src/{owner}/{name}
+gitlab.com/{owner}/{name} = {root}/gitlab/{owner}/{name}
+git.example.com/acme/{group}-{name} = {root}/projects/{group}/{name}
+git.example.com/acme/{name} = {root}/projects/{group}/{name}
 
-[placeholders.group]
-folders = true
-command = "'{root}/group.sh' {path}"
-cached = true
+[aliases]
+github.example.com = git.example.com
+search.example.com/r/github.example.com = git.example.com
+
+[fetch]
+local.example.com = local.example.com:{path}.git  # Reached over a fake ssh, see `local_ssh()`
+
+[push]
+local.example.com = local.example.com:push/{path}.git
+
+[commands]
+group = '{root}/group.sh' {url}
 """
 GROUP_SCRIPT = """#!/bin/sh
+echo "$1" >> "$(dirname "$0")/asked.txt"
 case "$1" in
-  acme/zz-*) echo zz;; acme/web-old) echo legacy;; acme/tool) echo misc;;
-  acme/xx-*) echo "no topics for $1" >&2;; acme/gone-*) echo "repo $1 not found" >&2; exit 1;;
-  acme/algo) printf 'zz\nweb-ui\nweb\n';; acme/solo) printf 'qq\nweb-ui\n';; acme/odd) printf 'has space\n..\nzz\n';;
+  https://git.example.com/acme/web-ui-*) echo web-ui;; */web-old) echo legacy;; */web-*) echo web;; */zz-*) echo zz;;
+  */tool) echo misc;; */odd) echo 'has space';; */two) printf 'web\nweb-ui\n';;
+  */gone-*) echo "repo ${1##*/} not found" >&2; exit 1;; *) echo "no topics for $1" >&2;;
 esac
 """
 
 
 @pytest.fixture
 def config(cli, monkeypatch):  # noqa: ARG001, `cli` runs the test in a temp folder
-    """Config file in the test's temp folder, its rules placing repos under it, with known groups `web` and `web-ui`
-    Its group command knows `zz`, `misc` and `legacy`, its answers cached in the temp folder.
-    """
+    """Config file in the test's temp folder, its rules placing repos under it, with a command that tells groups"""
     root = Path.cwd()
-    monkeypatch.setenv("XDG_CACHE_HOME", str(root / "cache"))
-    path = root / "mgit.toml"
+    path = root / "mgit.ini"
     path.write_text(CONFIG.replace("{root}", str(root)))
     script = root / "group.sh"
     script.write_text(GROUP_SCRIPT)
@@ -244,7 +244,7 @@ def test_link_forms(cli, config):
     assert seen == {link: repo for repo, links in LINKS.items() for link in links}
 
     # A built-in alias claimed by the config for another host: the config wins
-    config.write_text('[hosts."a.com"]\naliases = ["sourcegraph.com/github.com"]\n[clone]\n"~/a/{x}" = "a.com/b/{x}"\n')
+    config.write_text("[aliases]\nSourcegraph.com/GitHub.com = a.com\n[clone]\na.com/b/{x} = ~/a/{x}\n")
     assert shown(cli, "https://sourcegraph.com/github.com/b/c/-/blob/x.py")["repo"] == "a.com/b/c"
     cli.run("info", "https://sourcegraph.com/r/github.com/b/c")  # The other built-in one stays: per prefix
     assert "No rule in " in cli.logged.stderr
@@ -273,7 +273,7 @@ def test_link_past_a_rule(cli, monkeypatch):
 
 
 @pytest.mark.usefixtures("config")
-def test_info(cli, monkeypatch):
+def test_info(cli):
     assert shown(cli, "https://github.com/psf/requests/blob/main/src/api.py#L14") == {
         "repo": "github.com/psf/requests",
         "url": "https://github.com/psf/requests.git",
@@ -283,85 +283,137 @@ def test_info(cli, monkeypatch):
 
     assert shown(cli, "https://github.com/zsimic/mgit/pull/3")["folder"] == "<root>/github/mgit  not cloned"
 
-    # Aliases are rewritten to their host; the longest known group wins
+    # Aliases are rewritten to their host, before asking the group command
     info = shown(cli, "https://search.example.com/r/github.example.com/acme/web-ui-kit/-/blob/x.py?L4")
     assert info["repo"] == "git.example.com/acme/web-ui-kit"
     assert info["url"] == "https://git.example.com/acme/web-ui-kit.git"
     assert info["folder"] == "<root>/projects/web-ui/kit  not cloned"
-    assert info["group"] == "web-ui  from folder: <root>/projects/web-ui"
+    assert info["group"] == "web-ui  from command: '<root>/group.sh' {url}"
     assert shown(cli, "github.example.com/acme/web-kit")["folder"] == "<root>/projects/web/kit  not cloned"
     assert shown(cli, "github.com/codrsquad/pickley")["folder"] == "<root>/github/pickley  not cloned"
 
-    # The group command is the authority: it tells groups no folder shows yet, and wins over folders
-    info = shown(cli, "github.example.com/acme/zz-tool")
-    assert info["folder"] == "<root>/projects/zz/tool  not cloned"
-    assert info["group"] == "zz  from command: '<root>/group.sh' {path}"
-    assert shown(cli, "github.example.com/acme/zz-tool")["group"] == "zz  from command: '<root>/group.sh' {path} (cached)"
-    cache = json.loads(Path("cache/mgit/placeholders/group.json").read_text())
-    assert cache["values"] == {"git.example.com/acme/zz-tool": ["zz"]}
-
-    # Its answer isn't a prefix of the name, or the name has no `-`: the rule looking the group up takes over
+    # The command's answer isn't a prefix of the name: the next rule takes over, without asking again
+    asked = Path("asked.txt")
+    asked.unlink()
     assert shown(cli, "github.example.com/acme/web-old")["folder"] == "<root>/projects/legacy/web-old  not cloned"
     assert shown(cli, "https://github.example.com/acme/tool")["folder"] == "<root>/projects/misc/tool  not cloned"
-
-    # Several possible groups (sorted): the one already a folder, else the first, said to be an arbitrary pick
-    assert shown(cli, "github.example.com/acme/solo")["group"].startswith("web-ui  from command: ")
-    assert shown(cli, "github.example.com/acme/algo")["group"].endswith(" {path}, picked arbitrarily among web, web-ui")
-    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")  # The clone fails at once: no network
-    cli.run("clone", "github.example.com/acme/algo")
-    assert "WARNING git.example.com/acme/algo: group web from command, picked arbitrarily among web, web-ui" in cli.logged.stderr
-    assert "projects/web/algo  not cloned: transport 'https' not allowed" in cli.logged.stdout
-    Path("projects/web-ui/algo").mkdir()  # Already there (a folder, not yet a checkout here): that one, every time
-    assert "projects/web-ui/algo  already there, and not a git checkout" in shown_raw(cli, "github.example.com/acme/algo")
-
-    # Values that aren't plain folder names are dropped, with a warning
-    assert shown(cli, "github.example.com/acme/odd")["group"].startswith("zz  from command: ")
-    assert "command gave 'has space' for git.example.com/acme/odd: not a plain folder name, dropped" in cli.logged.stderr
-    assert "command gave '..' for" in cli.logged.stderr
+    assert asked.read_text().split() == ["https://git.example.com/acme/web-old", "https://git.example.com/acme/tool"]
 
 
-def test_config_include(cli, monkeypatch):
+def test_unknown_group(cli, config):
+    """No group: the next rule that matches says where the repo goes. The command failing: nothing does."""
     root = Path.cwd()
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
-    main = Path("mgit.toml")
-    ext = f'"{root}/src/{{owner}}/{{name}}" = "github.com/{{owner}}/{{name}}"'
-    # The same rule in two files is fine, a placeholder declared in one file serves the rules of all
-    host = '[hosts."git.example.com"]\naliases = ["github.example.com"]\n'
-    work = Path("work.toml")
-    work.write_text(f'{host}[clone]\n{ext}\n"{root}/work/{{x}}/{{name}}" = "git.example.com/acme/{{x}}-{{name}}"\n')
-    main.write_text(f'include = ["work.toml", "home.toml"]\n[placeholders.x]\nfolders = true\n[clone]\n{ext}\n')
-    Path("work/web").mkdir(parents=True)
-    info = shown(cli, "github.example.com/acme/web-api")
-    assert info["folder"] == "<root>/work/web/api  not cloned"
-    assert info["config"] == "<root>/mgit.toml, work.toml, home.toml (not there)"
-    assert shown(cli, "github.com/psf/requests")["folder"] == "<root>/src/psf/requests  not cloned"
+    lines = {"git.example.com/{owner}/{name}": f"{root}/projects/{{owner}}/{{name}}", "git.example.com/{name}": f"{root}/other/{{name}}"}
+    config.write_text(config.read_text().replace("[clone]", "\n".join(["[clone]", *(f"{repo} = {to}" for repo, to in lines.items())])))
+    info = shown(cli, "git.example.com/acme/xx-tool")
+    assert info["folder"] == "<root>/projects/acme/xx-tool  not cloned"
+    assert info["rule"] == "git.example.com/{owner}/{name} -> <root>/projects/{owner}/{name}"
+    assert info["group"] == "none: no topics for https://git.example.com/acme/xx-tool"
 
-    # `mgit config`: each file under its path, as written
+    for name, why in (
+        ("gone-tool", "repo gone-tool not found"),
+        ("odd", "it gave 'has space', not a plain folder name"),
+    ):
+        cli.run("info", f"git.example.com/acme/{name}")
+        assert cli.failed
+        assert f"acme/{name}: no known group (its command failed: {why})" in cli.logged.stderr
+
+    # A rule of another depth is for another repo: `git.example.com/acme` isn't where `acme/xx-tool` goes
+    config.write_text(config.read_text().replace("git.example.com/{owner}/{name} =", "elsewhere.example.com/{owner}/{name} ="))
+    cli.run("info", "git.example.com/acme/xx-tool")
+    assert cli.failed
+    why = "its command gave nothing: no topics for https://git.example.com/acme/xx-tool"
+    assert f"acme/xx-tool: no known group ({why})" in cli.logged.stderr
+
+
+def test_config_files(cli, monkeypatch):
+    """`mgit.ini` and the other `.ini` files next to it, for the default folder"""
+    root = Path.cwd()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
+    folder = root / "mgit"
+    folder.mkdir()
+    main, team, work = (folder / f"{name}.ini" for name in ("mgit", "team", "work"))
+    for name in (".hidden.ini", "mgit.ini.bak"):
+        (folder / name).write_text("[not read")
+
+    # Only a file some tool maintains, without any rule: a first one is suggested
+    team.write_text("[aliases]\ngithub.example.com = git.example.com\n[commands]\nx = basename {folder} {url}\n")
+    cli.run("info", "github.example.com/acme/api")
+    assert cli.failed
+    assert f"No config file {short_path(main)}: " in cli.logged.stderr
+    assert "  [clone]\n  git.example.com/{owner}/{name} = ~/src/" in cli.logged.stderr  # Not for the alias: it would match nothing
+
+    # The command in one file serves the rules of all. `{folder}`: what comes before `{x}`
+    main.write_text(f"[clone]\ngit.example.com/acme/{{name}} = {root}/dev/{{x}}/{{name}}\n")
+    info = shown(cli, "github.example.com/acme/api")
+    assert info["folder"] == "<root>/dev/dev/api  not cloned"
+    assert info["config"] == "<root>/mgit/mgit.ini, team.ini"
+
+    # `mgit.ini` wins, the others have to agree
+    work.write_text(f"[aliases]\ngithub.example.com = git.example.com\n[clone]\ngit.example.com/acme/{{name}} = {root}/work/{{name}}\n")
+    assert shown(cli, "github.example.com/acme/api")["folder"] == "<root>/dev/dev/api  not cloned"
+    work.write_text("[aliases]\nGitHub.example.com = x.com\n")
+    cli.run("info", "git.example.com/acme/api")
+    assert cli.failed
+    assert f"work.ini:2: also in {short_path(team)}:2, set differently\n  GitHub.example.com = x.com\n" in cli.logged.stderr
+
+    cli.run("config")  # The files are shown, each under its path, then what's wrong in them
+    assert cli.failed
+    lines = cli.logged.stdout.replace(str(root), "<root>").splitlines()
+    assert [line for line in lines if line.startswith("<root>")] == [f"<root>/mgit/{name}.ini" for name in ("mgit", "team", "work")]
+    assert "  github.example.com = git.example.com" in lines
+    assert "set differently" in cli.logged.stderr
+
+    monkeypatch.setenv("MGIT_CONFIG", str(main))  # That file alone
+    cli.run("info", "git.example.com/acme/api")
+    assert "mgit.ini:2: folder uses x, not in the pattern, [commands] or [folders]" in cli.logged.stderr
+    main.write_text("[clone]\na.com/{name} = ~/a/{name}\n")
     cli.run("config")
     assert cli.succeeded
-    lines = cli.logged.stdout.replace(str(root), "<root>").splitlines()
-    assert lines[:3] == ["<root>/mgit.toml  from $MGIT_CONFIG", '  include = ["work.toml", "home.toml"]', "  [placeholders.x]"]
-    assert "<root>/work.toml" in lines
-    assert '  aliases = ["github.example.com"]' in lines
-    assert lines[-1] == "<root>/home.toml  not there"
+    assert cli.logged.stdout.replace(str(root), "<root>").splitlines()[0] == "<root>/mgit/mgit.ini  from $MGIT_CONFIG"
+    assert "team.ini" not in cli.logged.stdout
 
-    for main_text, work_text, problem in (
-        ("include = 1", "", "mgit.toml: include: a file, or a list of files"),
-        ('include = "work.toml"', 'include = ["x.toml"]', "work.toml: include: only in the main config file"),
-        ('include = "work.toml"', "[clone", "work.toml: Expected ']'"),
-        (f'include = "work.toml"\n{host}', host.replace('github.example.com"', 'x.com"'), '[hosts."git.example.com"] also in '),
-        (f'include = "work.toml"\n[clone]\n{ext}', "[clone]\n" + ext.replace(f"{root}/src", "~/x"), "appears twice, also in "),
-    ):
-        main.write_text(main_text)
-        work.write_text(work_text)
-        cli.run("info", "github.com/psf/requests")
+
+def test_named_folders(cli, monkeypatch):
+    """Rules shared by a team, each one says where their repos go: until then, these rules aren't used"""
+    root = Path.cwd()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
+    main, team = root / "mgit/mgit.ini", root / "mgit/team.ini"
+    main.parent.mkdir()
+    rules = "git.example.com/acme/{x}-{name} = {work}/{x}/{name}\ngit.example.com/{owner}/{name} = {work}/{owner}/{name}\n"
+    team.write_text(f"[aliases]\ngithub.example.com = git.example.com\n[clone]\n{rules}[commands]\nx = basename {{folder}} {{url}}\n")
+
+    link = "https://github.example.com/acme/dev-kit/pull/3"
+    own = f"[clone]\ngithub.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}\n"
+    for text in (None, own):  # Without a `mgit.ini` too
+        if text:
+            main.write_text(text)
+
+        cli.run("info", link)
         assert cli.failed
-        assert problem in cli.logged.stderr
+        needed = f"team.ini has a rule for it, once you say where in {short_path(main)}, for example:\n\n  [folders]\n  work = ~/work\n"
+        assert f"No folder for git.example.com/acme/dev-kit: {needed}" in cli.logged.stderr
+        assert "More in https://zsimic.github.io/mgit/rules/#share-rules-with-a-team\n" in cli.logged.stderr
 
-    cli.run("config")  # The files are shown, then what's wrong in them
-    assert cli.failed
-    assert "  [clone]" in cli.logged.stdout
-    assert "appears twice, also in " in cli.logged.stderr
+    assert shown(cli, "github.com/psf/requests")["folder"] == "<root>/src/psf/requests  not cloned"
+    cli.run("config")
+    assert cli.succeeded
+    assert cli.logged.stdout.endswith("\n\n2 rules in team.ini not used: no `work` in [folders]\n")
+
+    # One's own rule does without the team's, its aliases still apply
+    main.write_text(f"[clone]\ngit.example.com/{{owner}}/{{name}} = {root}/all/{{owner}}/{{name}}\n")
+    assert shown(cli, link)["folder"] == "<root>/all/acme/dev-kit  not cloned"
+
+    # Once named, all of them do, except those that `mgit.ini` has too
+    named = f"[folders]\nwork = {root}/dev\n"
+    main.write_text(named)
+    info = shown(cli, link)
+    assert info["folder"] == "<root>/dev/dev/kit  not cloned"
+    assert info["x"] == "dev  from command: basename {folder} {url}"
+    assert info["rule"] == "git.example.com/acme/{x}-{name} -> <root>/dev/{x}/{name}"
+    main.write_text(f"{named}[clone]\ngit.example.com/acme/{{x}}-{{name}} = {{work}}/{{x}}/{{x}}-{{name}}\n")
+    assert shown(cli, link)["folder"] == "<root>/dev/dev/dev-kit  not cloned"
+    assert shown(cli, "git.example.com/other/tool")["folder"] == "<root>/dev/other/tool  not cloned"
 
 
 def test_info_errors(cli, config, monkeypatch):
@@ -381,24 +433,12 @@ def test_info_errors(cli, config, monkeypatch):
     assert cli.failed
     assert "matches bitbucket.org/group/repo" in cli.logged
 
-    cli.run("info", "https://github.example.com/acme/xx-tool")
-    assert cli.failed
-    assert "acme/xx-tool: no known group (no fitting folder in " in cli.logged
-    assert "/projects, its command gave nothing: no topics for acme/xx-tool)" in cli.logged
-
-    cli.run("info", "https://github.example.com/acme/gone-tool")
-    assert cli.failed
-    assert "its command failed: repo acme/gone-tool not found)" in cli.logged
-
-    config.write_text('[clone]\n"~/a/{y}" = "a.com/{y}"\n[placeholders.x]\nfolders = true\ncached = true\n')
-    cli.run("info", "a.com/b")
-    assert cli.succeeded
-    assert "cached = true does nothing without a `command`" in cli.logged.stderr
-
-    config.write_text('[clone]\n"~/a/{x}/{y}" = "a.com/{y}"\n[placeholders.x]\ncommand = "/no/such/command {path}"\n')
+    config.write_text("[clone]\na.com/{y} = ~/a/{x}/{y}\n[commands]\nx = ~/no/such/command {url}\n")
     cli.run("info", "a.com/b")
     assert cli.failed
-    assert "not running it anymore" in cli.logged.stderr  # A warning, then the error: no value for the repo
+    assert "[commands] x: [Errno 2] No such file or directory: " in cli.logged.stderr  # A warning, then the error
+    assert ": not running it anymore\n" in cli.logged.stderr
+    assert "'~/no" not in cli.logged.stderr  # Expanded: there's no shell to do it
     assert "a.com/b: no known x (its command failed: [Errno 2] No such file or directory" in cli.logged.stderr
     config.write_text(CONFIG.replace("{root}", str(Path.cwd())))
 
@@ -406,45 +446,60 @@ def test_info_errors(cli, config, monkeypatch):
     assert cli.failed
     assert "matches git.example.com/someone/tool" in cli.logged
 
-    # Problems in the config file are reported before any link is looked at
-    group = "\n[placeholders.group]\nfolders = true"
+    # Problems in the config file are reported before any link is looked at, with the line at fault
     for rules, problem in (
-        ('"~/a/{x}" = "a.com/{x}"\n"~/b/{y}" = ["b.com/{y}", "a.com/{y}"]', "matches 'a.com/{x}' and 'a.com/{y}' equally"),
-        ('"~/{x}/{y}" = "a.com/{x}-{y}"', "can be split in more than one way"),
-        ('"~/{y}" = "a.com/{x}"', "folder uses y, not in the pattern"),
-        ('"~/a" = "a.com/{x}"', "folder doesn't use x: different repos would get the same folder"),
-        ('"~/a/{x}" = "a.com/{x}"\n"~/b/{x}" = "a.com/{x}"', "'a.com/{x}' appears twice"),
-        (f'"~/projects-{{group}}" = "a.com/{{group}}"{group}', "must be a whole folder level"),
-        ('"~/a" = 1', "a pattern, or a list of patterns"),
-        ("[placeholders.x]\nfolders = false", "needs `folders = true`, a `command`, or both"),
-        ('[hosts."a.com"]\ncanonical.fetch = "https://a.com/x"', "canonical: URLs using {path}"),
-        ('[hosts."a.com"]\ncanonical.fetch = 1', '[hosts."a.com".canonical] fetch: a string'),
-        ("[hosts.x]\naliases = 1", "[hosts.x] aliases: a list of strings"),
-        ("[hosts.x]\naliases = ['foo']", "[hosts.x] aliases: 'foo' doesn't start with a host"),
-        ("[placeholders.x]\nfolder = true", "[placeholders.x] takes `folders`, `command` and `cached`, nothing else"),
-        ("[placeholders.x]\ncached = 1", "[placeholders.x] cached: true or false"),
+        ("a.com/{x} = ~/a/{x}\na.com/{y} = ~/b/{y}", "matches 'a.com/{x}' and 'a.com/{y}' equally"),
+        ("a.com/{x}-{y} = ~/{x}/{y}", "can be split in more than one way"),
+        ("a.com/{x} = ~/{y}", "mgit.ini:2: folder uses y, not in the pattern, [commands] or [folders]\n  a.com/{x} = ~/{y}\n"),
+        ("a.com/{x} = ~/a", "folder doesn't use x: different repos would get the same folder"),
+        ("a.com/{x} = ~/a/{x}\n# Again\na.com/{x} = ~/b/{x}", "mgit.ini:4: already on line 2"),
+        ("a.com/{x} = a/{x}", "folder must be absolute"),
+        ("~/a/{x} = a.com/{x}", "the repo goes on the left, its folder on the right"),
+        ("https://a.com/{x} = ~/a/{x}", "mgit.ini:2: a repo is its host, then its path, like `github.com/{owner}/{name}`: no `https://`"),
+        ("git@a.com:b/{x} = ~/a/{x}", "a repo is its host, then its path"),
+        ("a.com/{x}.git = ~/a/{x}", "a repo is its host, then its path"),
+        ("a.com = ~/a", "a repo is its host, then its path"),
+        ("b.com/{x} = ~/b/{x}\n[aliases]\nb.com = a.com", "mgit.ini:2: starts with an alias, of a.com: use that one"),
+        ('"a.com/{x}" = "~/a/{x}"', "no quotes nor brackets needed"),
+        ("a.com/{x}", "expected something like `github.com/{owner}/{name} = ~/src/{owner}/{name}`"),
+        ("[hosts.x]", "not a section, those are [clone], [folders], [aliases], [fetch], [push], [commands] and [bots]"),
+        ("[aliases]\nfoo = a.com", "'foo' doesn't start with a host"),
+        ("[aliases]\na.com = b.com/r/a.com", "'b.com/r/a.com' isn't a host alone, like `git.example.com`"),
+        ("[aliases]\nc.com = b.com\nb.com = a.com", "mgit.ini:3: b.com is itself an alias, of a.com"),
+        ("a.com/{x} = {work}/{x}", "folder uses work, not in the pattern, [commands] or [folders]"),
+        ("a.com/{x} = ~/{work}/{x}\n[folders]\nwork = ~/w", "`{work}` is a whole folder, it can only come first"),
+        ("[folders]\nwork = dev", "a folder goes on the right, like `~/dev`"),
+        ("[folders]\nx = ~/w\n[commands]\nx = echo {url}", "mgit.ini:3: also in [commands], "),
+        ("[fetch]\na.com = https://a.com/x", "a URL with `{path}` goes on the right"),
+        ("[commands]\nx = echo", "the command needs a `{url}`"),
+        ("[commands]\nx = echo 'a {url}", "can't split the command in words: No closing quotation"),
+        ("[commands]\nx-y = echo {url}", "'x-y' can't be a placeholder"),
+        (
+            "a.com/{y}-{x}-{z} = ~/{y}/{x}/{z}\n[commands]\nx = echo {url} {folder}",
+            "no placeholder can come before {x}: that's the `{folder}`",
+        ),
     ):
         config.write_text(f"[clone]\n{rules}\n")
         cli.run("info", "a.com/b-c-d")
         assert cli.failed
         assert problem in cli.logged
 
-    config.write_text('hosts = "a.com"\n')
+    config.write_text("github.com/{x} = ~/{x}")
     cli.run("config")
     assert cli.failed
-    assert "[hosts] must be a table" in cli.logged.stderr
+    assert "mgit.ini:1: goes under a section, like [clone]\n  github.com/{x} = ~/{x}\n" in cli.logged.stderr
 
-    monkeypatch.setenv("MGIT_CONFIG", "no-such-file.toml")  # A first rule suggested, for the host of the link given
+    monkeypatch.setenv("MGIT_CONFIG", "no-such-file.ini")  # A first rule suggested, for the host of the link given
     cli.run("clone", "-n", "https://gitlab.com/group/repo/-/blob/main/x.py")
     assert cli.failed
-    starter = 'No config file no-such-file.toml: it says where repos go, for example:\n\n  [clone]\n  "~/src/{owner}/{name}" = "gitlab.com/'
+    starter = "No config file no-such-file.ini: it says where repos go, for example:\n\n  [clone]\n  gitlab.com/{owner}/{name} = ~/src/"
     assert starter in cli.logged.stderr
     cli.run("config")
     assert cli.failed
-    assert "No config file no-such-file.toml" in cli.logged.stderr
+    assert "No config file no-such-file.ini" in cli.logged.stderr
     cli.run("config", "--path")  # Where it goes, there or not
     assert cli.succeeded
-    assert cli.logged.stdout.strip() == str(Path("no-such-file.toml").absolute())
+    assert cli.logged.stdout.strip() == str(Path("no-such-file.ini").absolute())
 
 
 @pytest.mark.usefixtures("config")
@@ -474,7 +529,7 @@ def test_audit_clones(cli, git, monkeypatch):
         "  no origin               1  web/none",
         "  origin matches no rule  1  old/plato",
         "  not placeable           1  acme/gone-tool",
-        "    1 as [placeholders.group] command failed: repo acme/gone-tool not found",  # The audit goes on
+        "    1 as [commands] group failed: repo gone-tool not found",  # The audit goes on
         "  misplaced               2  acme/zz-tool, web/ui-kit",
         "  duplicate               1  web/kit-copy",
         "  unexpected file         1  notes.txt",
@@ -482,10 +537,10 @@ def test_audit_clones(cli, git, monkeypatch):
         "  origin not canonical    2  web/kit-copy, web/kit2",
     ]
 
-    cli.run("upkeep", "audit-clones", "--list", "projects")  # What the command said is cached
+    cli.run("upkeep", "audit-clones", "--list", "projects")
     stdout = cli.logged.stdout.replace(str(Path.cwd()), "<root>")
     assert "acme/zz-tool    misplaced -> <root>/projects/zz/tool (group zz from command), nothing local" in stdout
-    assert "web/ui-kit      misplaced -> <root>/projects/web-ui/kit (group web-ui from folder), local work: 1 uncommitted" in stdout
+    assert "web/ui-kit      misplaced -> <root>/projects/web-ui/kit (group web-ui from command), local work: 1 uncommitted" in stdout
 
     lines = [line.rstrip() for line in shown_raw(cli, "./projects/web/ui-kit").replace(str(Path.cwd()), "<root>").splitlines()]
     assert lines[:3] == [  # A checkout: where it should be, and what `audit-clones` makes of it
@@ -515,11 +570,12 @@ def test_audit_clones(cli, git, monkeypatch):
 
     Path("group.sh").write_text("#!/bin/sh\necho oops >&2; exit 3\n")  # Failing every time (offline, say): not run anymore
     cli.run("upkeep", "audit-clones", "projects")
-    assert "[placeholders.group] command failed the first 3 times, last: oops: not running it anymore" in cli.logged.stderr
+    assert "[commands] group: failed the first 3 times, last: oops: not running it anymore" in cli.logged.stderr
     assert cli.logged.stderr.count("not running it anymore") == 1
-    assert "  misplaced               2  acme/zz-tool, web/ui-kit\n" in cli.logged.stdout  # Cache and folders still used
+    assert "  not placeable           5  acme/gone-tool, acme/zz-tool, " in cli.logged.stdout
+    Path("group.sh").write_text(GROUP_SCRIPT)
 
-    oldie = git.init("projects/web/oldie")  # Misplaced (it goes to `web/old`), with work found nowhere else
+    oldie = git.init("projects/web/oldie")  # Misplaced (it goes to `legacy/web-old`), with work found nowhere else
     oldie.remote("add", "origin", "https://git.example.com/acme/web-old.git")
     Path("projects/web/oldie/README.md").write_text("changed")
     git.run_git_command("-C", "projects/web/oldie", "stash", "-q")
@@ -592,15 +648,15 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     cli.run("status projects/web")  # Directly inside, and along the layout: shown once
     assert cli.logged.stdout.split() == ["kit", "?1", "main"]
 
-    monkeypatch.setenv("MGIT_CONFIG", str(config.parent / "no-such.toml"))  # No config file: only direct checkouts
+    monkeypatch.setenv("MGIT_CONFIG", str(config.parent / "no-such.ini"))  # No config file: only direct checkouts
     cli.run("status projects")
     assert cli.failed
     assert f"No git checkouts in {short_path(Path('projects').absolute())}\n" in cli.logged
     cli.run("overview --all")
     assert cli.failed
     assert "No config file" in cli.logged.stderr
-    Path("empty.toml").write_text("")
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "empty.toml"))
+    Path("empty.ini").write_text("")
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "empty.ini"))
     cli.run("overview --all")
     assert cli.failed
     assert "No clone rules in" in cli.logged.stderr
@@ -614,13 +670,14 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     config.write_text("[clone")  # A broken config doesn't hide the checkouts directly inside
     cli.run("status projects")
     assert cli.succeeded
-    assert "Expected ']'" in cli.logged.stderr
+    assert "mgit.ini:1: not a section, those are [clone], " in cli.logged.stderr
     assert [line.split()[0] for line in cli.logged.stdout.splitlines()] == ["solo"]
 
 
-def test_audit_progress(config):
+@pytest.mark.usefixtures("config")
+def test_audit_progress():
     """Drawn in place on an interactive terminal: other tests have none"""
-    audit = Cloner(MgitConfig.load(config)).audit(Path("projects"))
+    audit = Cloner(MgitConfig.load()).audit(Path("projects"))
     Path("projects/web/kit/.git").mkdir(parents=True)
     audit.scan()
     audit._step(Path.cwd() / "projects/web/kit", "reading its origin")  # As a worker thread would, while judging it
@@ -651,22 +708,24 @@ def local_ssh(monkeypatch, git, *repos: str):
 
 def test_clone_short_names(cli, git, monkeypatch):
     root = Path.cwd()  # Every rule on the fake ssh host: candidates are checked with no network
-    Path("mgit.toml").write_text(f"""
-[hosts."local.example.com"]
-canonical.fetch = "local.example.com:{{path}}.git"
-
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/apps/{{group}}/{{name}}" = "local.example.com/acme/{{group}}-{{name}}"
-"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
-"{root}/mine/{{name}}" = ["local.example.com/me/{{name}}", "local.example.com/team/{{name}}"]
-"{root}/tools/{{kind}}/{{name}}" = ["local.example.com/kit/{{kind}}-{{name}}", "local.example.com/kit/{{name}}"]
+local.example.com/acme/{{group}}-{{name}} = {root}/apps/{{group}}/{{name}}
+local.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+local.example.com/me/{{name}} = {root}/mine/{{name}}
+local.example.com/team/{{name}} = {root}/mine/{{name}}
+local.example.com/kit/{{kind}}-{{name}} = {root}/tools/{{kind}}/{{name}}
+local.example.com/kit/{{name}} = {root}/tools/{{kind}}/{{name}}
 
-[placeholders.kind]
-command = "'{root}/kind.sh' {{path}}"
+[fetch]
+local.example.com = local.example.com:{{path}}.git
+
+[commands]
+kind = '{root}/kind.sh' {{url}}
 """)
-    Path("kind.sh").write_text('#!/bin/sh\ncase "$1" in kit/web-*) echo web;; *) echo cli;; esac\n')
+    Path("kind.sh").write_text('#!/bin/sh\ncase "$1" in */kit/web-*) echo web;; *) echo cli;; esac\n')
     Path("kind.sh").chmod(0o755)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "acme/web-kit", "me/tool", "team/tool", "kit/web-lint", "kit/lint")
     # `web/lint` (in `tools/`) read back gives `kit/web-lint` and `kit/lint`, both answering: `kit/lint` goes to `tools/cli/lint`
     assert shown(cli, "web/lint")["repo"] == "local.example.com/kit/web-lint"
@@ -718,19 +777,17 @@ command = "'{root}/kind.sh' {{path}}"
 def test_clone_loose_names(cli, git, monkeypatch):
     """Part of the name of a checkout, or of a folder above it, finds it, no remote asked"""
     root = Path.cwd()
-    Path("mgit.toml").write_text(f"""
-[hosts."local.example.com"]
-canonical.fetch = "local.example.com:{{path}}.git"
-
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/mine/{{name}}" = "local.example.com/me/{{name}}"
-"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
-"{root}/lab/{{owner}}/{{name}}" = "lab.example.com/{{owner}}/{{name}}"
+local.example.com/me/{{name}} = {root}/mine/{{name}}
+local.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+lab.example.com/{{owner}}/{{name}} = {root}/lab/{{owner}}/{{name}}
 
-[hosts."lab.example.com"]
-canonical.fetch = "local.example.com:lab/{{path}}.git"
+[fetch]
+local.example.com = local.example.com:{{path}}.git
+lab.example.com = local.example.com:lab/{{path}}.git
 """)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "me/tool", "me/pick", "pypa/moved")
     for folder in ("mine/Pickley", "mine/my.site", "src/pypa/pip", "src/pypa/pipx", "src/pip-utils/pipfile", "src/solo/kit"):
         repo = folder.replace("mine/", "me/").removeprefix("src/")
@@ -841,20 +898,19 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
 def test_clone_owner_rule(cli, git, monkeypatch):
     """A rule for one owner says what `<owner>/<name>` is, whatever its folder looks like: no other rule is needed for its host"""
     root = Path.cwd()
-    Path("mgit.toml").write_text(f"""
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/mine/{{name}}" = ["local.example.com/me/{{name}}", "local.example.com/team/{{name}}"]
-"{root}/lab/{{owner}}/{{name}}" = "lab.example.com/{{owner}}/{{name}}"
-"{root}/flat/{{owner}}-{{name}}" = "flat.example.com/{{owner}}/{{name}}"
+local.example.com/me/{{name}} = {root}/mine/{{name}}
+local.example.com/team/{{name}} = {root}/mine/{{name}}
+lab.example.com/{{owner}}/{{name}} = {root}/lab/{{owner}}/{{name}}
+flat.example.com/{{owner}}/{{name}} = {root}/flat/{{owner}}-{{name}}
 
-[hosts."local.example.com"]
-canonical.fetch = "local.example.com:{{path}}.git"
-[hosts."lab.example.com"]
-canonical.fetch = "local.example.com:lab/{{path}}.git"
-[hosts."flat.example.com"]
-canonical.fetch = "local.example.com:flat/{{path}}.git"
+[fetch]
+local.example.com = local.example.com:{{path}}.git
+lab.example.com = local.example.com:lab/{{path}}.git
+flat.example.com = local.example.com:flat/{{path}}.git
 """)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "me/tool", "lab/me/tool", "flat/you/app")
     assert shown(cli, "me/tool")["folder"] == "<root>/mine/tool  not cloned"  # Though `lab` has a `me/tool` too
     cli.run("clone", "-n", "team/nope")
@@ -876,20 +932,19 @@ canonical.fetch = "local.example.com:flat/{{path}}.git"
 def test_clone_rules_decide(cli, git, monkeypatch):
     """`<owner>/<name>` is the repo the rules say, whatever is on disk: checkouts there only help when they agree"""
     root = Path.cwd()
-    Path("mgit.toml").write_text(f"""
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/mine/{{name}}" = "local.example.com/me/{{name}}"
-"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
-"{root}/ha/{{owner}}/{{name}}" = "local.example.com/{{owner}}/ha-{{name}}"
-"{root}/lab/{{owner}}/{{name}}" = "lab.example.com/{{owner}}/{{name}}"
-"{root}/deep/{{a}}/{{b}}/{{name}}" = "deep.example.com/{{a}}/{{b}}/{{name}}"
+local.example.com/me/{{name}} = {root}/mine/{{name}}
+local.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+local.example.com/{{owner}}/ha-{{name}} = {root}/ha/{{owner}}/{{name}}
+lab.example.com/{{owner}}/{{name}} = {root}/lab/{{owner}}/{{name}}
+deep.example.com/{{a}}/{{b}}/{{name}} = {root}/deep/{{a}}/{{b}}/{{name}}
 
-[hosts."local.example.com"]
-canonical.fetch = "local.example.com:{{path}}.git"
-[hosts."lab.example.com"]
-canonical.fetch = "local.example.com:lab/{{path}}.git"
+[fetch]
+local.example.com = local.example.com:{{path}}.git
+lab.example.com = local.example.com:lab/{{path}}.git
 """)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "me/tool", "foo/bar", "foo/ha-z", "lab/foo/ha-z", "g/s")
 
     def checkout(folder: str, repo: str | None):
@@ -940,16 +995,13 @@ canonical.fetch = "local.example.com:lab/{{path}}.git"
 def test_clone_ignores_case(cli, git, monkeypatch):
     """One folder per repo, whatever the case it's given in: spelled as on disk, else as the rule does, else as given"""
     root = Path.cwd()
-    Path("mgit.toml").write_text(f"""
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/mine/{{name}}" = "github.com/me/{{name}}"
-"{root}/src/{{owner}}/{{name}}" = "github.com/{{owner}}/{{name}}"
-"{root}/teams/{{team}}/{{name}}" = "github.com/acme/{{team}}-{{name}}"
-
-[placeholders.team]
-folders = true
+github.com/me/{{name}} = {root}/mine/{{name}}
+github.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+github.com/acme/{{team}}-{{name}} = {root}/teams/{{team}}/{{name}}
 """)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     for path, repo in (("mine/tool", "me/tool"), ("src/NixOS/nix", "NixOS/nix"), ("src/gnome/glib", "GNOME/glib")):
         git.init(path, include_readme=False).remote("add", "origin", f"https://github.com/{repo}.git")
 
@@ -999,19 +1051,18 @@ folders = true
 def test_clone_only_when_sure(cli, git, monkeypatch):
     """A name is a repo only if every host that could have it answered, and it's worth asking them for"""
     root = Path.cwd()
-    Path("mgit.toml").write_text(f"""
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/mine/{{name}}" = "local.example.com/me/{{name}}"
-"{root}/dots" = "local.example.com/me/dotfiles"
-"{root}/src/{{owner}}/{{name}}" = "local.example.com/{{owner}}/{{name}}"
-"{root}/down/{{owner}}/{{name}}" = "down.example.com/{{owner}}/{{name}}"
+local.example.com/me/{{name}} = {root}/mine/{{name}}
+local.example.com/me/dotfiles = {root}/dots
+local.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+down.example.com/{{owner}}/{{name}} = {root}/down/{{owner}}/{{name}}
 
-[hosts."local.example.com"]
-canonical.fetch = "local.example.com:{{path}}.git"
-[hosts."down.example.com"]
-canonical.fetch = "down.example.com:{{path}}.git"
+[fetch]
+local.example.com = local.example.com:{{path}}.git
+down.example.com = down.example.com:{{path}}.git
 """)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "me/tool", "me/dotfiles", "foo/bar")
     cli.run("clone", "foo/bar")
     assert cli.failed
@@ -1052,8 +1103,8 @@ canonical.fetch = "down.example.com:{{path}}.git"
         assert len(cli.logged.stderr) < 250
 
     # With two rules for a name alone: a checkout settles which it is, else both hosts must answer
-    config = Path("mgit.toml")
-    config.write_text(config.read_text().replace("[clone]\n", f'[clone]\n"{root}/other/{{name}}" = "down.example.com/me/{{name}}"\n'))
+    config = Path("mgit.ini")
+    config.write_text(config.read_text().replace("[clone]\n", f"[clone]\ndown.example.com/me/{{name}} = {root}/other/{{name}}\n"))
     cli.run("clone", "tool")
     assert cli.logged.stdout.startswith(f"{root}/mine/tool  already cloned\n")
     cli.run("clone", "uv")
@@ -1188,16 +1239,16 @@ def run_list(cli, monkeypatch, *args: str, links: list[str]):
 
 def test_clone_list(cli, git, monkeypatch, auth_url):
     root = Path.cwd()
-    Path("mgit.toml").write_text(f"""
+    Path("mgit.ini").write_text(f"""
 [clone]
-"{root}/src/{{owner}}/{{name}}" = ["local.example.com/{{owner}}/{{name}}", "auth.example.com/{{owner}}/{{name}}"]
+local.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+auth.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
 
-[hosts."local.example.com"]
-canonical.fetch = "local.example.com:{{path}}.git"
-[hosts."auth.example.com"]
-canonical.fetch = "{auth_url.removesuffix("/repo.git")}/{{path}}.git"
+[fetch]
+local.example.com = local.example.com:{{path}}.git
+auth.example.com = {auth_url.removesuffix("/repo.git")}/{{path}}.git
 """)
-    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.toml"))
+    monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "me/tool", "me/kit", "Pal/app", "pal/lib")
     git.init("src/me/kit", include_readme=False).remote("add", "origin", "local.example.com:me/kit.git")
     links = [
@@ -1258,10 +1309,11 @@ def test_clone_list_refused(cli, git, monkeypatch, config):
     text = config.read_text().replace(
         "[clone]\n",
         f"""[clone]
-"{root}/ws/{{name}}" = ["ws.example.com/me/{{name}}", "ws.example.com/pal/{{name}}"]
-"{root}/ws/ha/{{name}}" = "ws.example.com/ha/{{name}}"
-"{root}/tie/{{name}}" = "tie.example.com/{{name}}/x"
-"{root}/tie/{{owner}}" = "tie.example.com/x/{{owner}}"
+ws.example.com/me/{{name}} = {root}/ws/{{name}}
+ws.example.com/pal/{{name}} = {root}/ws/{{name}}
+ws.example.com/ha/{{name}} = {root}/ws/ha/{{name}}
+tie.example.com/{{name}}/x = {root}/tie/{{name}}
+tie.example.com/x/{{owner}} = {root}/tie/{{owner}}
 """,
     )
     config.write_text(text)
@@ -1280,7 +1332,7 @@ def test_clone_list_refused(cli, git, monkeypatch, config):
             "https://nope.example.com/a/b",
             "https://nope.example.com/a/b",
             "https://tie.example.com/x/x",
-            "https://github.example.com/acme/algo",
+            "https://github.example.com/acme/two",
             "https://github.com/zsimic/taken",
             "https://github.com/file/x",
             "https://ws.example.com/me/app",
@@ -1296,9 +1348,9 @@ def test_clone_list_refused(cli, git, monkeypatch, config):
         "line 2: A list takes only links, not a name: 'runez'",
         "line 3: A list takes only links, not a short name: 'zsimic/runez'",
         "line 4: One link per line, not 'https://github.com/psf/black python formatter'",
-        "lines 5, 6: No rule in <root>/mgit.toml matches nope.example.com/a/b",
+        "lines 5, 6: No rule in <root>/mgit.ini matches nope.example.com/a/b",
         "line 7: tie.example.com/x/x matches 'tie.example.com/{name}/x' and 'tie.example.com/x/{owner}' equally",
-        "line 8: git.example.com/acme/algo: group can be web, web-ui",
+        "line 8: git.example.com/acme/two: no known group (its command failed: it gave 'web web-ui', not a plain folder name)",
         "line 9: github.com/zsimic/taken: <root>/github/taken  already there, and not a git checkout",
         "line 10: github.com/file/x: <root>/src/file/x  can't be created, <root>/src/file is a file",
         "lines 11, 12: ws.example.com/me/app and ws.example.com/pal/App would both go to <root>/ws/app",

@@ -66,10 +66,11 @@ An `id` is unique within one report and can change between reports.
 
 ## Bots
 
-To count another bot separately, add case-insensitive regular expressions matching its full
-name or email address to your [config](config.md).
+To count another bot separately, add its full name or email address to your [config](config.md). `*`
+stands for anything, and case doesn't matter.
 
-```toml
-[report]
-bots = ["release-.*", "deploy@example\\.com"]
+```ini
+[bots]
+release-*
+deploy@example.com
 ```

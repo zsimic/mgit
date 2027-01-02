@@ -14,12 +14,9 @@ waiting for typed input would be a prompt, and mgit never prompts.
 ## Stricter than one link
 
 Whoever types a link sees at once what mgit took it for. Nobody looks at each line of a list, so
-`Cloner.listed()` refuses what `mgit clone` is forgiving about:
-
-- **Anything but links.** `zsimic/runez` only says which repo it is when a rule is for that very owner.
-  Else, only a checkout already there, or the network, can tell. Accepting `owner/name` later would
-  break nothing, the other way around would.
-- **An arbitrary pick** among the values a placeholder's command gives: a warning for one link.
+`Cloner.listed()` refuses anything but links. `zsimic/runez` only says which repo it is when a rule is
+for that very owner. Else, only a checkout already there, or the network, can tell. Accepting
+`owner/name` later would break nothing, the other way around would.
 
 Any problem stops the run before the first clone, and `RefusedLinks` tells them all. `_collisions()`
 adds what only a list can have: two repos going to the same folder, or one inside the other's. A

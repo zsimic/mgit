@@ -30,13 +30,14 @@ Typing `mgit groom` runs the cleanup command.
 These rules put your repos directly in `~/workspace` and two organizations' repos under `ha/`. One repo
 can have its own rule, for a folder with another name.
 
-```toml
+```ini
 [clone]
-"~/workspace/{name}" = "github.com/me/{name}"
-"~/workspace/ha/{name}" = ["github.com/home-assistant/{name}", "github.com/matter-js/{name}"]
+github.com/me/{name} = ~/workspace/{name}
+github.com/home-assistant/{name} = ~/workspace/ha/{name}
+github.com/matter-js/{name} = ~/workspace/ha/{name}
 
 # My dotfiles go to a special folder
-"~/dots" = "github.com/me/dotfiles"
+github.com/me/dotfiles = ~/dots
 ```
 
 <pre class="mgit-term"><code><span class="p">$</span> mgit ~/workspace

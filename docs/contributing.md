@@ -39,9 +39,9 @@ See `tox.ini` for commands and `htmlcov/index.html` for local coverage.
 
 Before silencing a checker, look for what the code could express more clearly.
 
-- Repeated dictionary checks suggest a class that validates its inputs, like `ConfigTable`
-  and `Answer`. Type external input as `object` so the checker demands that validation.
-  `Any` could mask crashes such as `hosts = "x"` in the config.
+- Repeated dictionary checks suggest a class that validates its inputs, like `Answer`. Type external
+  input as `object` so the checker demands that validation. `Any` could mask crashes when a field isn't
+  what GitHub documents.
 - Group attributes that are always set together, like `Logged` in `tests/conftest.py`.
   Give recurring types a searchable name such as `JsonObject`.
 - Annotate a returning fixture once at its definition. Zuban infers test arguments from it.

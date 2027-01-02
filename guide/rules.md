@@ -4,25 +4,48 @@ Extend your [first rule](config.md) as needed. These examples are independent.
 
 ## Several files
 
-To share a config across machines, list optional files before the first table.
+mgit reads `mgit.ini`, and all other `.ini` files in the same folder. Your work rules can be in a
+`work.ini` that only your work machine has, for example.
 
-```toml
-include = ["work.toml", "home.toml"]  # Next to this file, `~` works too
-
+```ini
+# ~/.config/mgit/work.ini
 [clone]
-"~/src/{owner}/{name}" = "github.com/{owner}/{name}"
+git.example.com/{owner}/{name} = ~/work/{owner}/{name}
 ```
 
-Only the main file can include others. Missing files are skipped. Repeated host, placeholder
-or rule definitions across files must agree. `mgit config` shows which files were found.
+The order of files, and of lines, doesn't matter. If two files have a line for the same repo or host,
+the one in `mgit.ini` wins. Other files must agree. `mgit config` shows all of them.
+
+### Share rules with a team
+
+A tool can maintain one of these files, to give everyone the same [aliases](#hosts) and rules. To let
+each person choose where repos go, start the folder with a name.
+
+```ini
+# ~/.config/mgit/team.ini
+[clone]
+git.example.com/{owner}/{name} = {work}/{owner}/{name}
+```
+
+Each person then says what that folder is in their `mgit.ini`. Until they do, mgit doesn't use these
+rules.
+
+```ini
+[folders]
+work = ~/projects
+```
+
+To change one of the rules, write it in `mgit.ini` with another folder.
 
 ## Hosts
 
-Give a Git host aliases so web and code search links find the same repo.
+Give a Git host aliases so web and code search links find the same repo. The host you clone from goes on
+the right.
 
-```toml
-[hosts."git.example.com"]
-aliases = ["github.example.com", "search.example.com/r/git.example.com"]
+```ini
+[aliases]
+github.example.com = git.example.com
+search.example.com/r/git.example.com = git.example.com
 ```
 
 `github.example.com/acme/api/pull/12` and
@@ -35,57 +58,75 @@ sourcegraph.com links to github.com and gitlab.com repos.
 By default mgit clones over HTTPS and lets Git choose where to push. To use SSH for pushes,
 set a separate push URL. mgit sets it on new clones if Git doesn't already push there.
 
-```toml
-[hosts."github.com"]
-canonical.fetch = "https://github.com/{path}.git"  # The default
-canonical.push = "git@github.com:{path}.git"
+```ini
+[push]
+github.com = git@github.com:{path}.git
 ```
 
-A single `canonical = "git@github.com:{path}.git"` sets both. Existing checkouts keep their
-URLs unless you [fix them](audit.md#fix-origins).
+To clone over SSH as well, put that line under `[fetch]` instead: Git then pushes there too. Existing
+checkouts keep their URLs unless you [fix them](audit.md#fix-origins).
 
 ## Folders not in the link
 
-To split `acme/web-ui-kit` into a group and a repo, tell mgit which groups exist.
+Say all of your company's repos have the same owner, and the start of their name tells which group
+they're from. This rule puts `acme/web-kit` in `~/projects/web/kit`.
 
-```toml
+```ini
 [clone]
-"~/projects/{group}/{name}" = "git.example.com/acme/{group}-{name}"
-
-[placeholders.group]
-folders = true
+git.example.com/acme/{group}-{name} = ~/projects/{group}/{name}
 ```
 
-`folders = true` uses existing, visible folders under `~/projects`, excluding checkouts.
-Create a group folder first. If `web/` and `web-ui/` both exist, the longest match wins,
-so `acme/web-ui-kit` goes to `~/projects/web-ui/kit`.
+For `acme/web-ui-kit`, the group can be `web` or `web-ui`, and mgit stops there. A script of yours can
+tell which it is. Save this one in `~/bin/repo-group`, and make it executable with
+`chmod +x ~/bin/repo-group`.
 
-If a script knows your groups, replace the `[placeholders.group]` section with this one.
-
-```toml
-[placeholders.group]
-command = "~/bin/repo-group {path}"  # Prints the group(s) of a repo, one per line
-cached = true                        # Ask once per repo, keep the answers
-folders = true                       # When the command doesn't know
+```sh
+#!/bin/sh
+case "$1" in
+    */web-ui-*) echo web-ui ;;
+    */web-*) echo web ;;
+    */tools) echo misc ;;
+esac
 ```
 
-mgit substitutes the repo path for `{path}` and the host for `{host}`. The command times out
-after 10 seconds. It can run even during previews.
+Then name it in the config, for the `{group}` of all rules.
 
-If several groups fit, mgit prefers an existing checkout folder, then an existing group folder. It warns
-and picks the first in sorted order if there's still a tie.
-
-`mgit info` shows the source. With `cached = true`, nonempty answers persist in
-`~/.cache/mgit/placeholders/group.json` (under `$XDG_CACHE_HOME` if set).
-
-## Repos without a group prefix
-
-With the command above, you can replace the clone rule with two patterns for the same folder.
-
-```toml
+```ini
 [clone]
-"~/projects/{group}/{name}" = ["git.example.com/acme/{group}-{name}", "git.example.com/acme/{name}"]
+git.example.com/acme/{group}-{name} = ~/projects/{group}/{name}
+git.example.com/acme/{name} = ~/projects/{group}/{name}
+git.example.com/{owner}/{name} = ~/projects/{owner}/{name}
+
+[commands]
+group = ~/bin/repo-group {url}
 ```
 
-The second pattern puts `acme/tools` in `~/projects/misc/tools` if the command returns `misc`.
-Here only the command can supply `{group}`.
+mgit gives it the link of the repo as `{url}`, and uses the first rule that fits the answer.
+
+| Repo | The script says | Folder |
+| --- | --- | --- |
+| `acme/web-ui-kit` | `web-ui`, and the name starts with it | `~/projects/web-ui/kit` |
+| `acme/tools` | `misc`, not in the name: second rule | `~/projects/misc/tools` |
+| `acme/plato` | nothing: third rule | `~/projects/acme/plato` |
+
+`mgit info` shows the group, or why there's none, and the rule used.
+
+<pre class="mgit-term"><code><span class="p">$</span> mgit info https://git.example.com/acme/tools
+<b>~/projects/misc/tools</b>  <span class="dim">not cloned</span>
+<span class="pushed">https://git.example.com/acme/tools.git</span>
+  <span class="dim">group</span>  misc  <span class="dim">from command: ~/bin/repo-group {url}</span>
+  <span class="dim">rule</span>   git.example.com/acme/{name} -> ~/projects/{group}/{name}
+  <span class="dim">repo</span>   git.example.com/acme/tools
+</code></pre>
+
+The command can be any program.
+
+- It prints one folder name, or nothing when it doesn't know. It can then say why on stderr: `mgit info`
+    shows the last line.
+- If it can't tell right now, it must exit with an error code. mgit then stops, rather than clone in the
+    wrong folder. It also stops after 10 seconds without an answer.
+- It runs even for previews, and once per repo in an [audit](audit.md). If it's slow, have it keep its
+    answers.
+- It can take other arguments. To have it look at the groups you already have, add `{folder}`:
+    `group = ~/bin/repo-group {url} {folder}`. That's the part of the rule before `{group}`,
+    `~/projects` here.
