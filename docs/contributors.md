@@ -45,8 +45,8 @@ Only final trailers count. Looking inside messages found about 2% more after squ
 Keep keys stable and additive, and the same as in the other reports: `repo`, `as_of`, `shallow`, and
 `trend`, an object of counts per period (`commits`, `people`, `bots`, `agents`) wherever there's one,
 its `starts` only at the top. Include everyone regardless of display limits. `id` is unique only within
-a report, preferring logins over names. `addresses` stays a count. `--emails` adds the raw author
-breakdown after mailmap. See the [guide](../guide/contributors.md).
+a report, preferring logins over names. `address_count` gives the number of addresses. `--emails` adds
+the raw author breakdown after mailmap. See the [guide](../guide/contributors.md).
 
 ## Forks
 

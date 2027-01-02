@@ -15,8 +15,9 @@ and leaves your files alone.
 You're on `fix-typo`, so mgit would switch to `main` and pull three commits (`↓3`). Then it would delete
 `fix-typo` locally (`†`) and on `origin` (`↥`). `†` alone means local deletion only.
 
-It also tells what would stop the cleanup, such as uncommitted changes, or a branch that another
-worktree uses. Only what Git or `origin` decides can still differ, such as a protected branch.
+It also tells what would stop the cleanup, such as edits to tracked files or a branch in use
+in another worktree. Git can still refuse a switch or pull that would overwrite an untracked file,
+and `origin` can refuse to delete a protected branch.
 
 ## Why a branch can go
 
@@ -54,7 +55,7 @@ Step by step:
 
 1. It fetches again and recalculates the candidates. A failed fetch stops that checkout.
 2. If the current branch can go, mgit switches to the default branch and tries to pull it.
-    A failed switch or pull stops deletion. Uncommitted changes keep the current branch, but
+    A failed switch or pull stops deletion. Tracked changes keep the current branch, but
     other candidates can still go. A branch in use stays too: checked out in another worktree, or in the
     middle of a rebase or a bisect. An operation in progress keeps the current branch.
 3. For each candidate with a live remote upstream, that upstream must also qualify and be on
@@ -68,10 +69,13 @@ A remote deletion can succeed even if Git then refuses the local one. The result
 
 - `mgit fetch` (`f`) runs `git fetch --all --prune` and shows status.
 - `mgit pull` (`p`) fast-forwards the current branch only. It requires a live upstream, no local
-    commits ahead, a clean checkout (including untracked files) and no merge, rebase, cherry-pick
-    or revert in progress.
+    commits ahead, no staged or modified tracked files and no merge, rebase, cherry-pick or revert
+    in progress.
 - `mgit main` (`m`) switches one checkout to its default branch,
     [whatever its name](commands.md#why-mgit-main). It doesn't pull.
+
+**Untracked files are fine.** Leave your `TODO.md` in place. If a switch or fast-forward would
+overwrite it, Git will refuse and mgit will show why. This also applies to `clone --pull` and `groom`.
 
 If you're already on the default branch, `groom` also tries a pull when those checks pass.
 In this case, a skipped or failed pull can still leave branches eligible for deletion.

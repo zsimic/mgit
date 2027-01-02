@@ -65,11 +65,21 @@ one subgroup. Add a rule for each deeper level: without one, mgit says that no r
 
 ### Links to a page
 
-On github.com and gitlab.com, mgit knows where the repo ends in a link, and skips `/pull/12` or
-`/-/blob/main/...`. On any other host, a pattern matches the **start** of a link. With your own GitLab,
-check the `repo` line in `mgit info`: if you only have a rule for `{group}/{name}`, a web link to
-`group/sub/repo` is taken for `group/sub`. Use an explicit clone URL such as
-`git@gitlab.example.com:group/sub/repo.git` to specify the whole path.
+mgit recognizes page links on github.com and gitlab.com. For your own servers, give the host you
+clone from, after any [aliases](rules.md#hosts).
+
+```ini
+[forges]
+git.example.com = github
+lab.example.com = gitlab
+```
+
+Now `git.example.com/team/api/pull/12` means `team/api`, and `lab.example.com/team/sub/api`
+keeps the subgroup. You still need a clone rule for each depth. This setting only tells mgit how
+to read links. It doesn't enable API calls to those servers.
+
+On other hosts mgit expects the whole repo path. If a shorter rule could also match, use an SSH
+URL or a URL ending in `.git` to make the repo explicit.
 
 See [more rules](rules.md) for several files, aliases, SSH URLs and folders that depend on a script.
 Use [audit](audit.md) to check existing clones.

@@ -41,12 +41,15 @@ To change one of the rules, write it in `mgit.ini` with another folder.
 ## Hosts
 
 Give a Git host aliases so web and code search links find the same repo. The host you clone from goes on
-the right.
+the right. Set [`[forges]`](config.md#links-to-a-page) on that host to recognize page links.
 
 ```ini
 [aliases]
 github.example.com = git.example.com
 search.example.com/r/git.example.com = git.example.com
+
+[forges]
+git.example.com = github
 ```
 
 `github.example.com/acme/api/pull/12` and

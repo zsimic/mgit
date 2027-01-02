@@ -73,7 +73,7 @@ def test_commands(cli):
     assert cli.succeeded
     recap = " ".join(cli.logged.stdout.split())  # However it's aligned and wrapped
     assert "s [status] [FOLDER] [-s/--short]" in recap  # A checkout or a workspace
-    assert "c clone REPO [-n/--dry-run --pull --workers N]" in recap
+    assert "c clone LINK|NAME [-n/--dry-run --pull --workers N]" in recap
     assert " upkeep fix-origin [FOLDER] [-n/--dry-run]" in recap  # Groups expanded
     assert "r h report health [REPO] [--since WHEN --offline --trend --json]" in recap
     assert "i info [REPO|WORD]" in recap
@@ -288,7 +288,8 @@ def test_verbose(cli, git):
     cli.run("-vv b repo")
     assert cli.succeeded
     # One more `for-each-ref` for last commits and distances, `status` for the current branch's pending changes
-    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "status", "for-each-ref", "for-each-ref"]
+    # Git before 2.41 needs one retry without distances.
+    assert [call.split()[0] for call in git_calls(cli)] == ["for-each-ref", "status"] + ["for-each-ref"] * (2 if git.has_distances else 3)
     assert "%(ahead-behind:refs/remotes/origin/main)" in git_calls(cli)[2]
 
 
@@ -322,9 +323,9 @@ def test_branches(cli, git):
     assert cli.succeeded
     assert stdout_lines(cli) == [
         "done †       merged  done work",
-        "local-work   ↑1      local work",
+        "local-work   ↑1      local work" if git.has_distances else "local-work           local work",
         "main                 merge done",
-        "remote-work  ↑1      remote work",
+        "remote-work  ↑1      remote work" if git.has_distances else "remote-work          remote work",
     ]
 
 
@@ -373,8 +374,8 @@ def test_branches_workspace_and_unborn(cli, git, monkeypatch):
         "one:",
         "  main  no commits yet",
         "two:",
-        "  main       Initial commit",
-        "  topic  ↑1  topic work",
+        "  main       Initial commit" if git.has_distances else "  main   Initial commit",
+        "  topic  ↑1  topic work" if git.has_distances else "  topic  topic work",
     ]
     # `-v` only summarizes (a line per git command would drown a workspace), `-vv` lists them
     assert not git_calls(cli)
@@ -516,16 +517,37 @@ def test_pull(cli, git):
     assert detached.current_branch == ""
 
 
-def test_pull_refusals(cli, git, monkeypatch):
+def test_pull_with_untracked_files(cli, git):
     repos = git.seeded_set("repo")
     repo = repos.work
     repo.run_git("config", "status.showUntrackedFiles", "no")
-    repo.write_file("scratch.txt", "pending")
+    repo.write_file("TODO.md", "mine")
+    repos.seed.commit_file("other", "theirs", "Unrelated")
+    repos.seed.push()
+    cli.run("pull repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main  ?1  pulled ↓1", " ? TODO.md"]
+    assert (repo.cwd / "other").exists()
+
+    head = repo.run_git("rev-parse", "HEAD")
+    repos.seed.commit_file("TODO.md", "theirs", "Collision")
+    repos.seed.push()
+    cli.run("pull repo")
+    assert cli.failed
+    assert "would be overwritten" in cli.logged.stdout
+    assert repo.run_git("rev-parse", "HEAD") == head
+    assert (repo.cwd / "TODO.md").read_text() == "mine\n"
+
+
+def test_pull_refusals(cli, git, monkeypatch):
+    repos = git.seeded_set("repo")
+    repo = repos.work
+    repo.add_file("scratch.txt", "pending")
     cli.run("pull repo")
     assert cli.failed
     assert stdout_lines(cli)[-1] == "can't pull: pending changes"
 
-    (repo.cwd / "scratch.txt").unlink()
+    repo.run_git("rm", "-f", "scratch.txt")
     repo.commit_file("local.txt", "local", "Local work")
     cli.run("pull repo")
     assert cli.failed

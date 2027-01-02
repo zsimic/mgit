@@ -53,5 +53,5 @@ a nonzero exit code.
 ## For other tools
 
 ```sh
-mgit r h --json ~/src/acme/api | jq '.window.wrote_half, .licenses[].id, .forge.issues.open'
+mgit r h --json ~/src/acme/api | jq '.window.wrote_half_count, .licenses[].id, .forge.issues.open_count'
 ```

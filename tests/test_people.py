@@ -114,7 +114,7 @@ def test_ids_and_names():
     assert jane[0]["name"] == "Jane Doe"  # The full name, however rarely used
     assert jane[0]["names"] == ["jd", "Jane Doe", "jdoe"]
     assert jane[0]["logins"] == ["jdoe"]
-    assert jane[0]["addresses"] == 2
+    assert jane[0]["address_count"] == 2
 
     # No one else has the same id: a login goes to its owner, whoever wrote more
     found = report((9, "alex", "a@example.net"), (8, "alex", "b@example.net"), (7, "Kim Alex", "7+alex@users.noreply.github.com"))
@@ -123,7 +123,7 @@ def test_ids_and_names():
     # A login used by mistake isn't theirs
     robin = (20, "Robin Roe", "7+rroe@users.noreply.github.com")
     found = report((30, "Jane Doe", "jane@example.net"), robin, (1, "Jane Doe", robin[2]))
-    assert [(who["id"], who["logins"], who["addresses"]) for who in found] == [("Jane Doe", [], 2), ("rroe", ["rroe"], 1)]
+    assert [(who["id"], who["logins"], who["address_count"]) for who in found] == [("Jane Doe", [], 2), ("rroe", ["rroe"], 1)]
 
     # A bot is known by the name it uses most
     found = report(
@@ -241,15 +241,15 @@ def test_agents_report(cli, git):
 
     cli.run("r c --agents --json ./work")
     found = json.loads(cli.logged.stdout)
-    assert found["agent_commits"] == 3
-    assert [(agent["name"], agent["commits"], agent["people"]) for agent in found["agents"]] == [
+    assert found["agent_commit_count"] == 3
+    assert [(agent["name"], agent["commit_count"], agent["people_count"]) for agent in found["agents"]] == [
         ("Claude", 3, 2),
         ("Codex", 1, 1),
         ("Copilot", 1, 1),
     ]
     robin_json = found["people"][1]
-    assert robin_json["agent_commits"] == 1
-    assert robin_json["agents"] == [{"name": "Claude", "commits": 1, "last_commit": found["agents"][0]["last_commit"]}]
+    assert robin_json["agent_commit_count"] == 1
+    assert robin_json["agents"] == [{"name": "Claude", "commit_count": 1, "last_commit": found["agents"][0]["last_commit"]}]
     assert found["agents"][0]["last_commit"] > found["agents"][1]["last_commit"]
     assert "agents" not in found["bots"][0]
 
@@ -271,13 +271,13 @@ def test_agents_report(cli, git):
     assert "Codex 2 40% 50% +1 -1 2" in lines
     cli.run("r c --agents --lines --json ./work")
     found = json.loads(cli.logged.stdout)
-    assert (found["agent_lines_added"], found["agent_lines_removed"]) == (2, 1)
-    assert [(agent["name"], agent["lines_added"], agent["lines_removed"]) for agent in found["agents"]] == [
+    assert (found["agent_added_line_count"], found["agent_removed_line_count"]) == (2, 1)
+    assert [(agent["name"], agent["added_line_count"], agent["removed_line_count"]) for agent in found["agents"]] == [
         ("Claude", 2, 1),
         ("Codex", 1, 1),
         ("Copilot", 0, 0),
     ]
-    assert sorted(who["agent_lines_added"] for who in found["people"]) == [0, 0, 2]
+    assert sorted(who["agent_added_line_count"] for who in found["people"]) == [0, 0, 2]
 
     cli.run("r c --json ./work")
     assert "agent" not in cli.logged.stdout
@@ -289,7 +289,7 @@ def test_agents_report(cli, git):
     cli.run("r c --agents --trend --lines --json ./other")
     found = json.loads(cli.logged.stdout)
     for counts in (found, found["people"][0]):
-        assert counts["agent_lines_added"] == counts["agent_lines_removed"] == 0
+        assert counts["agent_added_line_count"] == counts["agent_removed_line_count"] == 0
         assert counts["trend"]["agents"] == [0] * 12
 
 
@@ -341,7 +341,7 @@ def test_trend(cli, git):
     cli.run("r c --trend --json ./work")  # All of it: from the first commit
     found = json.loads(cli.logged.stdout)
     assert found["trend"]["starts"][0] == found["first_commit"]
-    assert sum(found["trend"]["commits"]) == found["commits"]
+    assert sum(found["trend"]["commits"]) == found["commit_count"]
     cli.run("r c --json ./work")
     assert "trend" not in cli.logged.stdout
 
@@ -491,16 +491,16 @@ def test_contributors_json(cli, git):
     assert "\x1b" not in cli.logged.stdout
     found = json.loads(cli.logged.stdout)
     people, bots = found.pop("people"), found.pop("bots")
-    assert [(who["name"], who["commits"]) for who in people] == [("Jane Doe", 6), ("Robin\x1b[2J Roe", 2), ("Kim Poe", 1)]
+    assert [(who["name"], who["commit_count"]) for who in people] == [("Jane Doe", 6), ("Robin\x1b[2J Roe", 2), ("Kim Poe", 1)]
     assert "@" not in cli.logged.stdout  # How many addresses, not which
     assert people[0] == {
         "id": "jdoe",
         "name": "Jane Doe",
-        "commits": 6,
+        "commit_count": 6,
         "last_commit": people[0]["last_commit"],
         "names": ["Jane Doe", "jdoe"],
         "logins": ["jdoe"],
-        "addresses": 2,
+        "address_count": 2,
     }
     assert [(bot["id"], bot["name"]) for bot in bots] == [("dependabot[bot]", "dependabot[bot]")]
 
@@ -508,12 +508,12 @@ def test_contributors_json(cli, git):
     everyone = json.loads(cli.logged.stdout)
     assert {key: value for key, value in everyone["people"][0].items() if key != "authors"} == people[0]
     assert everyone["bots"][0]["authors"] == [
-        {"name": "dependabot[bot]", "address": "49+dependabot[bot]@users.noreply.github.com", "commits": 1}
+        {"name": "dependabot[bot]", "address": "49+dependabot[bot]@users.noreply.github.com", "commit_count": 1}
     ]
     assert everyone["people"][0]["authors"] == [
-        {"name": "Jane Doe", "address": "jane@example.net", "commits": 4},
-        {"name": "Jane Doe", "address": "7+jdoe@users.noreply.github.com", "commits": 1},
-        {"name": "jdoe", "address": "7+jdoe@users.noreply.github.com", "commits": 1},
+        {"name": "Jane Doe", "address": "jane@example.net", "commit_count": 4},
+        {"name": "Jane Doe", "address": "7+jdoe@users.noreply.github.com", "commit_count": 1},
+        {"name": "jdoe", "address": "7+jdoe@users.noreply.github.com", "commit_count": 1},
     ]
     cli.run("r c --emails ./project")
     assert cli.exit_code == 2
@@ -521,7 +521,14 @@ def test_contributors_json(cli, git):
 
     dates = [found.pop("as_of"), found.pop("first_commit"), people[0]["last_commit"]]
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", date) for date in dates)
-    assert found == {"repo": "github.com/acme/project", "since": None, "shallow": False, "commits": 9, "bot_commits": 1, "wrote_half": 1}
+    assert found == {
+        "repo": "github.com/acme/project",
+        "since": None,
+        "shallow": False,
+        "commit_count": 9,
+        "bot_commit_count": 1,
+        "wrote_half_count": 1,
+    }
 
     git.init("empty", include_readme=False)
     cli.run("r c --json ./empty")
@@ -570,8 +577,13 @@ def test_lines(cli, git):
 
     cli.run("r c --lines --json ./work")
     found = json.loads(cli.logged.stdout)
-    assert [found[key] for key in ("lines_added", "lines_removed", "bot_lines_added", "bot_lines_removed")] == [16, 1, 5, 0]
-    assert [(who["lines_added"], who["lines_removed"]) for who in found["people"]] == [(3, 1), (13, 0)]
+    assert [found[key] for key in ("added_line_count", "removed_line_count", "bot_added_line_count", "bot_removed_line_count")] == [
+        16,
+        1,
+        5,
+        0,
+    ]
+    assert [(who["added_line_count"], who["removed_line_count"]) for who in found["people"]] == [(3, 1), (13, 0)]
     cli.run("r c --json ./work")
     assert "lines" not in cli.logged.stdout
 
@@ -579,7 +591,7 @@ def test_lines(cli, git):
     git.run_git_command("clone", "--depth=2", f"file://{repo.cwd}", "shallow")
     cli.run("r c --lines --json ./shallow")
     found = json.loads(cli.logged.stdout)
-    assert (found["commits"], found["lines_added"], found["bot_lines_added"]) == (1, 1, 0)
+    assert (found["commit_count"], found["added_line_count"], found["bot_added_line_count"]) == (1, 1, 0)
 
     repo.run_git("config", "uploadpack.allowFilter", "true")
     git.run_git_command("clone", "--filter=blob:none", "--no-checkout", f"file://{repo.cwd}", "partial")

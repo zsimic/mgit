@@ -12,7 +12,12 @@ a switch, fetch or pull is about to discard.
   uses `--merged` independently.
 - `Cleanup` shares verdicts by tip oid **and** eligibility for the gone-upstream check. It
   reads reachable tips once, then uses `merge-tree --write-tree` as needed. This can create
-  Git objects without changing refs or working files.
+  Git objects without changing refs or working files. Git 2.34 lacks this form of `merge-tree`.
+  Branches then need a reachable tip to qualify.
+
+Git 2.34 also needs the line-based fallback in `Git.worktree_records()`. When Git 2.41 becomes
+the minimum, drop that fallback, the branch distance retry and the `check-attr` retry without
+`--source` in the contributors report.
 
 ## A squash finished in another checkout
 

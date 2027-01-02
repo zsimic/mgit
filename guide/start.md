@@ -1,7 +1,8 @@
 # Get started
 
 You'll need Git and Python 3.13 or newer. [uv](https://docs.astral.sh/uv/) can get Python for you.
-No mgit config is needed to inspect your repos.
+No mgit config is needed to inspect your repos. Git 2.34 works, though it omits branch distances
+to the default branch and only recognizes merges where the original commits are in its history.
 
 ## Try it in a repo
 

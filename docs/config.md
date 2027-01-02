@@ -55,10 +55,13 @@ to know about it.
 same built-in Sourcegraph alias. Without a `[push]` URL, Git decides where to push.
 [Audit](./audit.md) compares effective URLs after Git rewrites.
 
+`[forges]` tells `Host.paths` [where the repo ends](./clone.md#where-the-repo-ends) in page links
+on a self-hosted GitHub or GitLab. Use the canonical host after alias resolution. This setting
+has no bearing on the GitHub API or [where to send a token](./health.md).
+
 ## Clone rules
 
-`CloneRule.values()` matches whole segments at the start of a link (all of it with
-`place(whole=True)`, for an `origin`). `MgitConfig.place()` ranks
+`CloneRule.values()` matches the whole repo path. `MgitConfig.place()` ranks rules
 by literal character count and refuses a tie at the top. Comparing greedy and lazy captures
 detects ambiguous splits. Every pattern variable must be in the folder, but different patterns
 can still collide. [Clone](./clone.md) checks the destination. A pattern that no link could match is an

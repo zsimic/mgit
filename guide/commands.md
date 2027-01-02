@@ -5,7 +5,8 @@
 
 A command's help says what it takes: `CHECKOUT` for one checkout, `WORKSPACE` for a folder of checkouts,
 `FOLDER` for either, and `REPO` for a link, a [short name](clone.md#short-names), or a path starting
-with `./`, `../`, `~/` or `/`. `mgit info` and `mgit find-or-clone` also take a `WORD`, to
+with `./`, `../`, `~/` or `/`. `LINK|NAME` excludes paths. `mgit info` and `mgit find-or-clone`
+also take a `WORD` to
 [search your clones](clone.md#find-a-clone).
 
 ## Day to day
@@ -34,7 +35,7 @@ repos, `mgit m` saves you from looking up which name each one uses.
 
 | Command | Short | What it does |
 | --- | --- | --- |
-| `mgit clone REPO` | `c` | [Clone](clone.md) a repo using your rules. Also accepts a short name, or `-` for [a list of links](clone.md#clone-a-list). `--pull`: update it if it's already there |
+| `mgit clone LINK\|NAME` | `c` | [Clone](clone.md) by link or exact repo name. Use `-` for [a list of links](clone.md#clone-a-list). `--pull`: update it if it's already there |
 | `mgit info [REPO\|WORD]` | `i` | Locate a repo by link, short name or path, or [search for it](clone.md#find-a-clone). Defaults to the current checkout |
 | `mgit overview [WORKSPACE]` or `--all` | | [Summarize work](workspaces.md#hundreds-of-checkouts) by folder |
 | `mgit find-or-clone REPO\|WORD` | | Print a repo's folder, cloned first if needed: for a [shell function](clone.md#cd-there-in-one-go) that goes there |

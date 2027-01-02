@@ -4,6 +4,8 @@
 
 ### Added
 
+- [`[forges]`](https://zsimic.github.io/mgit/config/#links-to-a-page) for page links on self-hosted
+  GitHub and GitLab servers. For ambiguous links on other hosts use an SSH or `.git` clone URL.
 - [`[folders]`](https://zsimic.github.io/mgit/rules/#share-rules-with-a-team) in the config: a team can
   share rules, and each person says where the repos go
 - `mgit guide`: what [coding agents](https://zsimic.github.io/mgit/commands/#coding-agents) should know
@@ -31,16 +33,20 @@
   `cached` and `folders` are gone: the command can do both, and takes your folder as `{folder}`.
 - `[bots]` has names and addresses, one per line, with `*` for anything, instead of regular expressions
 - A rule that can't match any repo is an error: `github.com/{name}`, or one that starts with `https://`
-- `mgit clone requests` goes by your [clone rules](https://zsimic.github.io/mgit/clone/#short-names)
-  only, instead of settling for any clone with that in its name. `mgit info` still searches.
+- `mgit clone` accepts links and [exact repo names](https://zsimic.github.io/mgit/clone/#short-names)
+  such as `psf/requests`. For a folder use `mgit info ./requests` or `mgit pull ./requests`.
+  `mgit info` and `mgit find-or-clone` still search by folder name.
+- Untracked files no longer block `mgit pull` or `mgit groom`. Git checks for collisions.
 - `mgit clone --print` is gone. If your `ccd` function uses it, replace `mgit clone --print=checkout` or
   `mgit clone --print=any` with `mgit find-or-clone`.
 - `mgit report health api` looks for a repo called `api`, by your rules. For the folder, use `./api`.
   Same for `mgit report contributors`.
 - `--json` is now alike in all reports:
+    - Totals in `contributors` and `health` end in `_count`, including `commit_count`,
+        `bot_commit_count` and `wrote_half_count`. Lists such as `trend.commits` stay plural.
     - `contributors`: `trend_starts`, `trend`, `bot_trend` and `agent_trend` are now in `trend`, as
         `starts`, `commits`, `bots` and `agents`. A person's `trend` has `commits` too. `repo` is new.
-    - `health`: `releases` is now `release_count`
+    - `health` now uses `release_count`, `forge.star_count` and `forge.issues.open_count`
     - `ignored`: one checkout is in a `checkouts` list too, as for a folder of them. Hint kinds
         `committed` and `committed-ignored` are now `tracked` and `tracked-ignored`, since they
         include newly staged files.
@@ -51,7 +57,6 @@
 ### Fixed
 
 - `mgit main` could discard edits to a file named `main` when the branch was missing
-- `mgit pull` and `mgit groom` now check for untracked files even if Git hides them in status
 - `mgit groom` distinguishes changes that differ only in whitespace and keeps branches sharing a
   live upstream. It also keeps the current branch during a Git operation.
 - `mgit pending` finds unpushed commits on other branches even before the current one's first commit

@@ -196,20 +196,20 @@ def test_health_json(cli, api, github):
     dates = [found.pop("as_of"), found.pop("started"), found.pop("last_commit"), found["last_release"].pop("date")]
     dates += [found["window"].pop("since"), found["before"].pop("since")]
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", date) for date in dates)
-    issues = {"open": 1500, "days": 90, "opened": 20, "closed": 7}
+    issues = {"open_count": 1500, "window_days": 90, "opened_count": 20, "closed_count": 7}
     assert found == {
         "repo": "github.com/acme/api",
         "state": "active",
         "shallow": False,
-        "window": {"commits": 3, "bot_commits": 1, "people_count": 2, "wrote_half": 1, "busiest_commits": 2},
-        "before": {"commits": 3, "bot_commits": 0, "people_count": 1, "wrote_half": 1, "busiest_commits": 3},
+        "window": {"commit_count": 3, "bot_commit_count": 1, "people_count": 2, "wrote_half_count": 1, "busiest_commit_count": 2},
+        "before": {"commit_count": 3, "bot_commit_count": 0, "people_count": 1, "wrote_half_count": 1, "busiest_commit_count": 3},
         "release_count": 1,
         "last_release": {"name": "v1.0"},
         "licenses": [{"file": "LICENSE", "id": "MIT"}],
-        "forge": {"name": "acme/api", "archived": False, "stars": 1234, "has_issues": True, "issues": issues, "missing": None},
+        "forge": {"name": "acme/api", "archived": False, "star_count": 1234, "has_issues": True, "issues": issues, "missing": None},
     }
 
-    unknown = {"name": None, "archived": None, "stars": None, "has_issues": None, "issues": None}
+    unknown = {"name": None, "archived": None, "star_count": None, "has_issues": None, "issues": None}
     github.forget()
     github.refusals["/repos"] = answer({}, 500)
     cli.run("r h --json ./api")

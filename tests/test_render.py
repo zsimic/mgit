@@ -71,7 +71,13 @@ def test_status(cli, git):  # noqa: ARG001
     assert [cell.plain for cell in StatusLine(checkout.snapshot).cells] == ["", "+1 Δ1 ?1", "4w", "↑1↓3", "feature +2†", ""]
 
     # Branch table: current marked, upstream and sync with it, standing against the base, last commit
-    assert lines_of(render.branch_table(checkout.snapshot)) == [
+    table = lines_of(render.branch_table(checkout.snapshot))
+    if not git.has_distances:
+        assert table[0].split() == ["feature", "+1", "Δ1", "?1", "origin/main", "↑1", "↓3", "Feature"]
+        assert table[-1].split() == ["open", "Open"]
+        return
+
+    assert table == [
         "feature  +1 Δ1 ?1  origin/main ↑1 ↓3  main ↑1 ↓3  Feature",  # Pending changes, upstream named, base pair too
         "fresh †                               merged      Initial commit",
         "main               ↓3                             Initial commit",

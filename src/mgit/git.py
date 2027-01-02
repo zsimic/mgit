@@ -375,6 +375,15 @@ class Git:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
 
+    def worktree_records(self) -> list[str]:
+        """Porcelain fields, with literal paths on Git that supports NUL separators."""
+        args = ("worktree", "list", "--porcelain")
+        run = self.run(*args, "-z")
+        if run.exit_code == 129:  # Git 2.34 doesn't know -z here
+            return self.lines(*args)
+
+        return run.checked().stdout.split("\0")
+
     def output(self, *args: str) -> str:
         """Stripped stdout of git with `args`, raising `MgitError` if it fails"""
         return self.run(*args).checked().output

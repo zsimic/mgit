@@ -8,22 +8,6 @@ number of subgroups. To decide: how a rule captures them, and maps them back fro
 [workspace layout discussion](https://github.com/zsimic/mgit/issues/8) for background on checkouts at
 different depths.
 
-## Know where a repo ends on other hosts
-
-github.com and gitlab.com are [known](./clone.md#where-the-repo-ends). On another host,
-`https://git.example.com/group/sub/repo` can be a repo on someone's own GitLab, or the page of one on a
-GitHub Enterprise, so the rules decide:
-
-- With a rule for two levels only, it's taken for `group/sub`. In a list (`mgit clone -`), all the repos
-  of `group/sub` are taken for that one.
-- With a rule per depth, `https://git.example.com/group/repo/issues` is taken for a repo called
-  `issues`.
-
-A link that tells where the repo ends (`.git`, SSH, `/-/`) has no such problem, nor does an `origin`.
-
-To decide: how the config says which kind a host is, with a section such as `[forges]`. `RepoPaths` in
-`src/mgit/config.py` has the two kinds already. It would break nothing for those who don't use it.
-
 ## Clean up what's left behind on `origin`
 
 `mgit groom` starts from local branches, and deletes the upstream of those that go. A merged branch

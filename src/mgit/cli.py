@@ -39,7 +39,7 @@ from mgit.model import (
     Workspace,
 )
 from mgit.people import Bots, Contributors, iso_date, Periods, Since
-from mgit.repo_arg import clipped, Link, LocalPath, RepoArg
+from mgit.repo_arg import BaseName, clipped, Link, LocalPath, RepoArg, ShortName
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -301,7 +301,7 @@ class FetchCommand(StatusCommand):
 
 
 class PullCommand(FolderTargetCommand):
-    """Pull (fast-forward only) when nothing local can be affected, then show status."""
+    """Fast-forward with no tracked edits or local lead. Git checks untracked files for collisions."""
 
     short_name = "p"
     workers = 16
@@ -484,7 +484,7 @@ def workers_option(value: str) -> int:
 
 
 class CloneCommand(CliCommand):
-    """Clone a repo from a pasted link, into the folder the config assigns it, unless already there.
+    """Clone by link or repo name into the configured folder, unless already there.
 
     With `-`, clones all the repos that links piped in point to, once every one of them is clear.
     """
@@ -501,7 +501,7 @@ class CloneCommand(CliCommand):
     @classmethod
     def add_arguments(cls, parser: argparse.ArgumentParser):
         what = "A link (web page, clone URL, code search result...), a short name (`psf/requests`), or `-`: links from stdin, one per line"
-        parser.add_argument("link", metavar="REPO", help=what)
+        parser.add_argument("link", metavar="LINK|NAME", help=what)
         what = "Show the clone commands without cloning or probing remotes. Configured commands can run."
         parser.add_argument("-n", "--dry-run", action="store_true", help=what)
         parser.add_argument("--pull", action="store_true", help="If the repo is already there, update it as `mgit pull` does.")
@@ -545,11 +545,11 @@ class CloneCommand(CliCommand):
             return self.run_list(console)
 
         arg = RepoArg.parse(self.link)
+        if not isinstance(arg, (Link, BaseName, ShortName)):
+            raise arg.invalid("clone takes a link or repo name. For an existing folder use `mgit pull` or `mgit info`")
+
         cloner = Cloner(MgitConfig.load(link=arg if isinstance(arg, Link) else None))
-        target = cloner.destination(cloner.find(arg, offline=self.dry_run))
-        if isinstance(target, Path):
-            console.print(Text(short_path(target), style=render.Style.heading).append("  already there", style=render.Style.note))
-            return self.update(console, target)
+        target = cloner.clone_target(arg, offline=self.dry_run)
 
         if target.problem or target.cloned:
             console.print(render.clone_outcome(target))

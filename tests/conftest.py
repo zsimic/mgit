@@ -34,6 +34,9 @@ GIT_CONFIG = """
 
 class TempGitRepo:
     _templates: ClassVar[dict[tuple[object, ...], tuple[Path, float]]] = {}  # Key -> (folder, when it was built)
+    has_distances: ClassVar[bool]
+    has_merge_tree: ClassVar[bool]
+    has_verbatim: ClassVar[bool]
     template_root: ClassVar[Path]  # Set by the `_git_templates` fixture
 
     def __init__(self, relative_path: str):
@@ -184,6 +187,10 @@ def _git_config(tmp_path_factory):
 @pytest.fixture(scope="session", autouse=True)
 def _git_templates(tmp_path_factory):
     TempGitRepo.template_root = tmp_path_factory.mktemp("templates").resolve()
+    version = TempGitRepo.run_git_command("--version").split()[2]
+    TempGitRepo.has_distances = tuple(map(int, version.split(".")[:2])) >= (2, 41)
+    TempGitRepo.has_merge_tree = "--write-tree" in TempGitRepo.run_git_command("merge-tree", "-h", check=False)
+    TempGitRepo.has_verbatim = "--verbatim" in TempGitRepo.run_git_command("patch-id", "-h", check=False)
 
 
 @pytest.fixture(autouse=True)

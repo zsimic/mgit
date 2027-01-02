@@ -88,18 +88,18 @@ def test_groom_on_default_branch(cli, git):
     make_cleanable_remote_branch(work)
     work.checkout("main")
     work.run_git("reset", "--hard", "HEAD~1")
-    work.write_file("scratch.txt", "pending")
+    work.add_file("scratch.txt", "pending")
 
     cli.run("-vv g work")
     assert cli.succeeded
-    assert stdout_lines(cli)[0] == "main ↓2  ?1  deleted published †↥"
+    assert stdout_lines(cli)[0] == "main ↓2  +1  deleted published †↥"
     assert "fetch --all --prune" in cli.logged.stderr
     assert "pull" not in cli.logged.stderr
     assert work.current_branch == "main"
     assert not work.has_branch("published")
 
     # Nothing in the way: already on the default branch, it gets pulled
-    (work.cwd / "scratch.txt").unlink()
+    work.run_git("rm", "-f", "scratch.txt")
     cli.run("g work")
     assert cli.succeeded
     assert stdout_lines(cli) == ["main  pulled ↓2"]
@@ -111,13 +111,42 @@ def test_groom_deletes_cleanable_current_remote_branch(cli, git, squash):
     make_cleanable_remote_branch(work, squash=squash)
     work.run_git("branch", "--force", "main", "main~1")  # Local `main` behind: pulled once checked out
 
+    work.write_file("TODO.md", "keep me")
+    preview = dry_run_lines(cli, work)
+    if squash and not git.has_merge_tree:
+        assert "nothing to groom" in preview[0]
+        cli.run(f"g {work.cwd.name}")
+        assert cli.succeeded
+        assert work.current_branch == "published"
+        assert work.run_git("ls-remote", "origin", "refs/heads/published")
+        return
+
+    assert "would delete published †↥" in preview[0]
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
+    assert (work.cwd / "TODO.md").read_text() == "keep me\n"
     pulled = 1 if squash else 2  # The squash commit, or the branch's commit and the merge
-    assert stdout_lines(cli) == [f"main  switched to main ↓{pulled}; deleted published †↥"]
+    assert stdout_lines(cli) == [f"main  ?1  switched to main ↓{pulled}; deleted published †↥", " ? TODO.md"]
     assert work.current_branch == "main"
     assert not work.has_branch("published")
     assert not work.run_git("ls-remote", "--heads", "origin", "refs/heads/published")
+
+
+def test_groom_stops_before_deletion_on_untracked_collision(cli, git):
+    repos = git.seeded_set("work")
+    work = repos.work
+    make_cleanable_remote_branch(work)
+    repos.seed.run_git("pull", "--ff-only")
+    repos.seed.commit_file("TODO.md", "theirs", "Collision")
+    repos.seed.push()
+    work.write_file("TODO.md", "mine")
+
+    cli.run("g work")
+    assert cli.failed
+    assert "would be overwritten" in cli.logged.stdout
+    assert (work.cwd / "TODO.md").read_text() == "mine\n"
+    assert work.has_branch("published")
+    assert work.run_git("ls-remote", "origin", "refs/heads/published")
 
 
 def make_absorbed_branch_that_main_changed_since(work, how, gone=False):
@@ -155,6 +184,10 @@ def test_groom_deletes_squashed_branch_that_main_changed_since(cli, git, gone):
 
     cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
+    if not (git.has_merge_tree and git.has_verbatim):
+        assert stdout_lines(cli) == ["topic ↑gone" if gone else "topic"]
+        return
+
     assert stdout_lines(cli) == ["topic †"]  # No `↑gone` when cleanable, the `†` says it all
     # Squash check: the branch's changes since its fork point, as one patch, all patch-ids in one run
     assert "refs/remotes/origin/main...refs/heads/topic" in cli.logged.stderr
@@ -175,6 +208,10 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
 
     cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
+    if not (git.has_merge_tree and git.has_verbatim):
+        assert stdout_lines(cli) == ["topic ↑gone"]
+        return
+
     assert stdout_lines(cli) == ["topic †"]
     assert " patch-id " in cli.logged  # Recognized by patch-ids, not by `--merged`
     assert cli.logged.stderr.count(" patch-id --verbatim") == 1  # Each commit has its equivalent
@@ -238,7 +275,7 @@ def test_groom_stale_branch_finished_elsewhere(cli, git, case):
 
     cli.run("-vv g work")
     assert cli.succeeded
-    if case in ("inserted", "revised", "clean-squash"):
+    if git.has_merge_tree and case in ("inserted", "revised", "clean-squash"):
         assert " diff --name-only " in cli.logged.stderr  # merge-tree conflicted despite the shared lines
         pulled = 1 if case == "inserted" else 2
         assert stdout_lines(cli) == [f"main  switched to main ↓{pulled}; deleted topic †"]
@@ -318,7 +355,8 @@ def test_groom_keeps_branch_with_another_binary_change(cli, git):
     cli.run(f"-vv s {work.cwd.name}")
     assert cli.succeeded
     assert stdout_lines(cli) == ["topic"]
-    assert " patch-id " in cli.logged  # `merge-tree` conflicts: patch-ids decide
+    if git.has_merge_tree:
+        assert " patch-id " in cli.logged  # `merge-tree` conflicts: patch-ids decide
 
 
 def test_groom_does_not_delete_remote_branch_that_advanced_after_fetch(cli, git, monkeypatch):
@@ -365,14 +403,14 @@ def test_groom_keeps_current_branch_with_pending_changes(cli, git):
     work = git.seeded("work")
     work.branch("other")
     make_stale_tracked_branch(work)
-    work.write_file("scratch.txt", "pending")
-    kept = [" ? scratch.txt", "can't groom stale: pending changes"]
-    assert dry_run_lines(cli, work) == ["stale † (+1†)  ?1  would delete other †", *kept]
+    work.add_file("scratch.txt", "pending")
+    kept = [" + scratch.txt", "can't groom stale: pending changes"]
+    assert dry_run_lines(cli, work) == ["stale † (+1†)  +1  would delete other †", *kept]
     assert cli.failed
 
     cli.run("groom work")
     assert cli.failed
-    assert stdout_lines(cli) == ["stale †  ?1  deleted other †", *kept]
+    assert stdout_lines(cli) == ["stale †  +1  deleted other †", *kept]
     assert work.current_branch == "stale"
     assert work.has_branch("stale")
     assert not work.has_branch("other")
@@ -458,12 +496,15 @@ def test_groom_dry_run(cli, git):
 def test_groom_keeps_branch_used_by_another_worktree(cli, git, operation):
     # git would refuse to delete it, once it's gone from the remote
     work, linked = git.seeded("work"), git("linked")
-    make_absorbed_branch_that_main_changed_since(work, "squash")
+    work.commit_file("base", "base", "base")
+    make_cleanable_remote_branch(work, branch="topic")
     work.checkout("main")
+    work.commit_file("topic.txt", "revised", "revise topic")
+    work.push("origin", "main")
     work.branch("other")
     work.run_git("worktree", "add", str(linked.cwd), "topic")
     if operation == "rebase":  # Both detach `HEAD`: no worktree is on the branch then
-        linked.run_git("rebase", "main", check=False)  # Stops on a conflict
+        linked.run_git("rebase", "--onto", "main", "topic~1", check=False)  # Stops on a conflict
 
     elif operation == "bisect":
         linked.run_git("bisect", "start", "HEAD", "HEAD~2")

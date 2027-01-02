@@ -21,6 +21,7 @@ checkout changes limited to an optional fetch. Its base class depends on what th
   Implement `run_single()`, the default one would print ordinary status, and `run_multi()` with
   [worker-side reads](./speed.md) as `IgnoredCommand` does.
 
-Offer [JSON](./contributors.md#--json) for computed results other tools can use. Keep it
-independent of display limits. The human report belongs in [render](./output.md).
-`model.Report` is a separate concept that collects notes and problems for status commands.
+Offer [JSON](./contributors.md#--json) for computed results other tools can use. Keep it independent of
+display limits. In contributors and health, use `_count` for totals such as `commit_count`. Keep lists
+plural, including `trend.commits`. The human report belongs in [render](./output.md). `model.Report` is
+a separate concept that collects notes and problems for status commands.

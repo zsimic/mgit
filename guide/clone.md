@@ -24,8 +24,8 @@ Then clone from a link. Quote it so the shell leaves characters like `?` and `&`
 </code></pre>
 
 Run it again and you'll see `already cloned`, the repo stays as it is. With `mgit clone --pull <link>`,
-it gets updated too, as [`mgit pull`](groom.md#pull-fetch-main) does: only if nothing local is in the
-way.
+mgit tries a [fast-forward](groom.md#pull-fetch-main). Tracked changes block it. Untracked files
+can stay unless Git would overwrite one.
 
 To preview the Git command before cloning, use `mgit clone -n <link>`.
 
@@ -35,6 +35,7 @@ To preview the Git command before cloning, use `mgit clone -n <link>`.
     Even `git@github.com:psf/requests.git` uses HTTPS by default. Your [host settings](rules.md#hosts)
     choose the clone URL.
 - Sourcegraph links to GitHub and GitLab repos have built-in aliases.
+- For your own GitHub or GitLab server, set [`[forges]`](config.md#links-to-a-page) for page links.
 - GitLab support is limited to [fixed-depth rules](config.md#more-hosts).
 
 ## Short names
@@ -48,18 +49,19 @@ owner out. With `github.com/me/{name} = ~/github/{name}`, `mgit clone tool` mean
 has a `tool`, mgit lists them. Add the owner then: `mgit clone me/tool`. Once it's cloned, `tool` means
 that one.
 
-Only your rules count, not what else you have cloned. `mgit clone requests` won't settle for
-`~/src/psf/requests`. To find that one, [search for it](#find-a-clone).
+`clone` needs **one repo URL and one destination**. A rule naming the owner wins over a general
+one. A folder name alone can't identify the repo. If `acme/web-kit` goes in `~/src/web/kit`,
+use `mgit clone acme/web-kit`. `mgit clone web/kit` means the repo `kit` owned by `web`.
 
-A short name is never a path, even if there's such a folder where you are. For a folder, start with
-`./`, `../`, `~/` or `/`: `mgit info ./requests`, or `mgit info .` for the current one.
+`clone` never takes a local path. To [find a checkout](#find-a-clone), use `mgit info requests`.
+To inspect or update a particular folder, use `mgit info ./requests` or `mgit pull ./requests`.
 
 For a short name with no local match, mgit asks the hosts in your rules whether they have it.
 For a single word it does this only with 2 to 29 characters. Otherwise use `owner/name` or a link.
 Use the full link to choose a host when several have the repo or one is unreachable.
 
 The repo's name must start and end with a letter or digit, without `--` in it. It can have a dot before
-that, like `.github`. For any other, give the full link, or the checkout's folder (`./my--repo`).
+that, like `.github`. For other names, give the full link.
 
 Case doesn't matter: `nixos/nix` finds an existing `~/src/NixOS/nix`. A new clone keeps the case you
 gave, or your rule's.

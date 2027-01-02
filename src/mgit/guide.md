@@ -11,8 +11,8 @@ What `mgit --help` doesn't tell. `mgit commands --long` recaps all commands with
 - These two take a link, in quotes if it has a `?` or a `&`. So do `mgit report health` and
   `mgit report contributors`, for a repo that's cloned already. The others are about what's on this
   machine, and take a folder.
-- `owner/name` works too, where a link does: for a folder, write `./owner/name`. A single word is for
-  the user's own repos, when their rules say so.
+- `mgit clone` takes a link or an exact repo name like `owner/name`. A single word works when the
+  rules supply the owner. For a local folder use `mgit info ./owner/name` or `mgit pull ./owner/name`.
 - `mgit info <word>` searches what's cloned, by any part of a name: `flask` can find `flask-login`. Once
   you know which repo it is, use `owner/name`. `mgit find-or-clone` searches too, but it's for the
   user's shell: it can settle for another repo than the one you mean.
@@ -24,10 +24,10 @@ What `mgit --help` doesn't tell. `mgit commands --long` recaps all commands with
 
 ## When `mgit pull` refuses
 
-`mgit pull <folder>` only fast-forwards, and refuses when there's local work: changes, untracked files,
-commits to push. So does `mgit clone --pull <link>`, for a repo that was already there. Don't stash,
-reset or switch branches to get past that. Read the checkout as it is, and tell the user that it may be
-out of date, and why.
+`mgit pull <folder>` and `mgit clone --pull <link>` only fast-forward. Tracked changes or commits to
+push block a pull. Untracked files are fine unless Git would overwrite one. On failure, don't stash,
+reset or switch branches to get past it. Read the checkout as it is and tell the user why it may be
+out of date.
 
 `mgit fetch <folder>` shows how far behind it is, and leaves local branches and files alone. Plain
 `mgit <folder>` only knows what the last fetch saw.

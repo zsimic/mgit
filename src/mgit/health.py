@@ -223,11 +223,11 @@ class ProjectHealth:
     def window_json(found: Contributors, start: float) -> JsonObject:
         return {
             "since": iso_date(start or None),
-            "commits": found.commits,
-            "bot_commits": found.bot_commits,
+            "commit_count": found.commits,
+            "bot_commit_count": found.bot_commits,
             "people_count": len(found.people),
-            "wrote_half": found.wrote_half,
-            "busiest_commits": found.people[0].commits if found.people else 0,
+            "wrote_half_count": found.wrote_half,
+            "busiest_commit_count": found.people[0].commits if found.people else 0,
         }
 
     def forge_json(self) -> JsonObject:
@@ -236,9 +236,11 @@ class ProjectHealth:
         return {
             "name": repo.name if repo else None,
             "archived": repo.is_archived if repo else None,
-            "stars": repo.stars if repo else None,
+            "star_count": repo.stars if repo else None,
             "has_issues": repo.has_issues if repo else None,
-            "issues": {"open": issues.open, "days": issues.days, "opened": issues.opened, "closed": issues.closed} if issues else None,
+            "issues": {"open_count": issues.open, "window_days": issues.days, "opened_count": issues.opened, "closed_count": issues.closed}
+            if issues
+            else None,
             "missing": self.forge_error.message if self.forge_error else self.not_there,
         }
 

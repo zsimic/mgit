@@ -227,7 +227,7 @@ class Lines:
         return Lines(self.added + other.added, self.removed + other.removed)
 
     def as_json(self, prefix="") -> JsonObject:
-        return {f"{prefix}lines_added": self.added, f"{prefix}lines_removed": self.removed}
+        return {f"{prefix}added_line_count": self.added, f"{prefix}removed_line_count": self.removed}
 
 
 class Credit(NamedTuple):
@@ -282,14 +282,14 @@ class AgentUse:
         """`people`: how many use each. The trend of them all goes with the one of the commits they're part of"""
         agents: list[JsonObject] = []
         for name, signed in self.ranked:
-            agent: JsonObject = {"name": name, "commits": signed.commits, "last_commit": iso_date(signed.last_commit)}
+            agent: JsonObject = {"name": name, "commit_count": signed.commits, "last_commit": iso_date(signed.last_commit)}
             agent |= signed.lines_json() | trend_json(commits=signed.trend)
             if people is not None:
-                agent["people"] = people[name]
+                agent["people_count"] = people[name]
 
             agents.append(agent)
 
-        return {"agent_commits": self.total.commits, **self.total.lines_json("agent_"), "agents": agents}
+        return {"agent_commit_count": self.total.commits, **self.total.lines_json("agent_"), "agents": agents}
 
 
 class Bots:
@@ -482,11 +482,11 @@ class Contributor:
         result: JsonObject = {
             "id": self.id,
             "name": self.name,
-            "commits": self.commits,
+            "commit_count": self.commits,
             "last_commit": iso_date(self.last_commit),
             "names": self.by_commits(self.names),
             "logins": self.by_commits(self.logins),
-            "addresses": len({author.address.lower() for author in self.authors if author.address}),
+            "address_count": len({author.address.lower() for author in self.authors if author.address}),
         }
         if self.lines:
             result |= self.lines.as_json()
@@ -497,7 +497,7 @@ class Contributor:
 
         if with_emails:
             authors = self.authors.most_common()
-            result["authors"] = [{"name": author.name, "address": author.address, "commits": n} for author, n in authors]
+            result["authors"] = [{"name": author.name, "address": author.address, "commit_count": n} for author, n in authors]
 
         return result
 
@@ -853,13 +853,13 @@ class Contributors:
         """For `--json`: everyone, bots included, nothing cut"""
         lines = self.lines.as_json() | self.bot_lines.as_json("bot_") if self.lines and self.bot_lines else {}
         return {
-            "commits": self.commits,
-            "bot_commits": self.bot_commits,
+            "commit_count": self.commits,
+            "bot_commit_count": self.bot_commits,
             **lines,
             **({"trend": self.trend_json(self.periods)} if self.periods else {}),
             **(self.agents.as_json(self.agent_people) if self.agents else {}),
             "first_commit": iso_date(self.first_commit),
-            "wrote_half": self.wrote_half,
+            "wrote_half_count": self.wrote_half,
             "people": [person.as_json(with_emails) for person in self.people],
             "bots": [bot.as_json(with_emails) for bot in self.bots],
         }

@@ -23,6 +23,10 @@ gitlab.com/{owner}/{name} = {root}/gitlab/{owner}/{name}
 git.example.com/acme/{group}-{name} = {root}/projects/{group}/{name}
 git.example.com/acme/{name} = {root}/projects/{group}/{name}
 
+[forges]
+git.example.com = github
+local.example.com = github
+
 [aliases]
 github.example.com = git.example.com
 search.example.com/r/github.example.com = git.example.com
@@ -179,15 +183,19 @@ def test_repo_or_path(cli, git, config, monkeypatch):
         ("./notes.txt", f"{config.parent}/notes.txt is not a folder\n"),
         ("./elsewhere", f"{config.parent}/elsewhere is not a checkout"),
     ):
-        for command in ("info", "clone"):
-            cli.run(command, path)
-            assert cli.failed
-            assert cli.logged.stderr.startswith(problem)
+        cli.run("info", path)
+        assert cli.failed
+        assert cli.logged.stderr.startswith(problem)
+
+    for path in ("./a/b", "./src/me/kit", "../kit", "~/kit", str(config.parent / "src/me/kit"), "."):
+        cli.run("clone", path)
+        assert cli.failed
+        assert "clone takes a link or repo name" in cli.logged.stderr
 
     assert shown(cli, "./src/me/kit")["repo"] == "github.com/me/kit"
     cli.run("info", "src/me/kit")
     assert cli.failed
-    assert " places a checkout at 'src/me/kit'" in cli.logged.stderr
+    assert " matches the repo name 'src/me/kit'" in cli.logged.stderr
     monkeypatch.chdir("elsewhere")
     assert "/src/me/kit" in shown(cli, "../src/me/kit")["folder"]
     cli.run("find-or-clone", "../src/me")  # The only checkout in it
@@ -219,7 +227,7 @@ def test_report_repo(cli, git, config, monkeypatch):
         ("psf/black", "/src/psf/black and {root}/gitlab/psf/black are not cloned, `mgit clone psf/black` does that\n"),
         ("flask", f"{places}. To search for it: mgit info flask\n"),  # Though `pallets/flask` is
         ("taken", "/github/taken  already there, a checkout of github.com/someone/taken\n"),
-        ("a/b/c/d", " places a checkout at 'a/b/c/d'\n"),
+        ("a/b/c/d", " matches the repo name 'a/b/c/d'\n"),
         ("./src/pallets", "/src/pallets is not a checkout\n"),  # Not the only one in it
     ):
         for report in ("contributors", "health"):
@@ -241,6 +249,27 @@ def test_report_repo(cli, git, config, monkeypatch):
     cli.run("report contributors https://github.com/pallets/flask")
     assert cli.failed
     assert "No config file" in cli.logged.stderr
+
+
+def test_forges(cli, config, monkeypatch):
+    rules = "[clone]\nlab.example.com/{group}/{name} = ~/lab/{group}/{name}\n"
+    subgroups = "lab.example.com/{group}/{sub}/{name} = ~/lab/{group}/{sub}/{name}\n"
+    link = "https://lab.example.com/acme/sub/tool"
+    for extra in ("", subgroups):
+        config.write_text(rules + extra)
+        cli.run("clone", "-n", link)
+        assert cli.failed
+        assert "use a clone URL or set [forges]" in cli.logged.stderr
+        assert not cli.logged.stdout
+
+    run_list(cli, monkeypatch, "-n", links=[link, link + ".git"])
+    assert cli.failed
+    assert "1 problem, nothing cloned" in cli.logged.stderr
+    assert shown(cli, link + ".git")["repo"] == "lab.example.com/acme/sub/tool"
+
+    config.write_text(rules + subgroups + "[forges]\nLAB.example.com = gitlab\n")
+    for suffix in ("", "/-/issues/3", "/blob/main/readme"):
+        assert shown(cli, link + suffix)["repo"] == "lab.example.com/acme/sub/tool"
 
 
 def test_link_forms(cli, config):
@@ -326,8 +355,8 @@ def test_info(cli):
 def test_unknown_group(cli, config):
     """No group: the next rule that matches says where the repo goes. The command failing: nothing does."""
     root = Path.cwd()
-    lines = {"git.example.com/{owner}/{name}": f"{root}/projects/{{owner}}/{{name}}", "git.example.com/{name}": f"{root}/other/{{name}}"}
-    config.write_text(config.read_text().replace("[clone]", "\n".join(["[clone]", *(f"{repo} = {to}" for repo, to in lines.items())])))
+    fallback = f"git.example.com/{{owner}}/{{name}} = {root}/projects/{{owner}}/{{name}}"
+    config.write_text(config.read_text().replace("[clone]", f"[clone]\n{fallback}"))
     info = shown(cli, "git.example.com/acme/xx-tool")
     assert info["folder"] == "<root>/projects/acme/xx-tool  not cloned"
     assert info["rule"] == "git.example.com/{owner}/{name} -> <root>/projects/{owner}/{name}"
@@ -341,7 +370,7 @@ def test_unknown_group(cli, config):
         assert cli.failed
         assert f"acme/{name}: no known group (its command failed: {why})" in cli.logged.stderr
 
-    # A rule of another depth is for another repo: `git.example.com/acme` isn't where `acme/xx-tool` goes
+    # Without the fallback the missing group is reported.
     config.write_text(config.read_text().replace("git.example.com/{owner}/{name} =", "elsewhere.example.com/{owner}/{name} ="))
     cli.run("info", "git.example.com/acme/xx-tool")
     assert cli.failed
@@ -431,7 +460,8 @@ def test_named_folders(cli, git, monkeypatch):
     main, team = root / "mgit/mgit.ini", root / "mgit/team.ini"
     main.parent.mkdir()
     rules = "git.example.com/acme/{x}-{name} = {work}/{x}/{name}\ngit.example.com/{owner}/{name} = {work}/{owner}/{name}\n"
-    team.write_text(f"[aliases]\ngithub.example.com = git.example.com\n[clone]\n{rules}[commands]\nx = basename {{folder}} {{url}}\n")
+    hosts = "[forges]\ngit.example.com = github\n[aliases]\ngithub.example.com = git.example.com"
+    team.write_text(f"{hosts}\n[clone]\n{rules}[commands]\nx = basename {{folder}} {{url}}\n")
 
     link = "https://github.example.com/acme/dev-kit/pull/3"
     own = f"[clone]\ngithub.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}\n"
@@ -483,6 +513,12 @@ def test_clone_split_name(cli, config):
     assert cli.failed
     assert "unsafe checkout folder" in cli.logged
 
+    config.write_text("[clone]\na.com/me/lib-{name} = ~/src/{name}\n")
+    cli.run("clone -n foo")
+    assert cli.failed
+    cli.run("clone -n lib-foo")
+    assert "https://a.com/me/lib-foo.git" in cli.logged.stdout
+
 
 def test_info_errors(cli, config, monkeypatch):
     cli.run("info", "https://localhost/psf/requests")
@@ -495,7 +531,7 @@ def test_info_errors(cli, config, monkeypatch):
 
     cli.run("info", "a/b/c/d")  # A short name no rule's folder takes: no network involved
     assert cli.failed
-    assert "places a checkout at 'a/b/c/d'" in cli.logged
+    assert "matches the repo name 'a/b/c/d'" in cli.logged
 
     cli.run("info", "https://bitbucket.org/group/repo")
     assert cli.failed
@@ -532,7 +568,10 @@ def test_info_errors(cli, config, monkeypatch):
         ("b.com/{x} = ~/b/{x}\n[aliases]\nb.com = a.com", "mgit.ini:2: starts with an alias, of a.com: use that one"),
         ('"a.com/{x}" = "~/a/{x}"', "no quotes nor brackets needed"),
         ("a.com/{x}", "expected something like `github.com/{owner}/{name} = ~/src/{owner}/{name}`"),
-        ("[hosts.x]", "not a section, those are [clone], [folders], [aliases], [fetch], [push], [commands] and [bots]"),
+        ("[hosts.x]", "not a section, those are [clone], [folders], [aliases], [forges], [fetch], [push], [commands] and [bots]"),
+        ("[forges]\na.com = unknown", "expected `github` or `gitlab`"),
+        ("[forges]\ngithub.com = gitlab", "github.com already uses github"),
+        ("[forges]\na.com = github\n[clone]\na.com/{name} = ~/a/{name}", "a repo on a.com is `owner/name`"),
         ("[aliases]\nfoo = a.com", "'foo' doesn't start with a host"),
         ("[aliases]\na.com = b.com/r/a.com", "'b.com/r/a.com' isn't a host alone, like `git.example.com`"),
         ("[aliases]\nc.com = b.com\nb.com = a.com", "mgit.ini:3: b.com is itself an alias, of a.com"),
@@ -802,6 +841,8 @@ kind = '{root}/kind.sh' {{url}}
     monkeypatch.setenv("MGIT_CONFIG", str(root / "mgit.ini"))
     local_ssh(monkeypatch, git, "acme/web-kit", "me/tool", "team/tool", "kit/web-lint", "kit/lint")
     # `web/lint` (in `tools/`) read back gives `kit/web-lint` and `kit/lint`, both answering: `kit/lint` goes to `tools/cli/lint`
+    cli.run("clone", "-n", "web/lint")  # A repo name never stands for a folder layout in clone
+    assert "local.example.com:web/lint.git" in cli.logged.stdout
     assert shown(cli, "web/lint")["repo"] == "local.example.com/kit/web-lint"
     assert shown(cli, "web/kit")["repo"] == "local.example.com/acme/web-kit"  # Not `web/kit` (`src/web/kit`): no such repo
     assert shown(cli, "web/kit")["folder"] == "<root>/apps/web/kit  not cloned"
@@ -1299,10 +1340,14 @@ def test_clone_pull(cli, git, monkeypatch, config):
     assert (repo.cwd / "next.txt").exists()
 
     repo.write_file("scratch.txt", "pending")
+    assert clone("--pull") == ("already cloned", " ? scratch.txt")
+    assert cli.succeeded
+    repo.add("scratch.txt")
     assert clone("--pull") == ("already cloned", "can't pull: pending changes")
     assert cli.failed
-    cli.run("clone", "--pull", "./local/tool")  # A path: the same checkout
-    assert "can't pull: pending changes" in cli.logged.stdout
+    cli.run("clone", "--pull", "./local/tool")
+    assert cli.failed
+    assert "mgit pull" in cli.logged.stderr
 
 
 def run_list(cli, monkeypatch, *args: str, links: list[str]):
@@ -1317,6 +1362,9 @@ def test_clone_list(cli, git, monkeypatch, auth_url):
 [clone]
 local.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
 auth.example.com/{{owner}}/{{name}} = {root}/src/{{owner}}/{{name}}
+
+[forges]
+local.example.com = github
 
 [fetch]
 local.example.com = local.example.com:{{path}}.git
@@ -1540,9 +1588,9 @@ def test_origin_past_a_rule(cli, git, monkeypatch):
     assert "nothing to fix" in cli.logged
     assert nested.remote("get-url", "origin") == "local.example.com:acme/kit/nested.git"
 
-    cli.run("clone", "./local/nested")  # That checkout's repo isn't `acme/kit` either
-    assert cli.succeeded
-    assert cli.logged.stdout == f"{nested.cwd}  already there\n"
+    cli.run("clone", "./local/nested")
+    assert cli.failed
+    assert "clone takes a link or repo name" in cli.logged.stderr
     assert not Path("local/kit").exists()
 
     assert shown(cli, "https://local.example.com/acme/kit/pull/12")["repo"] == "local.example.com/acme/kit"  # A link can go on

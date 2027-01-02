@@ -113,48 +113,43 @@ class Cloner:
     def __init__(self, config: MgitConfig):
         self.config = config
 
-    def find(self, arg: RepoArg, offline=False) -> Path | CloneTarget:
-        """The repo a `REPO` means, by the rules only: where it goes, or its checkout for a path, and for a name of one that's
-        cloned. What else is cloned doesn't count, `search()` is for that. `offline`: no remote is asked, the rules must do.
-        """
+    def clone_target(self, arg: Link | BaseName | ShortName, offline=False) -> CloneTarget:
+        """A link or exact repo name must identify one repo and one destination."""
         if isinstance(arg, Link):
             return self.linked(arg)
 
-        if isinstance(arg, LocalPath):
-            folder = self.config.on_disk(existing_folder(arg.path))
-            if Checkout.is_checkout(folder):
-                return folder
-
-            raise CulpritError("", folder, " is not a checkout")
-
-        if isinstance(arg, (BaseName, ShortName)):
-            return self.named(arg, *self.by_rules(arg), offline)
-
-        raise NotImplementedError(f"a REPO given as {arg.kind}")
+        return self.place_for(self.one_repo(arg, *self.by_repo_name(arg), offline))
 
     def search(self, arg: RepoArg) -> Path | CheckoutsFolder | CloneTarget:
-        """What a `REPO|WORD` means: the checkout, or the folder of checkouts, that a path or a name finds (`web/kit`, `runez`),
-        no remote asked, or else what `find()` says.
-        """
+        """For info and find-or-clone only. Try local names and folders before asking a remote."""
         if isinstance(arg, LocalPath):
             return self.at_path(arg.path)
+
+        if isinstance(arg, Link):
+            return self.linked(arg)
 
         if isinstance(arg, BaseName):
             if found := self.loose_match(arg.name):
                 return found
 
-        elif isinstance(arg, ShortName):
-            candidates, checkouts = self._short_name_lookup(arg, search=True)
-            if checkouts:
-                return self.named(arg, candidates, checkouts, offline=False)
+            candidates, checkouts = self.by_repo_name(arg)
 
-        if isinstance(arg, (BaseName, ShortName)) and (folder := self.named_folder(arg)):
+        elif isinstance(arg, ShortName):
+            candidates, checkouts = self._short_name_lookup(arg)
+
+        else:
+            raise NotImplementedError(arg.kind)
+
+        if len(checkouts) == 1:
+            return next(iter(checkouts))
+
+        if not checkouts and (folder := self.named_folder(arg)):
             return CheckoutsFolder(self.config, folder)
 
-        return self.find(arg)
+        return self.place_for(self.one_repo(arg, candidates, checkouts, offline=False), checkouts)
 
     def destination(self, found: Path | CloneTarget) -> Path | CloneTarget:
-        """Where to go for what `find()` or `search()` found, with a warning when that's not obvious: where the repo of a checkout
+        """Where to go for what `search()` found, with a warning when that's not obvious: where the repo of a checkout
         should be, or that very checkout when the rules can't tell
         """
         target = self.place_of(found) if isinstance(found, Path) else found
@@ -169,19 +164,24 @@ class Cloner:
 
     def checkout_of(self, arg: RepoArg) -> Path:
         """The checkout of the repo a `REPO` means, for what needs one: an error when it isn't cloned. No remote is asked"""
+        if isinstance(arg, LocalPath):
+            folder = self.config.on_disk(existing_folder(arg.path))
+            if Checkout.is_checkout(folder):
+                return folder
+
+            raise CulpritError("", folder, " is not a checkout")
+
         if isinstance(arg, (BaseName, ShortName)):
-            candidates, checkouts = self.by_rules(arg)
+            candidates, checkouts = self.by_repo_name(arg)
             if not checkouts:
                 raise self.not_cloned(arg, candidates)
 
-            found = self.named(arg, candidates, checkouts, offline=True)
+            return next(iter(checkouts))
 
-        else:
-            found = self.find(arg)
+        if not isinstance(arg, Link):
+            raise NotImplementedError(arg.kind)
 
-        if isinstance(found, Path):
-            return found
-
+        found = self.linked(arg)
         found.check()
         if not found.cloned:
             raise CulpritError("", found.folder, f" is not cloned, `mgit clone https://{found.repo}` does that")
@@ -215,34 +215,26 @@ class Cloner:
         if isinstance(arg, BaseName):
             return CulpritError(f"No rule in {config} says whose repo ", name, " is, try `owner/name`, or its full URL")
 
-        return CulpritError(f"No rule in {config} places a checkout at ", name)
+        return CulpritError(f"No rule in {config} matches the repo name ", name)
 
-    def by_rules(self, arg: BaseName | ShortName) -> tuple[dict[Repo, Path | None], dict[Path, Repo]]:
-        """Each repo that `arg` can stand for, with the folder it would go to, and the checkouts of them that are there (several
-        repos: an error listing them). For a base name, the rules are those that need only that.
-        """
+    def by_repo_name(self, arg: BaseName | ShortName) -> tuple[dict[Repo, Path | None], dict[Path, Repo]]:
+        """Only repo names count for clone. Reading a folder backwards is for search."""
         if isinstance(arg, ShortName):
-            return self._short_name_lookup(arg)
+            repos, _ = self.spelled(arg.parts)
 
-        candidates = {repo: self.folder_of(repo) for rule in self.config.rules if (repo := rule.repo_named(arg.name))}
+        else:
+            repos = [repo for rule in self.config.rules if (repo := rule.repo_named(arg.name))]
+
+        candidates = {repo: self.folder_of(repo) for repo in repos}
         checkouts = {folder: repo for repo, folder in candidates.items() if folder and self.repo_there(folder) == repo}
         if len(checkouts) > 1:
             raise ambiguous("checkouts", arg.name, checkouts)
 
         return candidates, checkouts
 
-    def named(
-        self, arg: BaseName | ShortName, candidates: dict[Repo, Path | None], checkouts: dict[Path, Repo], offline: bool
-    ) -> Path | CloneTarget:
-        """The one checkout of what `arg` names, or where the one repo it stands for goes, see `one_repo()`"""
-        if len(checkouts) == 1:
-            return next(iter(checkouts))
-
-        return self.place_for(self.one_repo(arg, candidates, checkouts, offline), checkouts)
-
     def place_for(self, repo: Repo, checkouts: Iterable[Path] = ()) -> CloneTarget:
         """Where `repo`, that a rule or an `origin` gave in full, goes"""
-        return self.placed(self.config.unaliased([repo.host, *repo.path.split("/")]), checkouts, whole=True)
+        return self.placed(self.config.unaliased([repo.host, *repo.path.split("/")]), checkouts)
 
     def at_path(self, path: Path) -> Path | CheckoutsFolder:
         """The checkout at `path`, or the folder of checkouts, a level of a rule's folder above them"""
@@ -260,7 +252,7 @@ class Cloner:
         `~/src/astral-sh` with `~/src/{owner}/{name}`). Several: an error listing them. An `<owner>/<name>` that the rules know a
         repo for is that repo, not a folder.
         """
-        if isinstance(arg, ShortName) and self.spelled(arg.parts):
+        if isinstance(arg, ShortName) and self.spelled(arg.parts)[0]:
             return None
 
         found = sorted(
@@ -273,24 +265,23 @@ class Cloner:
 
         return found[0] if found else None
 
-    def _short_name_lookup(self, arg: ShortName, search=False) -> tuple[dict[Repo, Path | None], dict[Path, Repo]]:
+    def _short_name_lookup(self, arg: ShortName) -> tuple[dict[Repo, Path | None], dict[Path, Repo]]:
         """Each repo that `arg` (`<owner>/<name>`) can stand for, with the folder it would go to, and the
         checkouts of them that are there, by their origin (several repos: an error listing them).
 
         The rules' patterns come first: `psf/requests` spells a repo in full, and a rule for that very owner settles it.
         Else it can also be a folder, that the rules put a repo at (`web/kit`: `acme/web-kit`). A checkout in such a folder
-        only counts if it's of a repo the rules put there. `search`: also the end of such a folder (`sub/tool`:
+        only counts if it's of a repo the rules put there. Also try the end of such a folder (`sub/tool`:
         `~/src/group/sub/tool`).
         """
         parts = arg.parts
-        spelled = self.spelled(parts)
-        named = [repo for repo in spelled if self.owner_named(repo)]  # `github.com/zsimic/{name}` beats `gitlab.com/{owner}/{name}`
-        placed = {repo: self.folder_of(repo) for repo in named or spelled}
+        spelled, named = self.spelled(parts)
+        placed = {repo: self.folder_of(repo) for repo in spelled}
         candidates: dict[Repo, Path | None] = {}
         checkouts: dict[Path, Repo] = {}
         for rule in self.config.rules:
             named_folder = rule.on_disk(rule.root.joinpath(*parts))
-            for folder in (named_folder, *rule.spellings(named_folder), *(rule.checkouts_named(parts) if search else ())):
+            for folder in (named_folder, *rule.spellings(named_folder), *rule.checkouts_named(parts)):
                 if segments := rule.repo_at(folder):
                     repo = Repo(segments[0], segments[1:])
                     if folder == named_folder:
@@ -378,19 +369,22 @@ class Cloner:
 
         return self.place_for(repo, [checkout])
 
-    def spelled(self, parts: list[str]) -> list[Repo]:
-        """The repos of path `parts` that a rule's pattern matches, one per host at most (no telling which for `{host}/...`)"""
+    def spelled(self, parts: list[str]) -> tuple[list[Repo], bool]:
+        """The repos spelled by a short name, and whether an explicit owner rule settled which hosts to use."""
         hosts = dict.fromkeys(rule.segments[0] for rule in self.config.rules if "{" not in rule.segments[0])
-        return [Repo(host, parts) for host in hosts if self.config.matching([host, *parts], whole=True)]
+        named: list[Repo] = []
+        general: list[Repo] = []
+        for host in hosts:
+            if rules := self.config.matching([host, *parts]):
+                matches = named if any(rule.names_owner for rule in rules) else general
+                matches.append(Repo(host, parts))
 
-    def owner_named(self, repo: Repo) -> bool:
-        """Whether a rule is for the repos of that very owner, on that host"""
-        return any(rule.names_owner for rule in self.config.matching([repo.host, *repo.path.split("/")], whole=True))
+        return named or general, bool(named)
 
     def folder_of(self, repo: Repo) -> Path | None:
         """Where the rules place `repo`, if they can tell (the command of its placeholder consulted, if it has one)"""
         try:
-            return self.config.place([repo.host, *repo.path.split("/")], whole=True).folder
+            return self.config.place([repo.host, *repo.path.split("/")]).folder
 
         except MgitError:
             return None
@@ -457,13 +451,12 @@ class Cloner:
         return next(iter(found), None)
 
     def linked(self, link: Link) -> CloneTarget:
-        """Where the repo of `link` goes. When it's clear where the repo ends, a rule matching only its start won't do"""
-        segments, whole = self.config.repo_segments(link)
-        return self.placed(segments, whole=whole)
+        """Where the repo of `link` goes."""
+        return self.placed(self.config.repo_segments(link))
 
-    def placed(self, segments: list[str], checkouts: Iterable[Path] = (), whole=False) -> CloneTarget:
+    def placed(self, segments: list[str], checkouts: Iterable[Path] = ()) -> CloneTarget:
         """Where the rules place `segments`, see `MgitConfig.place()`. There under several spellings: an error listing them"""
-        placement = self.config.place(segments, whole)
+        placement = self.config.place(segments)
         spellings = placement.rule.spellings(placement.folder)
         if len(spellings) > 1:
             raise ambiguous("folders", placement.repo.path, spellings)
@@ -1028,8 +1021,8 @@ class FolderAudit:
             return entry
 
         renamed = None
-        matching = self.config.matching(segments, whole=True)
-        if not matching and not self.config.matching(segments, whole=True, rules=self.config.unused_rules):
+        matching = self.config.matching(segments)
+        if not matching and not self.config.matching(segments, rules=self.config.unused_rules):
             self._step(path, "checking for a rename")
             answers, same = self._renamed(path, segments, url)
             if len(same) != 1:
@@ -1043,12 +1036,12 @@ class FolderAudit:
 
             renamed = same[0]
             segments = [renamed.host, *renamed.path.split("/")]
-            matching = self.config.matching(segments, whole=True)
+            matching = self.config.matching(segments)
 
         command = matching[0].command if matching else None
         self._step(path, f"looking up its {command.name}" if command else "placing it")
         try:
-            placement = self.config.place(segments, whole=True)
+            placement = self.config.place(segments)
 
         except MgitError as e:
             if isinstance(e, UnnamedFolderError):

@@ -217,7 +217,9 @@ def test_branch_activity(cli, git, monkeypatch):  # noqa: ARG001
     assert topic
     assert topic.activity
     assert topic.activity.subject == "Topic\twork"
-    assert (topic.activity.ahead, topic.activity.unmerged, topic.activity.base_behind) == (0, 1, 0)
+    assert topic.activity.ahead == 0
+    distances = (topic.activity.unmerged, topic.activity.base_behind)
+    assert distances == ((1, 0) if git.has_distances else (None, None))
 
     # Older git, without `%(ahead-behind:)`: no distance from the base, the rest still shows
     real = Refs._activity_run
@@ -285,6 +287,12 @@ def test_cleanup(cli, git, caplog):  # noqa: ARG001
     assert refs.cleanup
     assert refs.cleanup.base == refs.remote_ref("main")
     assert len(git_calls(caplog)) == 1  # Verdicts are computed only when asked for
+
+    if not git.has_merge_tree:
+        state = cleanup_state(refs)
+        assert state["merged"] == "merged +origin/merged"
+        assert state["squashed"] == state["gone"] == state["ahead"] == "keep"
+        return
 
     assert cleanup_state(refs) == {
         "ahead": "keep",  # Local is squashed, but the remote got more commits since
@@ -359,7 +367,8 @@ def test_cleanup_without_remote(cli, git):  # noqa: ARG001
 
     repo.run_git("merge", "--squash", "topic")
     repo.commit("Squash topic")
-    assert cleanup_state(Refs(Git(repo.cwd))) == {"fresh": "merged", "main": "keep", "topic": "squashed"}
+    topic = "squashed" if git.has_merge_tree else "keep"
+    assert cleanup_state(Refs(Git(repo.cwd))) == {"fresh": "merged", "main": "keep", "topic": topic}
 
     # Without a base, nothing is cleanable
     empty = git.init("empty", include_readme=False)

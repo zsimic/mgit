@@ -42,20 +42,19 @@ origin via `origin_repo()`. A taken destination without a matching origin blocks
 
 ### Where the repo ends
 
-An `origin` or a short name gives the **whole** repo path, so pass `whole=True` to `place()`: a
-rule matching only its start would name another repo. `fix-origin` once proposed `group/sub` for a
-GitLab checkout of `group/sub/repo`. For a link, `MgitConfig.repo_segments()` tells, from:
+`CloneRule.values()` always matches the **whole** repo path. An `origin` or an exact name gives
+it directly. Never shorten the path to fit a rule. `fix-origin` once proposed `group/sub` for a
+GitLab checkout of `group/sub/repo`.
 
-- **The link itself** (`Link.is_whole`): with a `.git`, over SSH, or going past the repo with `/-/`. Not
-  a `.git` after `/tree/`, `/blob/`...: that's a folder in the repo (libgit2 has
-  `tests/resources/testrepo.git`).
-- **Its host**, once [unaliased](./config.md#hosts) (`RepoPaths`). On github.com, a repo is always
-  `owner/name`. On gitlab.com, it's the whole path: a page has a `/-/`. Old links don't, so stop at
-  `/tree/`, `/blob/`..., names that [no project can have](https://docs.gitlab.com/user/reserved_names/).
-  Others, like `/issues/3`, can be a repo's path: no rule matches them, rather than a guess.
+For a link, `MgitConfig.repo_segments()` first resolves [aliases](./config.md#hosts).
 
-On other hosts nothing tells, and `place()` matches a **prefix**: such a link
-[can name another repo](./todo.md#know-where-a-repo-ends-on-other-hosts).
+- `Link.is_whole` recognizes SSH, clone URLs ending in `.git` and GitLab's `/-/` separator.
+  A `.git` under `/tree/` or `/blob/` can belong to a folder inside the repo.
+- `Host.paths` knows the public hosts and the ones in `[forges]`. GitHub uses `owner/name`.
+  GitLab keeps the whole path up to `/-/`. For older GitLab links, stop only at markers like
+  `/tree/` and `/blob/` that [no project can have](https://docs.gitlab.com/user/reserved_names/).
+- Else use the whole path. If a shorter rule also fits the start of the link, refuse it even if a
+  deeper rule matches. It could be a page on the shorter repo. Ask for a clone URL or `[forges]`.
 
 ## Case
 
@@ -68,41 +67,29 @@ existing checkout is shown as its `origin` spells it, and any case there is cano
 looked misplaced, "safe to re-clone". A case-sensitive disk can have both `psf/black` and `PSF/black`:
 `Cloner.placed()` stops and lists them, and `audit-clones` reports a duplicate.
 
-Nothing is lowercased: some hosts (sr.ht, git.kernel.org) only answer to the exact case. Two repos there
-that differ only by case are taken for one.
+Keep the case of repo paths: some hosts (sr.ht, git.kernel.org) only answer to the exact case. Two repos
+there that differ only by case are taken for one.
 
 ## Names
 
-`Cloner` has two ways to read one, and the help of a command says which it uses:
-
-- **`REPO`: `find()`, by the rules only.** What else is cloned never changes the answer: `black` isn't
-  `~/src/psf/black` because that's the only one here, and another repo on another machine.
-- **`REPO|WORD`: `search()`**, then `find()` when nothing matches. For `info`, and `find-or-clone`,
-  which says where to `cd`. So `clone black` and `find-or-clone black` can be two repos.
-
-A base name can have a dot (`my.site`). With a `/` after it, it's a host.
+`Cloner.clone_target()` takes a link or an exact repo name. `CloneCommand` rejects local paths,
+even with `--pull`. A name must resolve to one repo and one placement, just as a link does.
+`info` and `find-or-clone` use `search()` and can also read folders and partial names.
 
 ### By the rules
 
-**A base name** can be any of the repos of rules that need only that name (`CloneRule.repo_named()`).
-`BaseName.is_worth_asking` keeps typos and pastes gone wrong from being asked for.
+`by_repo_name()` reads the repo side of a rule only.
 
-**`owner/name` is what the rules say**, disk only helps. It can be a repo's path, that a rule's pattern
-matches (`Cloner.spelled()`), or a folder under a rule's root: only the latter works for layouts such
-as `{group}/{name}` for `acme/{group}-{name}`.
+- A base name needs a literal host and owner path (`CloneRule.repo_named()`). For `me/lib-{name}`,
+  type `lib-foo`, even if the folder is called `foo`. `BaseName.is_worth_asking` keeps likely
+  typos and pastes from being sent to hosts. A name can have a dot (`my.site`). With a `/`
+  after it, it's a host.
+- `owner/name` names that exact path (`Cloner.spelled()`). Rules naming that owner take
+  precedence over rules for any owner.
 
-- A rule for that very owner (`CloneRule.names_owner`) settles it: with `github.com/zsimic/{name}`,
-  `zsimic/foo` is that repo, never one on another host. Rules for any owner don't tell hosts apart, all
-  are candidates.
-- A folder of checkouts never hides a repo the rules know.
-
-Either way, that can leave several candidates:
-
-- A checkout of one, where the rules place it or in the folder named, settles it with no network. One of
-  another repo doesn't count.
-- **Else, exactly one must be there** (`only_one_there()`), and all must answer clearly. The first one
-  in the config doesn't win: nobody would know that there was another. Those that the rules place in
-  another folder than the one named are asked only if none of the others is there.
+A single matching checkout in its configured folder settles the choice without a remote check.
+Multiple checkouts are an error. Otherwise `only_one_there()` requires exactly one positive answer
+and no unreachable host. Rule order never breaks a tie.
 
 Asking is `git ls-remote <url> HEAD`. `RE_NO_REPO` has the clear ways to say no, anything else counts as
 unreachable, and is an error: that host could have the repo. Over https, forges ask for credentials
@@ -113,6 +100,10 @@ candidates are an error.
 repo that isn't there is an error saying where it would be.
 
 ### Search
+
+Only search reads a layout backwards. `web/kit` can mean `acme/web-kit` under a rule mapping
+`acme/{group}-{name}` to `~/src/{group}/{name}`. Candidates placed at the named folder are asked
+first, others only if none of those is there.
 
 `loose_match()` looks among the folder names of checkouts, and of the folders above them, and the repo's
 name when it has its own rule (`~/dots` for `me/dotfiles`). An exact name beats a partial one, then a

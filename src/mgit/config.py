@@ -115,60 +115,62 @@ class Repo:
 
 
 class RepoPaths:
-    """Which paths are a repo's on a host, and where it ends in the path of a web page. By default mgit can't tell, only a clone
-    rule does, by matching the start of it: see docs/clone.md#where-the-repo-ends
-    """
+    """How much of a web link names the repo. An unknown host needs an exact rule for the entire path."""
 
-    def problem(self, _levels: int, /) -> str | None:
-        """Why no repo has a path of that many levels, if that's so"""
+    def problem(self, _host: str, _levels: int, /) -> str | None:
+        """Why no repo on this host has that many levels."""
         return None
 
-    def levels_in(self, _path: list[str], /) -> int | None:
-        """How many levels of `path`, a page's, are the repo's"""
-        return None
+    def levels_in(self, path: list[str], /) -> int:
+        return len(path)
 
 
 class GitHubPaths(RepoPaths):
     """Always `owner/name`, its pages come after"""
 
-    def problem(self, levels: int, /) -> str | None:
-        return None if levels == 2 else "a repo on github.com is `owner/name`"
+    def problem(self, host: str, levels: int, /) -> str | None:
+        return None if levels == 2 else f"a repo on {host} is `owner/name`"
 
-    def levels_in(self, _path: list[str], /) -> int | None:
+    def levels_in(self, _path: list[str], /) -> int:
         return 2
 
 
 class GitLabPaths(RepoPaths):
     """A project can be in groups of groups, its pages come after a `/-/`. They didn't in old links: those to files are told by
-    names that no project can have. Others aren't (`/issues/3`), and are taken for a repo that no rule matches.
+    names that no project can have. Other suffixes (`/issues/3`) can be repo paths, so keep them.
     """
 
-    def problem(self, levels: int, /) -> str | None:
-        return None if levels >= 2 else "a repo on gitlab.com is `group/name`, or deeper"
+    def problem(self, host: str, levels: int, /) -> str | None:
+        return None if levels >= 2 else f"a repo on {host} is `group/name`, or deeper"
 
-    def levels_in(self, path: list[str], /) -> int | None:
+    def levels_in(self, path: list[str], /) -> int:
         return next((i for i, name in enumerate(path) if i >= 2 and name in Link.file_views), len(path))
 
 
 class Host:
     """A host repos are cloned from, the other names it goes by (a web UI host, a code search prefix), and the URLs a
-    checkout's `origin` should use: its lines in `[aliases]`, `[fetch]` and `[push]`, see docs/config.md#hosts
+    checkout's `origin` should use: its lines in `[aliases]`, `[forges]`, `[fetch]` and `[push]`, see docs/config.md#hosts
     """
 
-    known_paths: ClassVar[dict[str, RepoPaths]] = {"github.com": GitHubPaths(), "gitlab.com": GitLabPaths()}
+    forges: ClassVar[dict[str, RepoPaths]] = {"github": GitHubPaths(), "gitlab": GitLabPaths()}
+    public: ClassVar = {"github.com": "github", "gitlab.com": "gitlab"}
 
     default_fetch = "https://{host}/{path}.git"
 
     def __init__(self, name: str):
         self.name = name
         self.aliases: list[list[str]] = []  # Each as segments, `search.example.com/r/git.example.com` -> 3 segments
-        self.paths = self.known_paths.get(name.lower()) or RepoPaths()
+        self.forge: str | None = self.public.get(name.lower())
         self.fetch = self.default_fetch
         self.push: str | None = None  # `None`: push isn't checked, git pushes where it does (`pushInsteadOf`, `pushurl`, the fetch URL)
 
+    @property
+    def paths(self) -> RepoPaths:
+        return self.forges[self.forge] if self.forge else RepoPaths()
+
     @classmethod
     def from_config(cls, config: ConfigFiles) -> dict[str, Host]:
-        """The hosts that `[aliases]`, `[fetch]` and `[push]` name"""
+        """The hosts that `[aliases]`, `[forges]`, `[fetch]` and `[push]` name"""
         aliases = {tuple(cls.segments(line, line.left.lower())): line for line in config.lines("aliases")}
         hosts: dict[str, Host] = {}
 
@@ -184,6 +186,17 @@ class Host:
 
         for alias, line in aliases.items():
             named(line, line.right).aliases.append(list(alias))
+
+        for line in config.lines("forges"):
+            host = named(line, line.left)
+            forge = line.right.lower()
+            if forge not in cls.forges:
+                raise line.problem("expected `github` or `gitlab`")
+
+            if host.forge and host.forge != forge:
+                raise line.problem(f"{host.name} already uses {host.forge}")
+
+            host.forge = forge
 
         for line in config.lines("fetch"):
             named(line, line.left).fetch = cls.template(line)
@@ -541,12 +554,14 @@ class CloneRule:
         """The repo this rule gives for a base name, if that's all it needs (`github.com/zsimic/{name}`), or if it's the name of
         the one repo it's for
         """
-        placeholders = RE_PLACEHOLDER.findall(self.pattern)
-        if len(placeholders) > 1 or RE_PLACEHOLDER.search(self.segments[0]):
+        host, *owners, pattern = self.segments
+        if any(RE_PLACEHOLDER.search(part) for part in (host, *owners)):
             return None
 
-        host, *path = RE_PLACEHOLDER.sub(lambda _: name, self.pattern).strip("/").split("/")
-        return Repo(host, path) if placeholders or path[-1].casefold() == name.casefold() else None
+        if self.segment_regex(pattern, greedy=False, value=None).fullmatch(name):
+            return Repo(host, [*owners, name])
+
+        return None
 
     def checkouts_named(self, parts: list[str]) -> list[Path]:
         """The checkouts already in this rule's folders ending with `parts`, the levels above them found by looking:
@@ -586,12 +601,12 @@ class CloneRule:
         return re.compile("".join(parts))
 
     def values(self, segments: list[str], greedy=False, value: str | None = None) -> dict[str, str] | None:
-        """Placeholder values when this rule matches the start of `segments`, `None` otherwise"""
-        if len(segments) < len(self.segments):
+        """Placeholder values when this rule matches all of `segments`, `None` otherwise"""
+        if len(segments) != len(self.segments):
             return None
 
         values: dict[str, str] = {}
-        for pattern, segment in zip(self.segments, segments, strict=False):
+        for pattern, segment in zip(self.segments, segments, strict=True):
             m = self.segment_regex(pattern, greedy, value).fullmatch(segment)
             if not m or len(segment) > NAME_MAX:  # Neither an owner nor a repo: no folder can have that name
                 return None
@@ -604,7 +619,7 @@ class CloneRule:
         """Where the repo `segments` point to goes: raises `MgitError` when a placeholder isn't clear (`NoKnownValue` when its
         command has no fitting value)
         """
-        repo = Repo(segments[0], segments[1 : len(self.segments)])
+        repo = Repo(segments[0], segments[1:])
         value = self.command.lookup(repo, self.command.folder_in(self.folder_parts)) if self.command else None
         known = value if self.bound else None
         values = self.values(segments, value=known)
@@ -665,13 +680,14 @@ class ConfigFile:
         "clone": "github.com/{owner}/{name} = ~/src/{owner}/{name}",
         "folders": "work = ~/dev",
         "aliases": "github.example.com = git.example.com",
+        "forges": "git.example.com = gitlab",
         "fetch": "github.com = git@github.com:{path}.git",
         "push": "github.com = git@github.com:{path}.git",
         "commands": "group = ~/bin/repo-group {url}",
         "bots": "release-*",
     }
     re_comment = re.compile(r"(^|\s)#.*|^\s*;.*")  # `;` only for a whole line: it can be part of a command
-    host_sections = ("aliases", "fetch", "push")  # A host on the left: its case doesn't matter
+    host_sections = ("aliases", "forges", "fetch", "push")  # A host on the left: its case doesn't matter
 
     def __init__(self, path: Path, text: str):
         self.path = path
@@ -864,7 +880,7 @@ class MgitConfig:
             if (segments := self.unaliased(rule.segments)) != rule.segments:  # Links lose their alias first: it would match none
                 raise line.problem(f"starts with an alias, of {segments[0]}: use that one")
 
-            if problem := self.host(segments[0]).paths.problem(len(segments) - 1):
+            if problem := self.host(segments[0]).paths.problem(segments[0], len(segments) - 1):
                 raise line.problem(problem)
 
             self.rules.append(rule)
@@ -879,8 +895,8 @@ class MgitConfig:
         """
         config = cls.load_if_any()
         if not config.rules and config.path not in config.files:
-            segments, whole = config.repo_segments(link) if link else (["github.com"], False)
-            if not config.matching(segments, whole, config.unused_rules):  # Else `place()` says what that rule needs
+            segments = config.repo_segments(link) if link else ["github.com"]
+            if not config.matching(segments, config.unused_rules):  # Else `place()` says what that rule needs
                 raise NoConfigError(config.path, starter_config(segments[0]), config.former)
 
         return config
@@ -901,38 +917,32 @@ class MgitConfig:
 
         return segments if best is None else [best[1], *segments[best[0] :]]
 
-    def repo_segments(self, link: Link) -> tuple[list[str], bool]:
-        """What to `place()` for `link`: its host, not an alias, and its path, and whether that's all of the repo's (`whole`): the
-        link itself or its host can tell where the repo ends. An error when no repo of that host can have that path.
-        """
-        host, *path = self.unaliased(link.segments)
-        paths = self.host(host).paths
-        whole = link.is_whole
-        if not whole and (levels := paths.levels_in(path)) is not None:
-            path = path[:levels]
-            whole = True
+    def repo_segments(self, link: Link) -> list[str]:
+        """Resolve aliases and page links before matching rules. Never shorten a repo to make a rule fit."""
+        name, *path = self.unaliased(link.segments)
+        host = self.host(name)
+        if not link.is_whole:
+            path = path[: host.paths.levels_in(path)]
+            if not host.forge:
+                for rule in self.rules:
+                    depth = len(rule.segments) - 1
+                    if depth < len(path) and rule.values([name, *path[:depth]]) is not None:
+                        raise link.invalid(f"unclear where the repo ends on {name}, use a clone URL or set [forges]")
 
-        if whole and (problem := paths.problem(len(path))):
+        if problem := host.paths.problem(name, len(path)):
             raise link.invalid(problem)
 
-        return [host, *path], whole
+        return [name, *path]
 
-    def matching(self, segments: list[str], whole=False, rules: list[CloneRule] | None = None) -> list[CloneRule]:
-        """Rules (`rules`: among those) matching `segments`, the most specific first. `whole`: they're a repo's and nothing more
-        (an `origin`), a rule matching only their start would take it for another repo (`group/sub` for `group/sub/repo`, on a
-        GitLab).
-        """
-        fitting = (rule for rule in (self.rules if rules is None else rules) if not whole or len(rule.segments) == len(segments))
-        return sorted((rule for rule in fitting if rule.values(segments) is not None), key=lambda r: -r.specificity)
+    def matching(self, segments: list[str], rules: list[CloneRule] | None = None) -> list[CloneRule]:
+        """Rules matching this repo, most specific first."""
+        choices = self.rules if rules is None else rules
+        return sorted((rule for rule in choices if rule.values(segments) is not None), key=lambda r: -r.specificity)
 
-    def place(self, segments: list[str], whole=False) -> Placement:
-        """Where the most specific rule matching `segments` places them: a link's, which can go on past the repo, unless `whole`
-
-        When the command of its placeholder has no fitting value, the next rule that fits takes over, if it's for the same repo:
-        one of another depth isn't (`gitlab.com/{group}/{name}`, for `group/sub/repo`). When the command failed, none does.
-        """
+    def place(self, segments: list[str]) -> Placement:
+        """Try the next matching rule only if the placeholder command ran but had no fitting value."""
         unknown: NoKnownValue | None = None
-        matching = self.matching(segments, whole)
+        matching = self.matching(segments)
         while matching:
             rule = matching.pop(0)
             if matching and matching[0].specificity == rule.specificity:
@@ -948,13 +958,12 @@ class MgitConfig:
                     raise
 
                 unknown = unknown or e
-                matching = [other for other in matching if len(other.segments) == len(rule.segments)]
 
         if unknown:
             raise unknown
 
-        if unused := self.matching(segments, whole, self.unused_rules):
-            repo = "/".join(segments[: len(unused[0].segments)])
+        if unused := self.matching(segments, self.unused_rules):
+            repo = "/".join(segments)
             raise UnnamedFolderError(clipped(repo, 80), unused[0], self.path)
 
         raise CulpritError(f"No rule in {short_path(self.path)} matches ", clipped("/".join(segments), 80))

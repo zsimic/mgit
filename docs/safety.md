@@ -11,6 +11,13 @@ worktree and local lead before pulling. Ask Git explicitly for untracked files, 
 and ahead/behind counts even if the user hides them in ordinary status. An operation explains
 pending changes, so report it first. A [rewrite](./model.md#divergence) can explain a lead.
 
+**Untracked files are allowed by design.** A personal `TODO.md` shouldn't prevent an unrelated
+fast-forward or branch cleanup. Use `Worktree.has_tracked_changes` for `pull`, `clone --pull` and
+`groom`. Reserve `is_clean` for reporting, where untracked files count. Let Git decide whether a
+switch or pull would overwrite an untracked file. Keep its error and the user's file. Don't try to
+predict collisions from the last fetch. Ignored files follow Git's usual rules.
+See `test_pull_with_untracked_files` and `test_groom_stops_before_deletion_on_untracked_collision`.
+
 A refusal here skips the pull entirely. A later `git pull --ff-only` failure on divergence
 leaves the local branch in place, though the fetch can already have updated remote-tracking refs.
 
@@ -18,6 +25,9 @@ leaves the local branch in place, though the fetch can already have updated remo
 
 **All** of a branch's work must be found on the base. If only part of it landed, the branch stays
 (`test_groom_keeps_partially_landed_branch`). When in doubt, keep it.
+
+One `groom` cleans up both the local branch and its eligible upstream on `origin` automatically.
+The checks below and the lease make that convenient default possible. Remote-only branches stay.
 
 After a successful `git fetch --all --prune`, `Branch.cleanup` checks local branches against
 [the base](./model.md). Protect the default branch and names pointed to by known remote HEADs.
@@ -36,7 +46,7 @@ After a successful `git fetch --all --prune`, `Branch.cleanup` checks local bran
 
 ## Ordering matters
 
-- If the current branch qualifies but has pending changes or an operation in progress, keep it, report a
+- If the current branch qualifies but has tracked changes or an operation in progress, keep it, report a
   problem and continue with other candidates. A detached HEAD or unrelated branch needn't move.
 - Same for a branch in use: checked out in another worktree, or being rebased or bisected in any of
   them (HEAD is detached then, and `git worktree list` doesn't name the branch). Git would refuse the
@@ -56,6 +66,7 @@ After a successful `git fetch --all --prune`, `Branch.cleanup` checks local bran
 
 - It fetches, as the real run does, however fresh the last fetch is. Otherwise, the real run could
   delete other branches than those shown. Nothing else changes: no branch, no file, nothing on `origin`.
-- It foretells what would stop the real run: pending changes, a default branch that can't be pulled, a
-  branch in use. Each is a problem there too, with the same exit code.
-- It can't foretell what only Git or the remote decides: a protected branch, or a push in between.
+- It shows what would stop the real run, including tracked changes, a default branch that can't be
+  pulled, a branch in use. Each is a problem there too, with the same exit code.
+- It can't foretell what only Git or the remote decides: an untracked file in the way,
+  a protected branch or a push in between.

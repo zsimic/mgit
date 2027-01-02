@@ -602,7 +602,7 @@ class Refs:
         base = self.base
         distance = f"%(ahead-behind:{base.refname})" if base else ""  # git 2.41+
         run = self._activity_run(distance)
-        if not run.ok and distance:  # Older git: no distance from the base
+        if not run.ok and distance:  # Drop this retry when Git 2.41 is the minimum, along with the check-attr fallback
             run = self._activity_run("")
 
         result = {}
@@ -741,7 +741,7 @@ class Worktree:
 
     def _read(self):
         # `-z`: paths come as they are (no quoting), each entry ends with NUL, a rename's origin is an entry of its own
-        # A user's status preferences mustn't hide local work from pull or groom.
+        # Keep untracked files visible in status and audits, even though they don't block pull or groom.
         args = ("status", "--porcelain=v2", "--branch", "--ahead-behind", "--untracked-files=normal", "--ignore-submodules=none", "-z")
         entries = iter(self.git.run(*args).checked().stdout.split("\0"))
         for entry in entries:
@@ -774,6 +774,11 @@ class Worktree:
     def is_clean(self) -> bool:
         """No pending change of any kind, untracked files included"""
         return not self.changes
+
+    @property
+    def has_tracked_changes(self) -> bool:
+        """Pull and groom leave untracked files to Git, which refuses a switch or update that would overwrite one."""
+        return any(change.kind is not Change.UNTRACKED for change in self.changes)
 
     @property
     def counts(self) -> dict[Change, int]:
@@ -973,7 +978,7 @@ class LocalWork:
 
     @cached_property
     def other_worktrees(self) -> list[str]:
-        worktrees = self.git.run("worktree", "list", "--porcelain", "-z").checked().records
+        worktrees = self.git.worktree_records()
         return [line.partition(" ")[2] for line in worktrees if line.startswith("worktree ")][1:]
 
     def __repr__(self):
@@ -1089,7 +1094,7 @@ class Snapshot:
         """
         result = {}
         folder = self.checkout.path
-        for line in self.checkout.git.run("worktree", "list", "--porcelain", "-z").checked().records:
+        for line in self.checkout.git.worktree_records():
             key, _, value = line.partition(" ")
             if key == "worktree":
                 folder = Path(value)
@@ -1105,7 +1110,7 @@ class Snapshot:
 
     @property
     def pull_blocker(self) -> str | None:
-        """Why pulling could affect something local (docs/safety.md), None when it can't"""
+        """Why mgit won't attempt a pull (docs/safety.md). Git checks for untracked file collisions."""
         refs = self.refs
         current = refs.current
         if refs.head.is_detached:
@@ -1120,7 +1125,7 @@ class Snapshot:
         if self.operation:  # Says more than "pending changes", which usually come with it
             return f"{self.operation} in progress"
 
-        if not self.worktree.is_clean:
+        if self.worktree.has_tracked_changes:
             return "pending changes"
 
         return current.lead_blocker(self.worktree.ahead, self.worktree.behind)
@@ -1518,7 +1523,7 @@ class GroomPlan(ABC):
             if snapshot.operation:
                 return f"{snapshot.operation} in progress"
 
-            return None if snapshot.worktree.is_clean else "pending changes"
+            return "pending changes" if snapshot.worktree.has_tracked_changes else None
 
         folder = snapshot.used_branches.get(branch)
         return f"used by worktree at {short_path(folder)}" if folder else None
@@ -1607,7 +1612,7 @@ class GroomPreview(GroomPlan):
         branch = self.checkout.snapshot.refs.branch(default)  # None: git creates it from the remote's, up to date
         if branch and branch.activity:
             behind = branch.activity.behind
-            # Nothing else can be in the way: the worktree is clean, or the current branch would stay
+            # Only Git can tell whether an untracked file will collide during the actual switch or pull.
             blocker = branch.upstream_blocker or branch.lead_blocker(branch.activity.ahead, behind)
             if blocker:
                 report.problem(f"can't pull {default}", blocker)
