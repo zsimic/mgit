@@ -929,7 +929,8 @@ class MgitConfig:
                 for rule in self.rules:
                     depth = len(rule.segments) - 1
                     if depth < len(path) and rule.values([name, *path[:depth]]) is not None:
-                        raise link.invalid(f"unclear where the repo ends on {name}, use a clone URL or set [forges]")
+                        fix = f"add `{name} = github` (or `gitlab`) under [forges]"
+                        raise link.invalid(f"unclear where the repo ends on {name}: use a clone URL, or {fix}")
 
         if problem := host.paths.problem(name, len(path)):
             raise link.invalid(problem)

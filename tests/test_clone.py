@@ -259,7 +259,7 @@ def test_forges(cli, config, monkeypatch):
         config.write_text(rules + extra)
         cli.run("clone", "-n", link)
         assert cli.failed
-        assert "use a clone URL or set [forges]" in cli.logged.stderr
+        assert "use a clone URL, or add `lab.example.com = github` (or `gitlab`) under [forges]" in cli.logged.stderr
         assert not cli.logged.stdout
 
     run_list(cli, monkeypatch, "-n", links=[link, link + ".git"])
