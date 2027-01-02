@@ -858,6 +858,7 @@ class AuditEntry:
         self.repair: OriginRepair | None = None  # When its `origin` isn't canonical
         self.failure: NoKnownValue | None = None  # Not placeable since the command of a placeholder failed
         self.local_work: list[str] | None = None  # Misplaced, or no rule: what only this checkout has (empty: nothing)
+        self.unreadable: str | None = None  # Why git couldn't tell its local work, `local_work` stays `None` then
         self.repo: Repo | None = None  # The repo its `origin` names (once resolved, renamed), when it could be read
         self.url: str | None = None  # Not placed: its repo's canonical clone URL, else its `origin` as is
         self.answers: bool | None = None  # No rule matching its `origin`: whether that URL still answers, when checked
@@ -868,6 +869,17 @@ class AuditEntry:
     @property
     def noncanonical(self) -> bool:
         return self.repair is not None
+
+    def look_for_local_work(self):
+        """A checkout that git can't read stops only its own entry"""
+        try:
+            self.local_work = LocalWork.lost(self.path)
+
+        except GitPrompted:
+            raise
+
+        except MgitError as e:
+            self.unreadable = e.message.splitlines()[0]
 
 
 class FolderAudit:
@@ -974,7 +986,8 @@ class FolderAudit:
             for entry in same:
                 if entry is not kept:
                     entry.verdict, entry.detail = Verdict.DUPLICATE, f"of {kept.path.relative_to(self.folder)}"
-                    entry.local_work = LocalWork.lost(entry.path) if entry.local_work is None else entry.local_work
+                    if entry.local_work is None and not entry.unreadable:
+                        entry.look_for_local_work()
 
         histories: dict[str, list[AuditEntry]] = {}
         for entry in clones:
@@ -1028,7 +1041,7 @@ class FolderAudit:
             if len(same) != 1:
                 self._step(path, "looking for local work")
                 entry = AuditEntry(path, Verdict.NO_RULE, f"{'/'.join(segments)}{rename_note(answers, same)}", checkout=True)
-                entry.local_work = LocalWork.lost(path)
+                entry.look_for_local_work()
                 entry.repo = Repo(segments[0], segments[1:])
                 entry.url = self.config.host(entry.repo.host).fetch_url(entry.repo)
                 entry.answers, entry.lookalikes = answers, same
@@ -1065,7 +1078,7 @@ class FolderAudit:
         if folder != path:
             self._step(path, "looking for local work")
             entry = AuditEntry(path, Verdict.MISPLACED, f"-> {short_path(folder)}{why}", checkout=True)
-            entry.local_work = LocalWork.lost(path)
+            entry.look_for_local_work()
 
         else:
             entry = AuditEntry(path, Verdict.NOT_CANONICAL if repair else Verdict.OK, why.strip() if renamed else None, checkout=True)

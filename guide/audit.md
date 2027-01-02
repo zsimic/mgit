@@ -32,7 +32,8 @@ possible forks or copies and doesn't affect the exit code.
 
 Before removing a clone, check for local work. `--list` can flag changes, stashes, unpushed
 commits and other worktrees. `no local work found` relies on your last fetch for remote
-branches. Check ignored files such as `.env` and local-only tags yourself.
+branches. `can't tell its local work` means Git couldn't read that clone: look into it before
+removing anything. Check ignored files such as `.env` and local-only tags yourself.
 
 ## Fix origins
 

@@ -36,8 +36,10 @@ paths. One tree must account for the **whole** branch at once.
 
 ## Patch-ids without `git cherry`
 
-On conflicts `_landed()` skips base merges and stops if the topic has a merge of its own.
-A resolution can contain work missing from both parents. For ordinary commits, equivalent patches
+On conflicts `_landed()` skips base merges. A merge in the topic, such as GitHub's "Update branch",
+counts only for the files it left unlike all its parents (`git log -c`). Usually there are none.
+Otherwise it can contain work of its own, and has no patch-id: only the whole branch can match then, as
+a squash. See `test_groom_keeps_merge_resolution`. For ordinary commits, equivalent patches
 touch the same files. Filter by paths where possible, using literal pathspecs and `--full-diff`
 to retain changes outside them. Only read a potential squash diff if some candidate touches
 a subset of the topic's paths. Its raw headers give the exact set.

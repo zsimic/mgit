@@ -16,11 +16,12 @@ of `MgitConfig.roots()`.
   it prefers a correctly placed copy, otherwise the first by path. Among remaining clones,
   a shared root commit (smallest oid if several) is a hint only. `--list` includes these even
   when the verdict is OK. Only non-OK verdicts affect audit's exit status.
-- `LocalWork.lost()` checks changes, stashes, commits absent from remote-tracking refs and
-  additional worktrees for misplaced, duplicate and some unmatched clones. Its "no local work found"
-  message excludes ignored files and local-only tags. Stale refs can mislead. Moving a clone
-  can break absolute paths in virtual environments, worktrees and IDE settings, so mgit
-  neither moves nor removes it.
+- `LocalWork.lost()` checks changes (those ignored in submodules too), stashes, commits absent from
+  remote-tracking refs and additional worktrees for misplaced, duplicate and some unmatched clones.
+  Its "no local work found" message excludes ignored files and local-only tags. Stale refs can
+  mislead. When Git can't read a checkout, its entry says so and the audit goes on: never take a
+  failed read for no work. Moving a clone can break absolute paths in virtual environments,
+  worktrees and IDE settings, so mgit neither moves nor removes it.
 
 ## Renamed repos
 

@@ -634,9 +634,11 @@ class CloneRule:
         if self.command and value:
             values[self.command.name] = value
 
-        # Splitting a repo name like `..-kit` can produce a parent directory even when the link has none.
+        # Splitting a repo name like `..-kit` can produce a parent directory even when the link has none. One that the rule
+        # spells out is fine.
         destination = RE_PLACEHOLDER.sub(lambda m: values[m.group(1)], self.folder)
-        if any(part.lower() in (".", "..", ".git") for part in destination.split("/")):
+        levels = zip(self.folder.split("/"), destination.split("/"), strict=True)  # No value has a `/`
+        if any(part != level and part.lower() in (".", "..", ".git") for level, part in levels):
             raise MgitError(f"{repo}: unsafe checkout folder '{destination}'")
 
         folder = Path(destination).expanduser()

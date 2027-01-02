@@ -70,15 +70,35 @@ def test_groom_deletes_every_groomable_branch(cli, git):
     assert stdout_lines(cli) == ["main (+1)  pulled ↓-"]
 
 
-def test_groom_keeps_shared_upstream(cli, git):
+@pytest.mark.parametrize("other", ["merged", "unmerged", "in use"])
+def test_groom_shared_upstream(cli, git, other):
     work = git.seeded("work")
     make_cleanable_remote_branch(work)
-    work.run_git("branch", "--track", "other", "origin/published")
-    work.write_file("pending", "still using published")
+    work.checkout("--track", "-b", "other", "origin/published")
+    if other == "unmerged":
+        work.commit_file("more", "x", "more work")
+
+    work.checkout("main")
+    if other == "in use":
+        work.run_git("worktree", "add", "../linked", "other")
+
+    preview = dry_run_lines(cli, work)
     cli.run("g work")
-    assert cli.succeeded
-    assert work.has_branch("other")
-    assert work.run_git("ls-remote", "origin", "refs/heads/published")
+    assert cli.succeeded is (other != "in use")
+    if other == "merged":  # Deleted once on the remote, with the last branch tracking it
+        assert preview == ["main (+2†)  would delete other †, published †↥"]
+        assert stdout_lines(cli) == ["main  pulled ↓-; deleted other †, published †↥"]
+
+    elif other == "unmerged":
+        assert preview == ["main (+2)  nothing to groom"]
+
+    else:
+        assert stdout_lines(cli)[0] == "main (+1†)  pulled ↓-; deleted published †"
+        assert "can't groom other: used by worktree" in stdout_lines(cli)[-1]
+
+    assert work.has_branch("other") is (other != "merged")
+    assert work.has_branch("published") is (other == "unmerged")
+    assert bool(work.run_git("ls-remote", "origin", "refs/heads/published")) is (other != "merged")
 
 
 def test_groom_on_default_branch(cli, git):
@@ -219,6 +239,37 @@ def test_groom_deletes_rebased_branch_that_main_changed_since(cli, git):
     cli.run(f"g {work.cwd.name}")
     assert cli.succeeded
     assert not work.has_branch("topic")
+
+
+@pytest.mark.parametrize("how", ["squash", "rebase"])
+def test_groom_deletes_updated_branch_that_main_changed_since(cli, git, how):
+    # GitHub's "Update branch": main was merged into the branch before it landed
+    work = git.init("work")
+    work.commit_file("file", "1\n2\n3\n4\n5", "base")
+    work.checkout("-b", "topic")
+    work.commit_file("file", "one\n2\n3\n4\n5", "topic 1")
+    work.commit_file("extra", "x", "topic 2")
+    work.checkout("main")
+    if how == "squash":
+        work.commit_file("file", "1\n2\n3\n4\nfive", "same file")  # The merge combines both sides
+
+    else:
+        work.commit_file("other", "x", "another file")
+
+    work.checkout("topic")
+    work.run_git("merge", "--no-edit", "main")
+    work.checkout("main")
+    if how == "squash":
+        work.run_git("merge", "--squash", "topic")
+        work.commit("squash topic")
+
+    else:
+        work.run_git("cherry-pick", "-x", "topic~2", "topic~1")
+
+    work.commit_file("file", "revised", "revise")
+    cli.run("g work")
+    assert cli.succeeded
+    assert work.has_branch("topic") is not (git.has_merge_tree and git.has_verbatim)
 
 
 def test_groom_keeps_squashed_branch_that_main_reverted(cli, git):
