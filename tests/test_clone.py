@@ -255,11 +255,16 @@ def test_forges(cli, config, monkeypatch):
     rules = "[clone]\nlab.example.com/{group}/{name} = ~/lab/{group}/{name}\n"
     subgroups = "lab.example.com/{group}/{sub}/{name} = ~/lab/{group}/{sub}/{name}\n"
     link = "https://lab.example.com/acme/sub/tool"
-    for extra in ("", subgroups):
+    top_level = "lab.example.com/{name} = ~/lab/{name}\n"
+    for extra, hint in (  # Only what the rules agree with: no forge has repos without an owner
+        (top_level, ""),
+        ("", ", or add `lab.example.com = github` (or `gitlab`) under [forges]"),
+        (subgroups, ", or add `lab.example.com = gitlab` under [forges]"),
+    ):
         config.write_text(rules + extra)
         cli.run("clone", "-n", link)
         assert cli.failed
-        assert "use a clone URL, or add `lab.example.com = github` (or `gitlab`) under [forges]" in cli.logged.stderr
+        assert cli.logged.stderr == f"Not a repo: '{link}', unclear where the repo ends on lab.example.com: use a clone URL{hint}\n"
         assert not cli.logged.stdout
 
     run_list(cli, monkeypatch, "-n", links=[link, link + ".git"])
@@ -683,13 +688,6 @@ def test_audit_clones(cli, git, monkeypatch):
     assert "projects/old/plato  origin matches no rule, no local work found" in cli.logged.stdout
     assert "web/kit2        origin not canonical git@github.example.com:acme/web-kit2" in stdout
     assert "web/kit-copy    duplicate of web/kit, no local work found, origin not canonical" in stdout
-
-    Path("group.sh").write_text("#!/bin/sh\necho oops >&2; exit 3\n")  # Failing every time (offline, say): not run anymore
-    cli.run("upkeep", "audit-clones", "projects")
-    assert "[commands] group: failed the first 3 times, last: oops: not running it anymore" in cli.logged.stderr
-    assert cli.logged.stderr.count("not running it anymore") == 1
-    assert "  not placeable           5  acme/gone-tool, acme/zz-tool, " in cli.logged.stdout
-    Path("group.sh").write_text(GROUP_SCRIPT)
 
     oldie = git.init("projects/web/oldie")  # Misplaced (it goes to `legacy/web-old`), with work found nowhere else
     oldie.remote("add", "origin", "https://git.example.com/acme/web-old.git")
@@ -1426,6 +1424,40 @@ auth.example.com = {auth_url.removesuffix("/repo.git")}/{{path}}.git
     assert any("terminal prompts disabled" in line for line in lines)
     assert lines[-1] == "6 repos: 3 cloned, 1 already cloned, 2 failed"
     assert [path.name for path in Path("src").iterdir() if path.name in ("pal", "Pal", "you")] == ["pal"]  # `you` is gone, empty
+
+
+def test_command_down(cli, git, monkeypatch, config):
+    """A command that stops working partway (offline, say) isn't run for each of the other repos, and is the one problem told"""
+    script = config.parent / "group.sh"
+    links = [f"https://git.example.com/acme/{name}" for name in ("web-kit", *(f"x{i}" for i in range(40)))]
+    for code, said, most in (  # Times it's run at most: those already running when mgit gives up count too
+        (2, "offline", 9),  # Its way to say not to ask again
+        (3, "failed 8 times in a row, last: offline", 30),
+    ):
+        down = f"*/web-*) echo web;; */x*) echo offline >&2; exit {code};;"
+        script.write_text(GROUP_SCRIPT.replace("*/web-*) echo web;;", down))
+        run_list(cli, monkeypatch, links=links)
+        assert cli.failed
+        assert not cli.logged.stdout
+        assert cli.logged.stderr.splitlines() == [
+            f"WARNING [commands] group: {said}: not running it anymore",
+            "lines 2, 3, 4, 5, 6 + 35 more: [commands] group failed: offline",
+            "1 problem, nothing cloned",
+        ]
+        asked = Path("asked.txt")
+        assert len(asked.read_text().splitlines()) <= most
+        asked.unlink()
+
+    for path in ("web/kit", "misc/x1", "misc/x2"):  # Upkeep does what it can for the others
+        name = path.replace("misc/", "").replace("/", "-")
+        git.init(f"projects/{path}", include_readme=False).remote("add", "origin", f"git@github.example.com:acme/{name}")
+
+    cli.run("upkeep", "fix-origin", "-n", "projects")
+    assert cli.failed
+    assert cli.logged.stdout.splitlines()[-2:] == [
+        "1 to fix; left as is: 2 not placeable (see `mgit upkeep audit-clones --list`)",
+        "    2 as [commands] group failed: offline",
+    ]
 
 
 def test_clone_list_interrupted(cli, git, monkeypatch, config):

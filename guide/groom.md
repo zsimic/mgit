@@ -59,9 +59,10 @@ Step by step:
     other candidates can still go. A branch in use stays too: checked out in another worktree, or in the
     middle of a rebase or a bisect. An operation in progress keeps the current branch.
 3. For each candidate with a live remote upstream, that upstream must also qualify and be on
-    `origin`. If several local branches track it, mgit keeps them all. Otherwise it deletes
-    the upstream first, showing its name when it differs (`topic †↥ origin/other`). If it moved
-    since the fetch, deletion fails and the local branch stays.
+    `origin`. mgit deletes the upstream first, showing its name when it differs
+    (`topic †↥ origin/other`). If it moved since the fetch, deletion fails and the local branch stays.
+4. If several local branches track the same upstream, it goes with the last of them. One with unmerged
+    work keeps them all. If one is only in use, the upstream stays with it and the others go.
 
 A remote deletion can succeed even if Git then refuses the local one. The result then shows `↥` alone.
 

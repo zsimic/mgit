@@ -19,7 +19,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.git import CulpritError, Git, LOG, MgitError, required, short_path
+from mgit.git import CulpritError, Git, is_checkout, LOG, MgitError, required, short_path
 from mgit.repo_arg import clipped, Link
 
 if TYPE_CHECKING:
@@ -34,7 +34,8 @@ BUILTIN_ALIASES = {  # Well-known other names of public hosts, on top of the con
 }
 RE_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 COMMAND_TIMEOUT = 10  # Seconds a command of `[commands]` has to answer for one repo
-GIVE_UP_AFTER = 3  # A command failing that many times first, never working: it's broken
+COMMANDS_AT_ONCE = 8  # Side by side, each for its repo. One batch's worth of failures in a row: it's not run anymore.
+DONT_ASK_AGAIN = 2  # Exit code of a command that can't answer for any repo now. Usage errors often have it too (`argparse`, `click`).
 NAME_MAX = 255  # Characters a folder's name can have, on all usual disks
 RE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # What a command may answer: a plain folder name
 
@@ -52,6 +53,16 @@ def is_too_long(path: Path) -> bool:
 
     except OSError as e:  # The whole path can be too long too, or a name once encoded: the OS knows
         return e.errno == errno.ENAMETOOLONG
+
+
+def entries_in(folder: Path) -> list[Path]:
+    """What's in `folder`, sorted. One that can't be read doesn't hide the checkouts elsewhere: a warning, and nothing in it"""
+    try:
+        return sorted(folder.iterdir())
+
+    except PermissionError as e:
+        LOG.warning("Can't look in %s: %s", short_path(folder), e.strerror)
+        return []
 
 
 def part_regex(part: str) -> re.Pattern[str]:
@@ -265,6 +276,11 @@ class NoKnownValue(MgitError):
         """Why there's none: in the command's own words, if it had any"""
         return self.hint or f"its command {self.why}"
 
+    @property
+    def command_failure(self) -> str:
+        """What's wrong with the command, whatever the repo: for when it failed"""
+        return f"[commands] {self.name} failed: {self.why}"
+
 
 @dataclass(frozen=True)
 class CommandAnswer:
@@ -280,7 +296,7 @@ class PlaceholderCommand:
     """A line of `[commands]`, `group = nfty git group {url}`: run with the link of a repo, it prints what `{group}` is for it
 
     It can take the folder that has the groups too, as `{folder}`. Nothing printed, and exit code 0: there's none. Any other
-    exit code, or something else than a plain folder name: it failed. See docs/config.md#commands.
+    exit code, or something else than a plain folder name: it failed, for good with `DONT_ASK_AGAIN`. See docs/config.md#commands.
     """
 
     def __init__(self, line: ConfigLine):
@@ -298,8 +314,7 @@ class PlaceholderCommand:
         self.needs_folder = any("{folder}" in arg for arg in self.args)
         self._answers: dict[tuple[Repo, Path | None], CommandAnswer] = {}  # This run's: it runs once per repo (and folder)
         self._pending: dict[tuple[Repo, Path | None], threading.Lock] = {}
-        self._failures = 0
-        self._worked = False  # It ran fine at least once
+        self._failures = 0  # In a row
         self._broken: str | None = None  # Why it's not run anymore
         self._lock = threading.Lock()  # `mgit upkeep audit-clones` asks from worker threads
 
@@ -327,8 +342,9 @@ class PlaceholderCommand:
         return answer.value
 
     def _ask(self, repo: Repo, folder: Path) -> CommandAnswer:
-        """Run the command for `repo`. One that can't be run, or fails the first few times, is broken (offline, say): a warning,
-        then it's not run anymore, and fails for every repo it's asked.
+        """Run the command for `repo`. One that can't be run, says not to ask again, or keeps failing, is broken, even if it
+        worked before: a warning, then it's not run anymore, and fails for every other repo. Each could else take
+        `COMMAND_TIMEOUT`.
         """
         args = [arg.replace("{folder}", str(folder)).replace("{url}", f"https://{repo}") for arg in self.args]
         try:
@@ -342,25 +358,25 @@ class PlaceholderCommand:
 
         note = run.stderr.strip().splitlines()[-1].strip() if run.stderr.strip() else ""
         if run.returncode:
-            return self._failed(note or f"exit code {run.returncode}")
+            return self._failed(note or f"exit code {run.returncode}", for_good=run.returncode == DONT_ASK_AGAIN)
 
-        self._worked = True
         value = run.stdout.strip()
         if value and not RE_VALUE.fullmatch(value):
             return self._failed(f"it gave '{clipped(' '.join(value.split()))}', not a plain folder name")
 
+        with self._lock:
+            self._failures = 0
+
         return CommandAnswer(value) if value else CommandAnswer(why="gave nothing", hint=note)
 
     def _failed(self, why: str, for_good=False) -> CommandAnswer:
-        """The answer when it failed: after too many, don't run the command anymore, and warn once"""
+        """The answer when it failed: after too many in a row, don't run the command anymore, and warn once"""
         with self._lock:
             self._failures += 1
-            if not self._worked and not for_good and self._failures >= GIVE_UP_AFTER:
-                why, for_good = f"failed the first {GIVE_UP_AFTER} times, last: {why}", True
-
-            if for_good and not self._broken:
-                self._broken = f"not run, {why}"
-                LOG.warning("[commands] %s: %s: not running it anymore", self.name, why)
+            if not self._broken and (for_good or self._failures >= COMMANDS_AT_ONCE):
+                self._broken = why
+                said = why if for_good else f"failed {self._failures} times in a row, last: {why}"
+                LOG.warning("[commands] %s: %s: not running it anymore", self.name, said)
 
         return CommandAnswer(why=why, failed=True)
 
@@ -575,10 +591,11 @@ class CloneRule:
         folders = [self.root]
         for pattern in levels[:free]:
             regex = part_regex(pattern)
-            folders = [sub for folder in folders if folder.is_dir() for sub in sorted(folder.iterdir()) if regex.fullmatch(sub.name)]
+            names = ((folder, name) for folder in folders for same in self.names_in(folder).values() for name in same)
+            folders = [folder / name for folder, name in names if regex.fullmatch(name)]
 
         found = (path for folder in folders for path in self.spellings(folder.joinpath(*parts)))
-        return [folder for folder in found if (folder / ".git").exists() and self.repo_at(folder)]
+        return [folder for folder in found if is_checkout(folder) and self.repo_at(folder)]
 
     def segment_regex(self, segment: str, greedy: bool, value: str | None) -> re.Pattern[str]:
         """Regex for one pattern segment: `value` is the one its placeholder with a command has (`None`: anything). Case is
@@ -840,8 +857,8 @@ class Layout:
         )
 
     def _walk(self, folder: Path):
-        for path in sorted(folder.iterdir()):
-            if path.is_dir() and (path / ".git").exists():
+        for path in entries_in(folder):
+            if path.is_dir() and is_checkout(path):
                 self.checkouts.append(path)
 
             elif path.is_dir() and self._is_level(path):
@@ -929,13 +946,22 @@ class MgitConfig:
                 for rule in self.rules:
                     depth = len(rule.segments) - 1
                     if depth < len(path) and rule.values([name, *path[:depth]]) is not None:
-                        fix = f"add `{name} = github` (or `gitlab`) under [forges]"
-                        raise link.invalid(f"unclear where the repo ends on {name}: use a clone URL, or {fix}")
+                        raise link.invalid(f"unclear where the repo ends on {name}: use a clone URL{self._forges_hint(name)}")
 
         if problem := host.paths.problem(name, len(path)):
             raise link.invalid(problem)
 
         return [name, *path]
+
+    def _forges_hint(self, host: str) -> str:
+        """The line `[forges]` could have for `host`: only what the rules for it agree with, it would else break the config"""
+        levels = {len(rule.segments) - 1 for rule in self.rules if rule.segments[0].lower() == host}
+        fitting = [forge for forge, paths in Host.forges.items() if not any(paths.problem(host, n) for n in levels)]
+        if not fitting:
+            return ""
+
+        others = "".join(f" (or `{forge}`)" for forge in fitting[1:])
+        return f", or add `{host} = {fitting[0]}`{others} under [forges]"
 
     def matching(self, segments: list[str], rules: list[CloneRule] | None = None) -> list[CloneRule]:
         """Rules matching this repo, most specific first."""

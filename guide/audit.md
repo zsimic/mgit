@@ -50,3 +50,6 @@ Identical refs can also mean a copy.
 
 Run `mgit upkeep fix-origin ~/projects` to apply the changes. It checks that new URLs answer first.
 It can update `origin` even for misplaced checkouts. It never moves or deletes them.
+
+The exit code is 1 if a URL couldn't be fixed, or if the command of a
+[placeholder](rules.md#folders-not-in-the-link) failed. The other checkouts are still fixed.

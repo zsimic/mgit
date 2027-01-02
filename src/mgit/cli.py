@@ -21,7 +21,7 @@ from rich.text import Text
 from mgit import render
 from mgit.clone import CheckoutsFolder, CloneList, Cloner, CloneTarget
 from mgit.config import ConfigFiles, MgitConfig
-from mgit.git import CulpritError, Git, GitStats, LOG, MgitError, required, short_path
+from mgit.git import CulpritError, Git, GitStats, is_checkout, LOG, MgitError, required, short_path
 from mgit.health import ProjectHealth
 from mgit.ignored import Ignored
 from mgit.model import (
@@ -647,7 +647,7 @@ class OverviewCommand(CliCommand):
             return [(root, config.covering(root)) for root in config.roots()]
 
         folder = target_folder(self.folder)
-        if Checkout.is_checkout(folder):
+        if is_checkout(folder):
             raise CulpritError("", folder, " is a checkout: `mgit overview` recaps a folder of them, or all of yours with `--all`")
 
         try:
@@ -961,7 +961,7 @@ class UpkeepCommand(CommandGroup, ABC):
                     console.print(line)
 
             console.print(render.repair_summary(audit, len(entries) - failed, failed, self.dry_run))
-            return not failed
+            return not failed and not any(entry.failure for entry in audit.entries)  # Can't tell what those needed
 
     class SpeedUpCommand(FolderTargetCommand):
         """Make git faster where it would gain (`⎈`), changing nothing of what it does."""
@@ -1361,6 +1361,13 @@ def main():
             raise
 
         render.console(color, stderr=True).print(render.problem(MgitError("The current folder no longer exists, `cd` to another one")))
+        sys.exit(1)
+
+    except PermissionError as e:  # A folder or file that isn't the user's: nothing wrong in mgit
+        if not e.filename:
+            raise
+
+        render.console(color, stderr=True).print(render.problem(CulpritError(f"{e.strerror}: ", Path(e.filename))))
         sys.exit(1)
 
     except BrokenPipeError:  # `mgit ... | less`, left before the end: nobody reads the rest, `rich` exits the same way

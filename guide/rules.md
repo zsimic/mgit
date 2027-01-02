@@ -125,12 +125,19 @@ mgit gives it the link of the repo as `{url}`, and uses the first rule that fits
   <span class="dim">repo</span>   git.example.com/acme/tools
 </code></pre>
 
-The command can be any program.
+The command can be any program. Its exit code tells mgit what to make of it.
 
-- It prints one folder name, or nothing when it doesn't know. It can then say why on stderr: `mgit info`
-    shows the last line.
-- If it can't tell right now, it must exit with an error code. mgit then stops, rather than clone in the
-    wrong folder. It also stops after 10 seconds without an answer.
+| Exit code | The command says | What mgit does |
+| --- | --- | --- |
+| 0 | The folder name, or nothing when there's none | Uses it, or tries the next rule |
+| 2 | Don't ask again: it's offline, or its settings are wrong | Fails, and stops running it |
+| Any other | It can't tell for this repo right now | Fails, and stops running it after 8 failures in a row |
+
+- When it gives no name, it can say why on stderr: mgit shows the last line.
+- Taking more than 10 seconds, or printing something else than one folder name, is a failure too.
+- When it fails, mgit doesn't guess a folder. `mgit clone -` then clones nothing at all, `mgit upkeep`
+    goes on with the other repos.
+- Once mgit stops running it, all repos that need it fail, until the next time you run mgit.
 - It runs even for previews, and once per repo in an [audit](audit.md). If it's slow, have it keep its
     answers.
 - It can take other arguments. To have it look at the groups you already have, add `{folder}`:

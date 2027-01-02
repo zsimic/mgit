@@ -23,6 +23,9 @@ adds what only a list can have: two repos going to the same folder, or one insid
 checkout already there is `CloneTarget`'s to see, for one link too: `ha` then `ha/core`, with
 `~/ws/{name}` and `~/ws/ha/{name}`, used to put a checkout inside the other.
 
+A repo whose [command](./config.md#commands) failed stops it all too: without its folder, collisions
+can't be ruled out. That failure is told once, whatever the number of repos.
+
 The same repo twice is fine, cloned once. A code search gives a link per file. Apply the same
 [repo path checks](./clone.md#where-the-repo-ends) before deduplication as for a single link.
 Otherwise a whole subgroup could be mistaken for one repo.

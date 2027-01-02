@@ -14,7 +14,8 @@
     [`ccd` function](https://zsimic.github.io/mgit/clone/#cd-there-in-one-go) for your shell, that takes
     you to a repo and clones it first if needed
 - `mgit clone --pull`: if the repo is already there, updates it as `mgit pull` does
-- `mgit fetch --if-old` skips [recent fetches and clones](status.md)
+- `mgit fetch --if-old` skips
+    [recent fetches and clones](https://zsimic.github.io/mgit/status/#fetch-age)
 - `mgit groom --dry-run` (`-n`): shows which branches would go, and what would stop it
 - `-s` is short for `--short`, in `mgit status` and `mgit fetch`
 - `mgit report health` and `mgit report contributors` take a link or a short name, for a repo that's
@@ -63,12 +64,23 @@
 - `mgit upkeep fix-origin` preserves a configured push destination when changing the fetch URL
 - `mgit overview --all` continues past an empty folder
 - `mgit upkeep audit-clones` and `mgit upkeep fix-origin` continue past a checkout Git can't read
+- `mgit upkeep fix-origin` exits with 1 (not 0) when the command of a placeholder
+  failed, and says why
+- The command of a placeholder isn't run anymore after 8 failures in a row, even if it worked before, or
+  once it [exits with 2](https://zsimic.github.io/mgit/rules/#folders-not-in-the-link). An audit could
+  wait 10 seconds for each remaining repo. `mgit clone -` tells such a failure once.
 - A web link to `gitlab.com/group/sub/repo` is never taken for `group/sub`, when you have no rule for
   subgroups
 - `mgit groom ""` cleaned up all the checkouts of the current folder, easy to run by mistake in a script
   (`"$dir"` with `dir` not set). An empty folder name is now refused.
 - `mgit groom` deleted a branch on `origin`, then failed to delete the local one, if it was in use: in
   another worktree, or being rebased or bisected. It now keeps both.
+- Run from a git hook or alias in a linked worktree, mgit could read or change that repo instead of the
+  folder it was given
+- Crash on a branch that diverged, with signed commits and git's `log.showSignature`. `mgit pending`
+    showed the signature instead of the commit.
+- `mgit groom` recognizes squashed and rebased branches with git's `log.follow` too
+- A folder that can't be read doesn't stop mgit from showing the checkouts next to it
 - `mgit nosuch` says there's no such command or folder, instead of showing the help of `mgit status`
 - `mgit --short` works, as `mgit status --short` does
 - An unknown option shows the usage of the command it was given to, not the one of `mgit`

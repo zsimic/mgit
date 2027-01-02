@@ -1846,7 +1846,22 @@ def repair_lines(repair: OriginRepair, name: str, width: int, problem: str | Non
     return lines
 
 
-def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool) -> Text:
+def command_failures(entries: list[AuditEntry]) -> list[Text]:
+    """`24 as [commands] group failed: offline`: for each placeholder, how many entries its command failed for, and a reason"""
+    failures: dict[str, list[str]] = {}
+    for entry in entries:
+        if entry.failure:
+            failures.setdefault(entry.failure.name, []).append(entry.failure.why)
+
+    lines = []
+    for name, whys in failures.items():
+        text = Text(f"    {len(whys)} as [commands] {name} failed: ", no_wrap=True, overflow="ellipsis")
+        lines.append(text.append(whys[0], style=Style.note))
+
+    return lines
+
+
+def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool) -> Group:
     """`7 fixed, 1 not fixed; left as is: 1 misplaced`: what `fix-origin` did, and what it can't do"""
     text = Text()
     if not repaired and not failed:
@@ -1863,7 +1878,7 @@ def repair_summary(audit: FolderAudit, repaired: int, failed: int, dry_run: bool
         counts = ", ".join(f"{count} {verdict.label if count == 1 else verdict.plural}" for verdict, count in left.items())
         text.append(f"; left as is: {counts} (see `mgit upkeep audit-clones --list`)", style=Style.note)
 
-    return text
+    return Group(text, *command_failures(audit.entries))
 
 
 def clone_audit(audit: FolderAudit, listed: bool) -> Group:
@@ -1904,14 +1919,7 @@ def clone_audit(audit: FolderAudit, listed: bool) -> Group:
         line = Text(no_wrap=True, overflow="ellipsis").append(f"  {label:<{width}}", style=Style.severities[verdict.severity])
         sample = ", ".join(str(entry.path.relative_to(audit.folder)) for entry in entries)
         lines.append(line.append(f"  {len(entries):>{digits}}  ").append(sample, style=Style.note))
-        failures: dict[str, list[str]] = {}  # Why the command of each placeholder failed
-        for entry in entries:
-            if entry.failure:
-                failures.setdefault(entry.failure.name, []).append(entry.failure.why)
-
-        for name, whys in failures.items():
-            text = Text(f"    {len(whys)} as [commands] {name} failed: ", no_wrap=True, overflow="ellipsis")
-            lines.append(text.append(whys[0], style=Style.note))
+        lines.extend(command_failures(entries))
 
     if shared:
         line = Text(no_wrap=True, overflow="ellipsis").append(f"  {'same history':<{width}}", style=Style.severities["manual"])

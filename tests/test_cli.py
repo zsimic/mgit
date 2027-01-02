@@ -6,6 +6,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 from mgit.git import short_path
 from mgit.model import LocalWork, TunePlan, Tuning
 
@@ -203,6 +205,49 @@ def test_deleted_cwd(cli, git, monkeypatch):
 
     cli.run(str(repo))  # Doesn't need the current folder
     assert cli.succeeded
+
+
+def test_run_by_git(cli, git, monkeypatch):
+    """In a hook or an alias, git can say which repo it's for (in a linked worktree, it does): not the one mgit was asked about"""
+    mine, other = git.seeded("mine"), git.seeded("other")
+    for repo in (mine, other):
+        repo.checkout("-b", "topic")
+
+    with monkeypatch.context() as m:
+        m.setenv("GIT_DIR", str(mine.cwd / ".git"))
+        m.setenv("GIT_INDEX_FILE", str(mine.cwd / ".git" / "index"))
+        cli.run("main other")
+
+    assert cli.succeeded
+    assert mine.current_branch == "topic"
+    assert other.current_branch == "main"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any folder")
+def test_unreadable_folder(cli, git, monkeypatch):
+    git.init("ws/one")
+    locked = Path("ws/locked")
+    locked.mkdir()
+    config = Path("mgit.ini")
+    monkeypatch.setenv("MGIT_CONFIG", str(config.absolute()))
+    locked.chmod(0)
+    try:
+        cli.run("ws")
+        assert cli.succeeded
+        assert stdout_lines(cli) == ["one  main"]
+
+        config.write_text(f"[clone]\ngithub.com/{{owner}}/{{name}} = {Path('ws').absolute()}/{{owner}}/{{name}}\n")
+        cli.run("ws")  # A level of a rule's folder: checkouts could be in there
+        assert cli.succeeded
+        assert stdout_lines(cli) == ["one  main"]
+        assert re.fullmatch(r"WARNING Can't look in .*/ws/locked: Permission denied\n", cli.logged.stderr)
+
+        cli.run("ws/locked")
+        assert cli.failed
+        assert re.fullmatch(r"Permission denied: .*/ws/locked\n", cli.logged.stderr)
+
+    finally:
+        locked.chmod(0o755)
 
 
 def test_status_single(cli, git):
@@ -676,6 +721,32 @@ def test_rewrites(cli, git, monkeypatch):
     repo.run_git("fetch")
     cli.run("repo")
     assert stdout_lines(cli) == ["main ↑2 ↓1 tangled"]
+
+
+def test_signed_commits(cli, git, monkeypatch):
+    """With `log.showSignature`, `git log` says what it makes of each signature, in the middle of what mgit reads"""
+    signer = Path("sign.sh").absolute()  # Called to sign, then to verify: shown is what it says on stderr
+    signer.write_text("#!/bin/sh\ncat > /dev/null\necho '[GNUPG:] SIG_CREATED ' >&2\necho '-----BEGIN PGP SIGNATURE-----'\n")
+    signer.chmod(0o755)
+    repo = git.seeded("repo")
+    for key, value in (("gpg.program", signer), ("commit.gpgsign", "true"), ("log.showSignature", "true")):
+        repo.run_git("config", key, str(value))
+
+    repo.commit_file("fix.txt", "fix", "Fix")
+    repo.push()
+    with minutes_later(monkeypatch, 1):
+        repo.run_git("commit", "--amend", "--no-edit")
+
+    assert repo.run_git("log", "-1") != repo.run_git("log", "-1", "--no-show-signature")
+    cli.run("repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main ↑1 ↓1 amended"]
+
+    repo.write_file("fix.txt", "later")
+    repo.run_git("stash", "push", "-m", "Later")
+    cli.run("pending repo")
+    oid = repo.run_git("rev-parse", "--short", "HEAD")
+    assert stdout_lines(cli) == [" stash@{0} On main: Later", f" ↑ {oid} Fix"]
 
 
 def test_main(cli, git):

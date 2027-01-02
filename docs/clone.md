@@ -54,7 +54,8 @@ For a link, `MgitConfig.repo_segments()` first resolves [aliases](./config.md#ho
   GitLab keeps the whole path up to `/-/`. For older GitLab links, stop only at markers like
   `/tree/` and `/blob/` that [no project can have](https://docs.gitlab.com/user/reserved_names/).
 - Else use the whole path. If a shorter rule also fits the start of the link, refuse it even if a
-  deeper rule matches. It could be a page on the shorter repo. Ask for a clone URL or `[forges]`.
+  deeper rule matches. It could be a page on the shorter repo. Ask for a clone URL, or
+  the `[forges]` line that the rules for that host agree with, if there is one.
 
 ## Case
 

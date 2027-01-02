@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 
 from mgit.config import (
     CloneRule,
+    COMMANDS_AT_ONCE,
+    entries_in,
     Host,
     Layout,
     MgitConfig,
@@ -25,8 +27,8 @@ from mgit.config import (
     Repo,
     UnnamedFolderError,
 )
-from mgit.git import CulpritError, Git, GitPrompted, GitRun, in_parallel, LOG, MgitError, short_path
-from mgit.model import Checkout, existing_folder, LocalWork, plural, target_folder
+from mgit.git import CulpritError, Git, GitPrompted, GitRun, in_parallel, is_checkout, LOG, MgitError, short_path
+from mgit.model import existing_folder, LocalWork, plural, target_folder
 from mgit.repo_arg import BaseName, clipped, Link, LocalPath, RepoArg, ShortName
 
 if TYPE_CHECKING:
@@ -166,7 +168,7 @@ class Cloner:
         """The checkout of the repo a `REPO` means, for what needs one: an error when it isn't cloned. No remote is asked"""
         if isinstance(arg, LocalPath):
             folder = self.config.on_disk(existing_folder(arg.path))
-            if Checkout.is_checkout(folder):
+            if is_checkout(folder):
                 return folder
 
             raise CulpritError("", folder, " is not a checkout")
@@ -239,7 +241,7 @@ class Cloner:
     def at_path(self, path: Path) -> Path | CheckoutsFolder:
         """The checkout at `path`, or the folder of checkouts, a level of a rule's folder above them"""
         folder = self.config.on_disk(existing_folder(path))
-        if Checkout.is_checkout(folder):
+        if is_checkout(folder):
             return folder
 
         if not self.config.covering(folder):
@@ -258,7 +260,7 @@ class Cloner:
         found = sorted(
             folder
             for folder in {rule.on_disk(rule.root.joinpath(*arg.parts)) for rule in self.config.rules}
-            if folder.is_dir() and not (folder / ".git").exists() and any(rule.covers(folder) for rule in self.config.rules)
+            if folder.is_dir() and not is_checkout(folder) and any(rule.covers(folder) for rule in self.config.rules)
         )
         if len(found) > 1:
             raise ambiguous("folders", arg.name, found)
@@ -391,7 +393,7 @@ class Cloner:
 
     def repo_there(self, folder: Path) -> Repo | None:
         """The repo the checkout in `folder` is of, if there's one, with a valid `origin`"""
-        return self.config.checkout_repo(folder) if (folder / ".git").exists() else None
+        return self.config.checkout_repo(folder) if is_checkout(folder) else None
 
     def one_repo(self, arg: BaseName | ShortName, candidates: dict[Repo, Path | None], checkouts: dict[Path, Repo], offline: bool) -> Repo:
         """The repo `arg` stands for, one of `candidates` (with the folder each would go to)
@@ -429,7 +431,7 @@ class Cloner:
         """
         git = Git(Path.cwd())
 
-        with ThreadPoolExecutor(max_workers=8) as executor:
+        with ThreadPoolExecutor(max_workers=COMMANDS_AT_ONCE) as executor:
 
             def answering(repos: list[Repo]) -> set[Repo]:
                 urls = [self.config.host(repo.host).fetch_url(repo) for repo in repos]
@@ -487,7 +489,7 @@ class Cloner:
     def audit(self, folder: Path | None) -> FolderAudit:
         """`mgit upkeep audit-clones`: a checkout, or a folder of them, see `target_folder()` for the default"""
         folder = self.config.on_disk(target_folder(folder))
-        checkout = folder if Checkout.is_checkout(folder) else None  # One checkout: judged within its folder
+        checkout = folder if is_checkout(folder) else None  # One checkout: judged within its folder
         folder = folder.parent if checkout else folder
         rules = self.config.covering(folder)
         if not rules:
@@ -547,7 +549,7 @@ class CloneTarget:
             self.problem = self._blocked()
             return
 
-        if not (self.folder / ".git").exists():
+        if not is_checkout(self.folder):
             self.problem = "already there, and not a git checkout"
             return
 
@@ -579,7 +581,7 @@ class CloneTarget:
             if parent.is_file():
                 return f"can't be created, {short_path(parent)} is a file"
 
-            if (parent / ".git").exists() and any(root in parent.parents for root in roots):
+            if is_checkout(parent) and any(root in parent.parents for root in roots):
                 return f"would be inside {short_path(parent)}, a checkout"
 
         return None
@@ -732,7 +734,7 @@ class CloneList:
         """Those still to clone"""
         return [repo for repo in self.repos if not repo.is_done]
 
-    def check(self, workers=8):
+    def check(self, workers=COMMANDS_AT_ONCE):
         """Find where each repo goes, `workers` at a time: a placeholder's command can be slow. Anything wrong with any line
         raises `RefusedLinks`, telling all of it.
         """
@@ -745,20 +747,28 @@ class CloneList:
                 return e
 
         found = dict(in_parallel(look_at, self.links, workers))
-        refused: dict[str, tuple[MgitError, list[int]]] = {}  # By message: the same problem is told once, with all its lines
+        refused: dict[str, list[tuple[int, MgitError]]] = {}  # The same problem is told once, with all its lines
         repos: dict[Repo, ListedRepo] = {}
         for index, (number, _) in enumerate(self.links):
             result = found[index]
             if isinstance(result, MgitError):
-                refused.setdefault(result.message, (result, []))[1].append(number)
+                what = result.command_failure if isinstance(result, NoKnownValue) and result.failed else result.message
+                refused.setdefault(what, []).append((number, result))
 
             else:
                 repos.setdefault(result.repo, ListedRepo(result)).lines.append(number)
 
         self.repos = list(repos.values())
-        problems = [*refused.values(), *self._collisions()]
+        problems = [*(self._told_once(what, errors) for what, errors in refused.items()), *self._collisions()]
         if problems:
             raise RefusedLinks(problems)
+
+    @staticmethod
+    def _told_once(what: str, errors: list[tuple[int, MgitError]]) -> tuple[MgitError, list[int]]:
+        """One problem, with its lines. A command that failed for several repos is the problem, rather than each of them"""
+        error = errors[0][1]
+        is_same = all(other.message == error.message for _, other in errors)
+        return error if is_same else MgitError(what), [number for number, _ in errors]
 
     def _spelled(self, folder: Path, root: Path) -> Path:
         """`folder`, under `root`, its levels as the first repo going there spells them: one folder per owner, whatever the
@@ -907,7 +917,7 @@ class FolderAudit:
         """What is audited: `folder`, or the one checkout in it"""
         return self.only or self.folder
 
-    def scan(self, workers=8) -> FolderAudit:
+    def scan(self, workers=COMMANDS_AT_ONCE) -> FolderAudit:
         """Find and judge every entry, checkouts looked at `workers` at a time"""
         checkouts = [self.only] if self.only else self._find_checkouts() if self.folder.is_dir() else []
         self.checkouts = len(checkouts)
@@ -953,7 +963,7 @@ class FolderAudit:
             is_folder = path.is_dir()
             self.entries.append(AuditEntry(path, Verdict.NOT_A_CHECKOUT if is_folder else Verdict.UNEXPECTED_FILE))
             if is_folder and not path.name.startswith("."):
-                checkouts.extend(sub for sub in path.iterdir() if sub.is_dir() and (sub / ".git").exists())
+                checkouts.extend(sub for sub in entries_in(path) if sub.is_dir() and is_checkout(sub))
 
         return sorted(checkouts)
 

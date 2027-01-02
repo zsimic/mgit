@@ -41,4 +41,5 @@ That only shows a repo is there, not that it's the same one: placement has to
 `OriginRepair.commands` sets fetch first, adding a push URL only when needed. If the current fetch URL
 doubles as the desired push URL, preserve it with an explicit `pushurl` when fetch changes. Re-reading
 effective URLs catches `insteadOf` surprises. A later error doesn't roll back earlier writes. Its exit
-status reflects failed fixes, so run the audit again to find remaining verdicts.
+status reflects failed fixes, and [commands](./config.md#commands) that failed: what those checkouts
+need isn't known, the others are still fixed. Run the audit again to find remaining verdicts.

@@ -71,6 +71,7 @@ error: a pasted URL, one that starts with an alias, or `github.com/{name}`
 `Layout` walks only possible intermediate levels and stops at a checkout. It is shared by
 workspace discovery and audit. The former adds direct checkouts and filters hidden paths.
 The latter also reports unexpected entries. `roots()` drops nested roots to avoid repeat scans.
+A level that can't be read is a warning, the checkouts elsewhere still show.
 
 ## Commands
 
@@ -85,7 +86,14 @@ The latter also reports unexpected entries. `roots()` drops nested roots to avoi
 - **`{folder}` comes from the rule**: what's before the placeholder, `~/dev` for `~/dev/{group}/{name}`.
   A command line can then be shared by people who don't have the same folders. It can't have a
   placeholder itself, whose value could depend on the answer.
-- After an execution error or repeated initial failures, it isn't run anymore in this run.
+- **When it isn't run anymore**, until mgit's next run: it can't be executed, it exits with 2, or it
+  failed `COMMANDS_AT_ONCE` times in a row, even if it worked before. Each of hundreds of repos could
+  else take its 10 seconds.
+    - Only the command can tell that it's in no state to answer for any repo: that's exit code 2.
+      `argparse` and `click` exit with it too, when called with the wrong arguments.
+    - The count is for what it can't tell, timeouts mostly. One batch's worth: as many run side by side,
+      so a lower count would save a few calls and no time, and take a few slow answers for an outage.
+- mgit doesn't retry a failure: the command knows better which ones are worth it.
 - It runs as arguments, without a shell: mgit expands `~`.
 - mgit keeps no answer between runs, and doesn't look at the folders already there to guess one. The
   command knows better what its answers depend on, and for how long they hold.

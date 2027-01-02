@@ -97,6 +97,13 @@ def short_path(path: Path | str) -> str:
     return str(path)
 
 
+def is_checkout(path: Path) -> bool:
+    """`.git` is a folder in a main checkout, a file in a linked worktree or a submodule. No for a folder that can't be read:
+    up to Python 3.13, `Path.exists()` raises
+    """
+    return os.path.exists(path / ".git")
+
+
 class GitRun:
     """Outcome of one git command"""
 
@@ -284,6 +291,25 @@ class Git:
     raises `GitPrompted`. ssh agents and git credential helpers work as usual.
     """
 
+    # Which repo to work on, set by git for what it runs (a hook, an alias...): would win over the checkout's own `.git`
+    # Those of `git rev-parse --local-env-vars`, but the config ones: `git -c` still applies
+    repo_variables: ClassVar[frozenset[str]] = frozenset(
+        {
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+            "GIT_DIR",
+            "GIT_GRAFT_FILE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PREFIX",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_SHALLOW_FILE",
+            "GIT_WORK_TREE",
+        }
+    )
+
     _running: ClassVar[set[subprocess.Popen[bytes]]] = set()  # Across threads, see `interrupt_all()`
     _lock: ClassVar[threading.Lock] = threading.Lock()
     stats: ClassVar[GitStats | None] = None  # Set by `main()` with `-v`
@@ -299,9 +325,9 @@ class Git:
         """Same checkout, output decoded so it encodes back to the exact bytes git gave: for comparing, or piping back in"""
         return Git(self.path, errors="surrogateescape")
 
-    @staticmethod
-    def env() -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if k != "SSH_ASKPASS"}
+    @classmethod
+    def env(cls) -> dict[str, str]:
+        env = {k: v for k, v in os.environ.items() if k != "SSH_ASKPASS" and k not in cls.repo_variables}
         env["GIT_ASKPASS"] = ""  # Set, but empty: git then skips `core.askPass` and `SSH_ASKPASS` too
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GCM_INTERACTIVE"] = "never"  # Git Credential Manager

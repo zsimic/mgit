@@ -78,6 +78,9 @@ Now `git.example.com/team/api/pull/12` means `team/api`, and `lab.example.com/te
 keeps the subgroup. You still need a clone rule for each depth. This setting only tells mgit how
 to read links. It doesn't enable API calls to those servers.
 
+`github` also suits other hosts where a repo is always `owner/name`, such as `codeberg.org` or
+`bitbucket.org`.
+
 On other hosts mgit expects the whole repo path. If a shorter rule could also match, use an SSH
 URL or a URL ending in `.git` to make the repo explicit.
 

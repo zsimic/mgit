@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
 from mgit.config import former_config, is_too_long, MgitConfig
-from mgit.git import CulpritError, Git, GitPrompted, in_parallel, LOG, MgitError, short_path
+from mgit.git import CulpritError, Git, GitPrompted, in_parallel, is_checkout, LOG, MgitError, short_path
 from mgit.repo_arg import clipped
 
 if TYPE_CHECKING:
@@ -295,7 +295,7 @@ class Cleanup:
     def _files(self, *args: str) -> dict[str, frozenset[str]]:
         """Files touched by each commit `git log <args>` lists: all of them, even with a pathspec"""
         fmt = "--format=%x01%H"  # git quotes control characters in paths: \x01 only starts a commit
-        args = ("log", "--no-show-signature", "--no-renames", "--full-diff", "--name-only", fmt, *args)
+        args = ("log", "--no-show-signature", "--no-follow", "--no-renames", "--full-diff", "--name-only", fmt, *args)
         run = self.git.run("-c", "core.quotePath=false", *args, env=self.literal)
         result = {}
         for chunk in run.stdout.split("\x01")[1:] if run.ok else ():
@@ -492,7 +492,7 @@ class Branch:
             return None
 
         fmt = "--format=%m%x09%at%x09%ct%x09%P%x09%ae"
-        run = self.refs.git.run("log", "-z", "--left-right", fmt, f"{self.ref.refname}...{upstream.ref.refname}")
+        run = self.refs.git.run("log", "-z", "--no-show-signature", "--left-right", fmt, f"{self.ref.refname}...{upstream.ref.refname}")
         return Rewrite.detect(run.records) if run.ok else None
 
     @property
@@ -964,7 +964,8 @@ class LocalWork:
     @cached_property
     def stashes(self) -> list[str]:
         """`stash@{0} WIP on main: ...`"""
-        return [one_line(record) for record in self.git.run("stash", "list", "-z", "--format=%gd %s").checked().records]
+        run = self.git.run("stash", "list", "-z", "--no-show-signature", "--format=%gd %s")
+        return [one_line(record) for record in run.checked().records]
 
     @cached_property
     def unpushed_count(self) -> int:
@@ -977,7 +978,8 @@ class LocalWork:
         if not self.unpushed_count:
             return []
 
-        log = self.git.run("log", "-z", f"--max-count={self.listed}", "--format=%h %s", *self.unpushed_range)
+        args = ("-z", "--no-show-signature", f"--max-count={self.listed}", "--format=%h %s")
+        log = self.git.run("log", *args, *self.unpushed_range)
         return [one_line(record) for record in log.checked().records]
 
     @cached_property
@@ -1102,7 +1104,7 @@ class Snapshot:
             key, _, value = line.partition(" ")
             if key == "worktree":
                 folder = Path(value)
-                if Checkout.is_checkout(folder):  # Not when bare, nor when its folder was removed: git still lists those
+                if is_checkout(folder):  # Not when bare, nor when its folder was removed: git still lists those
                     detached_from = Checkout(folder).snapshot.detached_from
                     if detached_from:
                         result[detached_from] = folder
@@ -1150,16 +1152,11 @@ class Checkout:
     def __repr__(self):
         return f"Checkout({short_path(self.path)})"
 
-    @staticmethod
-    def is_checkout(path: Path) -> bool:
-        """`.git` is a folder in a main checkout, a file in a linked worktree or a submodule"""
-        return (path / ".git").exists()
-
     @classmethod
     def containing(cls, path: Path) -> Checkout | None:
         """The innermost checkout `path` is in, if any"""
         for candidate in (path, *path.parents):
-            if cls.is_checkout(candidate):
+            if is_checkout(candidate):
                 return cls(candidate)
 
     @cached_property
@@ -1262,7 +1259,7 @@ class Workspace:
         folders excepted: a layout can mix depths, checkouts deeper than the rules say aren't looked for
         """
         children = sorted(path.iterdir(), key=lambda x: x.name)
-        direct = [child for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
+        direct = [child for child in children if not child.name.startswith(".") and is_checkout(child)]
         try:
             config = MgitConfig.load_if_any()
             if config.former:  # Else, checkouts that were shown until then would be missing, without a word
@@ -1406,7 +1403,7 @@ def existing_folder(folder: Path | None) -> Path:
 def find_target(folder: Path | None) -> Checkout | Workspace:
     """What a command applies to: `existing_folder()`, as a checkout or a workspace"""
     folder = existing_folder(folder)
-    if Checkout.is_checkout(folder):
+    if is_checkout(folder):
         return Checkout(folder)
 
     return Workspace.scan(folder)

@@ -11,6 +11,15 @@ shim to the active developer installation. Respect `DEVELOPER_DIR` and `xcode-se
 the Command Line Tools. Bypassing the shim took calls from 14.5 to 7.8 ms, saving roughly 15%
 on workspace status and 20% on tests.
 
+## Whatever the environment and the config
+
+- Git tells what it runs (a hook, an alias, `rebase --exec`) which repo it's for, with `GIT_DIR` and
+  such, mostly in a linked worktree. These win over `-C`: `mgit main ../other` once switched the branch
+  of the worktree it ran from. `Git.env()` drops them. See `test_run_by_git`.
+- A user's settings can change what `git log` prints or looks at. Give it `--no-show-signature`, and
+  `--no-follow` with paths. The tests see none of the user's config: to try a setting on all of them,
+  use `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=log.follow GIT_CONFIG_VALUE_0=true pytest`.
+
 ## Prompts
 
 Parallel prompts would interleave. Git runs in its own session with no controlling terminal,
