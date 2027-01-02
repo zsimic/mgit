@@ -57,11 +57,12 @@
 ### Fixed
 
 - `mgit main` could discard edits to a file named `main` when the branch was missing
-- `mgit groom` distinguishes changes that differ only in whitespace and keeps branches sharing a
-  live upstream. It also keeps the current branch during a Git operation.
+- `mgit groom` distinguishes changes that differ only in whitespace. It keeps an upstream that another
+  local branch with unmerged work tracks, and the current branch during a Git operation.
 - `mgit pending` finds unpushed commits on other branches even before the current one's first commit
 - `mgit upkeep fix-origin` preserves a configured push destination when changing the fetch URL
 - `mgit overview --all` continues past an empty folder
+- `mgit upkeep audit-clones` and `mgit upkeep fix-origin` continue past a checkout Git can't read
 - A web link to `gitlab.com/group/sub/repo` is never taken for `group/sub`, when you have no rule for
   subgroups
 - `mgit groom ""` cleaned up all the checkouts of the current folder, easy to run by mistake in a script

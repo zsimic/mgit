@@ -1815,6 +1815,9 @@ def audit_entry(entry: AuditEntry, name: str, width: int) -> Text:
 
 def local_work_text(entry: AuditEntry) -> Text:
     """What LocalWork.lost() found. Ignored files and local-only tags are outside the scan."""
+    if entry.unreadable:
+        return Text(", ").append(f"can't tell its local work: {entry.unreadable}", style=Style.problem)
+
     if entry.local_work is None:
         return Text()
 

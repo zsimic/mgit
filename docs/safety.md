@@ -7,13 +7,16 @@ See `test_pull_refusals` in `tests/test_cli.py` and the histories in `tests/test
 ## Pull
 
 `Checkout.safe_pull()` checks the current branch, commits, upstream, operation markers,
-worktree and local lead before pulling. Ask Git explicitly for untracked files, submodule changes
-and ahead/behind counts even if the user hides them in ordinary status. An operation explains
+worktree and local lead before pulling. Ask Git explicitly for untracked files and ahead/behind counts
+even if the user hides them in ordinary status. Changes that the user has Git ignore in a submodule
+(`submodule.<name>.ignore`) don't block: a plain `git pull` goes through too. Only an
+[audit](./audit.md) counts them, they'd be lost with the checkout. An operation explains
 pending changes, so report it first. A [rewrite](./model.md#divergence) can explain a lead.
 
 **Untracked files are allowed by design.** A personal `TODO.md` shouldn't prevent an unrelated
 fast-forward or branch cleanup. Use `Worktree.has_tracked_changes` for `pull`, `clone --pull` and
-`groom`. Reserve `is_clean` for reporting, where untracked files count. Let Git decide whether a
+`groom`. Reserve `is_clean` for reporting, where untracked files count. A submodule with nothing but
+untracked files in it is untracked too, as in `git status --short`. Let Git decide whether a
 switch or pull would overwrite an untracked file. Keep its error and the user's file. Don't try to
 predict collisions from the last fetch. Ignored files follow Git's usual rules.
 See `test_pull_with_untracked_files` and `test_groom_stops_before_deletion_on_untracked_collision`.
@@ -24,7 +27,8 @@ leaves the local branch in place, though the fetch can already have updated remo
 ## Which branches qualify
 
 **All** of a branch's work must be found on the base. If only part of it landed, the branch stays
-(`test_groom_keeps_partially_landed_branch`). When in doubt, keep it.
+(`test_groom_keeps_partially_landed_branch`). When in doubt, keep it. Past that, the goal is the most
+convenience: once the work is proven to be on the base, clean up. Don't refuse for far-fetched cases.
 
 One `groom` cleans up both the local branch and its eligible upstream on `origin` automatically.
 The checks below and the lease make that convenient default possible. Remote-only branches stay.
@@ -40,9 +44,10 @@ After a successful `git fetch --all --prune`, `Branch.cleanup` checks local bran
    A failed initial `--merged` read aborts planning. A failed individual check supplies no
    evidence, but another check can still succeed.
 4. A live remote upstream must itself qualify, be on `origin`, differ from the default branch
-   and have a remote base. Keep branches sharing a live upstream. Deleting it for one
-   could strand another that is still in use. An absent, gone or local upstream needs no
-   remote deletion.
+   and have a remote base. If several local branches track it, all must qualify: one with work of its
+   own still needs it. `GroomPlan.cleanups()` deletes it once, with the last of them. If one is in use,
+   it stays with that one, and the others go locally. See `test_groom_shared_upstream`. An absent, gone
+   or local upstream needs no remote deletion.
 
 ## Ordering matters
 

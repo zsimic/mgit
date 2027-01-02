@@ -513,6 +513,12 @@ def test_clone_split_name(cli, config):
     assert cli.failed
     assert "unsafe checkout folder" in cli.logged
 
+    config.write_text("[clone]\na.com/{x}-{y} = ~/dev/../src/{x}/{y}\n")  # What the rule itself spells out is fine
+    cli.run("clone -n a.com/web-kit")
+    assert cli.succeeded
+    cli.run("clone -n a.com/..-kit")
+    assert cli.failed
+
     config.write_text("[clone]\na.com/me/lib-{name} = ~/src/{name}\n")
     cli.run("clone -n foo")
     assert cli.failed
@@ -785,6 +791,21 @@ def test_layout_workspace(cli, git, config, monkeypatch):
     assert cli.succeeded
     assert "mgit.ini:1: not a section, those are [clone], " in cli.logged.stderr
     assert [line.split()[0] for line in cli.logged.stdout.splitlines()] == ["solo"]
+
+
+@pytest.mark.usefixtures("config")
+def test_audit_goes_on_past_broken_checkout(cli, git):
+    git.init("projects/web/kit").remote("add", "origin", "https://git.example.com/acme/web-kit.git")
+    broken = git.init("projects/web/broken")
+    broken.remote("add", "origin", "https://git.example.com/acme/web-tool.git")
+    oid = broken.run_git("rev-parse", "HEAD")
+    broken.commit_file("file", "x", "second")
+    (broken.cwd / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+    cli.run("upkeep audit-clones --list projects")
+    assert cli.failed
+    assert "2 checkouts, 1 ok" in cli.logged.stdout
+    assert "web/broken  misplaced -> " in cli.logged.stdout
+    assert ", can't tell its local work: git rev-list failed: " in cli.logged.stdout  # Not `no local work found`
 
 
 @pytest.mark.usefixtures("config")

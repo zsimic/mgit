@@ -7,7 +7,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections import Counter
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, replace
 from functools import cached_property
 from itertools import groupby, islice
 from pathlib import Path
@@ -241,13 +241,15 @@ class Cleanup:
         that's a handful of base commits instead of tens of thousands (`git cherry` took 2.5 s on one), or of a few
         hundred that touch some of the same files, giant ones included (another 4.5 s).
         """
-        commits = self._files(f"{self.base.refname}..{ref.refname}", topic=True)
+        # `-c`: a merge has the files it left unlike any of its parents, none for most merges of the base into `ref`. It has no
+        # patch-id, so with such files only the whole branch can match, which has what the merge did too.
+        commits = self._files("-c", f"{self.base.refname}..{ref.refname}")
         paths = set().union(*commits.values())
         if not paths:
             return None
 
         pathspec = ("--", *sorted(paths)) if len(paths) <= self.max_paths else ()
-        candidates = self._files(f"{ref.refname}..{self.base.refname}", *pathspec)
+        candidates = self._files("--no-merges", f"{ref.refname}..{self.base.refname}", *pathspec)
         candidate_sets = set(candidates.values())
         # Patch-ids only where one may match: a commit's equivalent touches the same files. Every commit needs one
         # for the per-commit check, the squash diff is read only if a base commit touches no file the branch didn't.
@@ -290,19 +292,14 @@ class Cleanup:
         files = frozenset(line.partition("\t")[2] for line in run.lines if line.startswith(":")) if run.ok else None
         return (files, run.stdout) if files else (None, "")
 
-    def _files(self, *args: str, topic: bool = False) -> dict[str, frozenset[str]]:
-        """All files per commit even with a pathspec. Skip base merges and abandon this check on topic merges."""
-        fmt = "--format=%x01%H %P"  # git quotes control characters in paths: \x01 only starts a commit
-        selection = () if topic else ("--no-merges",)
-        args = ("log", *selection, "--no-show-signature", "--no-renames", "--full-diff", "--name-only", fmt, *args)
+    def _files(self, *args: str) -> dict[str, frozenset[str]]:
+        """Files touched by each commit `git log <args>` lists: all of them, even with a pathspec"""
+        fmt = "--format=%x01%H"  # git quotes control characters in paths: \x01 only starts a commit
+        args = ("log", "--no-show-signature", "--no-renames", "--full-diff", "--name-only", fmt, *args)
         run = self.git.run("-c", "core.quotePath=false", *args, env=self.literal)
         result = {}
         for chunk in run.stdout.split("\x01")[1:] if run.ok else ():
-            header, *files = chunk.split("\n")
-            commit, *parents = header.split()
-            if len(parents) > 1:  # A topic merge can add work in the resolution alone. Ordinary patches can't account for it.
-                return {}
-
+            commit, *files = chunk.split("\n")
             if any(files):  # An empty commit has no patch to compare
                 result[commit] = frozenset(file for file in files if file)
 
@@ -534,9 +531,11 @@ class Branch:
         if not upstream or not upstream.ref or upstream.ref.is_local:
             return BranchCleanup(self.name, absorbed is Absorbed.SQUASHED, None)  # Nothing to delete on a remote
 
-        # An upstream still present goes too: it must be on the remote mgit works with, and absorbed as well
+        # An upstream still present goes too: it must be on the remote mgit works with, and absorbed as well. So must be the
+        # other branches tracking it: one with work of its own still needs it.
         eligible = upstream.remote == self.refs.remote and upstream.branch != self.refs.default_branch and not cleanup.base.is_local
-        if eligible and self.refs.tracking[upstream] == 1 and cleanup.absorbed(upstream.ref):
+        tracking = (branch for branch in self.refs.branches.values() if branch.upstream == upstream)
+        if eligible and cleanup.absorbed(upstream.ref) and all(not b.protected and cleanup.absorbed(b.ref) for b in tracking):
             return BranchCleanup(self.name, absorbed is Absorbed.SQUASHED, upstream)
 
 
@@ -552,8 +551,6 @@ class Refs:
         self.remote_heads: dict[str, str] = {}  # Branch each remote's `HEAD` points to, by remote name
         self.branches: dict[str, Branch] = {}  # Local branches, by name
         self.head = self._read()
-        # A second local branch may still need its upstream, even when this one could go.
-        self.tracking = Counter(branch.upstream for branch in self.branches.values() if branch.upstream)
 
     def __repr__(self):
         return f"Refs({short_path(self.git.path)})"
@@ -727,10 +724,14 @@ class FileChange:
 
 
 class Worktree:
-    """Pending changes, and how the current branch compares with its upstream, from one `git status`"""
+    """Pending changes, and how the current branch compares with its upstream, from one `git status`
 
-    def __init__(self, git: Git):
+    Git leaves out what the user has it ignore in submodules (`submodule.<name>.ignore`), unless `all_submodules`.
+    """
+
+    def __init__(self, git: Git, *, all_submodules=False):
         self.git = git
+        self.all_submodules = all_submodules
         self.changes: list[FileChange] = []
         self.upstream: str | None = None  # Short name of the upstream, when one is configured
         self.ahead_behind: tuple[int, int] | None = None  # Absent when there is no upstream, or it's gone
@@ -742,7 +743,8 @@ class Worktree:
     def _read(self):
         # `-z`: paths come as they are (no quoting), each entry ends with NUL, a rename's origin is an entry of its own
         # Keep untracked files visible in status and audits, even though they don't block pull or groom.
-        args = ("status", "--porcelain=v2", "--branch", "--ahead-behind", "--untracked-files=normal", "--ignore-submodules=none", "-z")
+        submodules = ("--ignore-submodules=none",) if self.all_submodules else ()
+        args = ("status", "--porcelain=v2", "--branch", "--ahead-behind", "--untracked-files=normal", *submodules, "-z")
         entries = iter(self.git.run(*args).checked().stdout.split("\0"))
         for entry in entries:
             kind, _, rest = entry.partition(" ")
@@ -757,7 +759,9 @@ class Worktree:
 
             elif kind == "1":  # XY sub mH mI mW hH hI path
                 fields = rest.split(" ", 7)
-                self.changes.append(FileChange(fields[7], fields[0]))
+                # A submodule with nothing but untracked files in it: `git status --short` says ` ?` too
+                state = "??" if fields[:2] == [".M", "S..U"] else fields[0]
+                self.changes.append(FileChange(fields[7], state))
 
             elif kind == "2":  # XY sub mH mI mW hH hI Xscore path, then the origin path as the next entry
                 fields = rest.split(" ", 8)
@@ -990,7 +994,7 @@ class LocalWork:
         git = Git(path)
         work = cls(git)
         counts = (
-            (len(Worktree(git).changes), "uncommitted change", None),
+            (len(Worktree(git, all_submodules=True).changes), "uncommitted change", None),
             (len(work.stashes), "stash", "stashes"),
             (work.unpushed_count, "unpushed commit", None),
             (len(work.other_worktrees), "other worktree", None),
@@ -1529,19 +1533,25 @@ class GroomPlan(ABC):
         return f"used by worktree at {short_path(folder)}" if folder else None
 
     def cleanups(self, report: Report) -> list[BranchCleanup]:
-        """Branches to delete, the current one first: those in use are kept, here and on the remote (reason in `report`)"""
+        """Branches to delete, the current one first: those in use are kept, here and on the remote (reason in `report`).
+        An upstream that several track goes with the last one, or stays with those kept.
+        """
         refs = self.checkout.snapshot.refs
         result = []
+        kept = set()
         for branch in refs.branches.values():
             cleanup = branch.cleanup
             blocker = self.blocker(branch.name) if cleanup else None
-            if blocker:
+            if cleanup and blocker:
                 report.problem(f"can't groom {branch.name}", blocker)
+                kept.add(cleanup.upstream)
 
             elif cleanup:
                 result.append(cleanup)
 
-        return sorted(result, key=lambda cleanup: cleanup.name != refs.head.branch)
+        result.sort(key=lambda cleanup: cleanup.name != refs.head.branch)
+        last = {cleanup.upstream: cleanup for cleanup in result if cleanup.upstream not in kept}
+        return [cleanup if last.get(cleanup.upstream) is cleanup else replace(cleanup, upstream=None) for cleanup in result]
 
     def run(self, report: Report):
         """Fetch, get on the default branch if the current one goes, pull it, then delete each groomable branch"""

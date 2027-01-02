@@ -539,6 +539,31 @@ def test_pull_with_untracked_files(cli, git):
     assert (repo.cwd / "TODO.md").read_text() == "mine\n"
 
 
+def test_pull_with_changes_in_submodule(cli, git):
+    repos = git.seeded_set("repo")
+    repo = repos.work
+    repo.run_git("-c", "protocol.file.allow=always", "submodule", "add", repos.remote_url, "sub")
+    repo.commit("Add sub")
+    repo.push()
+    repos.seed.run_git("pull", "--ff-only")
+    repos.seed.commit_file("other", "theirs", "Unrelated")
+    repos.seed.push()
+    repo.write_file("sub/tags", "generated")
+    cli.run("pull repo")
+    assert cli.succeeded
+    assert stdout_lines(cli) == ["main  ?1  pulled ↓1", " ? sub"]  # As `git status --short` shows it
+
+    repo.write_file("sub/README.md", "edited")
+    cli.run("pull repo")
+    assert cli.failed
+    assert stdout_lines(cli)[-1] == "can't pull: pending changes"
+
+    repo.run_git("config", "submodule.sub.ignore", "dirty")  # The user's choice, followed as `git status` and `git pull` do
+    cli.run("pull repo")
+    assert cli.succeeded
+    assert LocalWork.lost(repo.cwd) == ["1 uncommitted change"]  # Still there to lose, were the checkout removed
+
+
 def test_pull_refusals(cli, git, monkeypatch):
     repos = git.seeded_set("repo")
     repo = repos.work
