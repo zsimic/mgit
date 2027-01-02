@@ -243,7 +243,8 @@ class ProjectHealth:
         }
 
     def trend_json(self, periods: Periods) -> JsonObject:
-        return {"starts": [iso_date(start) for start in periods.starts], **{what: trend.counts for what, trend in self.trends.items()}}
+        releases = self.trends.get("releases")
+        return self.window.trend_json(periods) | ({"releases": releases.counts} if releases else {})
 
     def as_json(self) -> JsonObject:
         latest = self.releases[0] if self.releases else None
@@ -256,7 +257,7 @@ class ProjectHealth:
             "last_commit": iso_date(self.last_commit),
             "window": self.window_json(self.window, self.start),
             "before": self.window_json(self.before, self.before_start) if self.before else None,
-            "releases": self.recent_releases,
+            "release_count": self.recent_releases,
             "last_release": {"name": latest.name, "date": iso_date(latest.date)} if latest else None,
             "licenses": [{"file": one.file, "id": one.id} for one in self.licenses],
             "forge": self.forge_json(),

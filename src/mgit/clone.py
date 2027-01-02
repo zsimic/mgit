@@ -23,6 +23,7 @@ from mgit.config import (
     NoKnownValue,
     Placement,
     Repo,
+    UnnamedFolderError,
 )
 from mgit.git import CulpritError, Git, GitPrompted, GitRun, in_parallel, LOG, MgitError, short_path
 from mgit.model import Checkout, existing_folder, LocalWork, plural, target_folder
@@ -456,8 +457,9 @@ class Cloner:
         return next(iter(found), None)
 
     def linked(self, link: Link) -> CloneTarget:
-        """Where the repo of `link` goes. When it says where the repo ends, a rule matching only its start won't do"""
-        return self.placed(self.config.unaliased(link.segments), whole=link.is_whole)
+        """Where the repo of `link` goes. When it's clear where the repo ends, a rule matching only its start won't do"""
+        segments, whole = self.config.repo_segments(link)
+        return self.placed(segments, whole=whole)
 
     def placed(self, segments: list[str], checkouts: Iterable[Path] = (), whole=False) -> CloneTarget:
         """Where the rules place `segments`, see `MgitConfig.place()`. There under several spellings: an error listing them"""
@@ -836,6 +838,7 @@ class Verdict(enum.Enum):
     # user acts: mgit moves and removes nothing), `fixable` (`mgit upkeep fix-origin` does it), `ok`
     NO_ORIGIN = ("no origin", "no origin", "problem")
     NO_RULE = ("origin matches no rule", "origin matches no rule", "problem")
+    UNNAMED_FOLDER = ("rule needs a folder", "rule needs a folder", "problem")  # That `[folders]` doesn't name
     NOT_PLACEABLE = ("not placeable", "not placeable", "problem")
     MISPLACED = ("misplaced", "misplaced", "manual")
     DUPLICATE = ("duplicate", "duplicates", "manual")
@@ -1025,7 +1028,8 @@ class FolderAudit:
             return entry
 
         renamed = None
-        if not (matching := self.config.matching(segments, whole=True)):
+        matching = self.config.matching(segments, whole=True)
+        if not matching and not self.config.matching(segments, whole=True, rules=self.config.unused_rules):
             self._step(path, "checking for a rename")
             answers, same = self._renamed(path, segments, url)
             if len(same) != 1:
@@ -1047,8 +1051,13 @@ class FolderAudit:
             placement = self.config.place(segments, whole=True)
 
         except MgitError as e:
-            entry = AuditEntry(path, Verdict.NOT_PLACEABLE, str(e), checkout=True)
-            entry.failure = e if isinstance(e, NoKnownValue) and e.failed else None
+            if isinstance(e, UnnamedFolderError):
+                entry = AuditEntry(path, Verdict.UNNAMED_FOLDER, e.needed, checkout=True)
+
+            else:
+                entry = AuditEntry(path, Verdict.NOT_PLACEABLE, str(e), checkout=True)
+                entry.failure = e if isinstance(e, NoKnownValue) and e.failed else None
+
             entry.repo = Repo(segments[0], segments[1:])
             entry.url = self.config.host(entry.repo.host).fetch_url(entry.repo)
             return entry

@@ -23,9 +23,9 @@ adds what only a list can have: two repos going to the same folder, or one insid
 checkout already there is `CloneTarget`'s to see, for one link too: `ha` then `ha/core`, with
 `~/ws/{name}` and `~/ws/ha/{name}`, used to put a checkout inside the other.
 
-The same repo twice is fine, cloned once: a code search gives a link per file. Beware of
-[GitLab subgroups](./todo.md#pasted-links-can-lose-the-project-name): with a rule too short for them,
-plain web links to several repos are taken for the same one (not clone URLs).
+The same repo twice is fine, cloned once: a code search gives a link per file. Beware of subgroups on
+[a GitLab other than gitlab.com](./todo.md#know-where-a-repo-ends-on-other-hosts): with a rule too short
+for them, plain web links to several repos are taken for the same one (not clone URLs).
 
 ## Side by side
 

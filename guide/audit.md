@@ -23,6 +23,7 @@ possible forks or copies and doesn't affect the exit code.
 | --- | --- |
 | `no origin` | There's no remote named `origin` |
 | `origin matches no rule` | No rule covers its host and full repo path (GitLab subgroups need [their own rule](config.md#more-hosts)) |
+| `rule needs a folder` | A [shared rule](rules.md#share-rules-with-a-team) covers it, once you say which folder to use |
 | `not placeable` | Two rules tie, or the command of a [placeholder](rules.md#folders-not-in-the-link) has no answer |
 | `misplaced` | Your rules put this repo in another folder |
 | `duplicate` | Another checkout has the same repo |

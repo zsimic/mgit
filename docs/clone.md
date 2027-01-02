@@ -37,18 +37,25 @@ prefix. Add new link forms to `LINKS` in `tests/test_clone.py`.
 Anything can be pasted: check `is_too_long()` before looking on disk for a path that was given, and show
 it `clipped()` in errors. In a link, only the owner and the repo's name have to fit on disk.
 
-`MgitConfig.place()` matches a **prefix** so file and PR links work. A link needs a dotted
-host and a repo path. `CloneTarget._inspect()` compares the **whole** existing origin via
-`origin_repo()`. A taken destination without a matching origin blocks cloning.
+A link needs a dotted host and a repo path. `CloneTarget._inspect()` compares the **whole** existing
+origin via `origin_repo()`. A taken destination without a matching origin blocks cloning.
+
+### Where the repo ends
 
 An `origin` or a short name gives the **whole** repo path, so pass `whole=True` to `place()`: a
 rule matching only its start would name another repo. `fix-origin` once proposed `group/sub` for a
-GitLab checkout of `group/sub/repo`.
+GitLab checkout of `group/sub/repo`. For a link, `MgitConfig.repo_segments()` tells, from:
 
-Some links give the whole path too, `Link.is_whole` tells: those with a `.git`, over SSH, or going past
-the repo with `/-/`. Not a `.git` after `/tree/`, `/blob/`...: that's a folder in the repo (libgit2 has
-`tests/resources/testrepo.git`), and GitLab lets no project have these names. Other links
-[can still name another repo](./todo.md).
+- **The link itself** (`Link.is_whole`): with a `.git`, over SSH, or going past the repo with `/-/`. Not
+  a `.git` after `/tree/`, `/blob/`...: that's a folder in the repo (libgit2 has
+  `tests/resources/testrepo.git`).
+- **Its host**, once [unaliased](./config.md#hosts) (`RepoPaths`). On github.com, a repo is always
+  `owner/name`. On gitlab.com, it's the whole path: a page has a `/-/`. Old links don't, so stop at
+  `/tree/`, `/blob/`..., names that [no project can have](https://docs.gitlab.com/user/reserved_names/).
+  Others, like `/issues/3`, can be a repo's path: no rule matches them, rather than a guess.
+
+On other hosts nothing tells, and `place()` matches a **prefix**: such a link
+[can name another repo](./todo.md#know-where-a-repo-ends-on-other-hosts).
 
 ## Case
 

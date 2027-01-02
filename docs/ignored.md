@@ -1,9 +1,9 @@
 # Ignored
 
 `Ignored` in `src/mgit/ignored.py` joins Git's path lists to rules, then derives optional
-[review hints](../guide/ignored.md). Workspace text shows hints only. JSON keeps every entry
-and hint per checkout. Hint names feed the public `kind` strings. Hints alone leave exit status
-zero.
+[review hints](../guide/ignored.md). Workspace text shows hints only. JSON keeps every entry and hint
+per checkout, in the same `checkouts` list for a single one. Hint names feed the public `kind` strings.
+Hints alone leave exit status zero.
 
 ## What Git reports
 

@@ -13,7 +13,7 @@ from itertools import groupby, islice
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
-from mgit.config import is_too_long, MgitConfig
+from mgit.config import former_config, is_too_long, MgitConfig
 from mgit.git import CulpritError, Git, GitPrompted, in_parallel, LOG, MgitError, short_path
 from mgit.repo_arg import clipped
 
@@ -1241,7 +1241,11 @@ class Workspace:
         children = sorted(path.iterdir(), key=lambda x: x.name)
         direct = [child for child in children if not child.name.startswith(".") and Checkout.is_checkout(child)]
         try:
-            laid_out = MgitConfig.load_if_any().layout_checkouts(path)
+            config = MgitConfig.load_if_any()
+            if config.former:  # Else, checkouts that were shown until then would be missing, without a word
+                LOG.warning("%s", former_config(config.former))
+
+            laid_out = config.layout_checkouts(path)
 
         except MgitError as e:
             if not direct:
@@ -1529,7 +1533,7 @@ class GroomPlan(ABC):
         if cleanups and cleanups[0].name == refs.head.branch:
             blocker = self.blocker(default)
             if blocker:
-                report.problem(f"can't check out {default}", blocker)
+                report.problem(f"can't switch to {default}", blocker)
                 return
 
             if not self.switch(default, report):
@@ -1550,7 +1554,7 @@ class GroomRun(GroomPlan):
     """`mgit groom`: each step is carried out"""
 
     def switch(self, default: str, report: Report) -> bool:
-        if report.failed(f"can't check out {default}", self.checkout.checkout(default)):
+        if report.failed(f"can't switch to {default}", self.checkout.checkout(default)):
             return False
 
         if not self.checkout.safe_pull(report, switched_to=default):  # Local commits on the default branch stop it here

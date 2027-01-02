@@ -318,17 +318,24 @@ def test_trend(cli, git):
 
     cli.run("r c --since 120d --trend --agents --json ./work")
     found = json.loads(cli.logged.stdout)
-    assert found["trend"] == [1, 0, 0, 0, 0, 0, 0, 16, 0, 1, 1, 2]
-    assert found["people"][1]["trend"] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
-    assert found["agent_trend"] == found["agents"][0]["trend"] == [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
-    assert sum(found["bot_trend"]) == 1
-    assert len(found["trend_starts"]) == 12
-    assert found["trend_starts"][0] == found["since"]
+    by_claude = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
+    starts = found["trend"].pop("starts")
+    assert found["trend"] == {
+        "commits": [1, 0, 0, 0, 0, 0, 0, 16, 0, 1, 1, 2],
+        "people": [1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1],
+        "bots": [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        "agents": by_claude,
+    }
+    robin_json, jane_json = found["people"]
+    assert robin_json["trend"]["agents"] == found["agents"][0]["trend"]["commits"] == by_claude
+    assert jane_json["trend"]["commits"] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
+    assert len(starts) == 12
+    assert starts[0] == found["since"]
 
     cli.run("r c --trend --json ./work")  # All of it: from the first commit
     found = json.loads(cli.logged.stdout)
-    assert found["trend_starts"][0] == found["first_commit"]
-    assert sum(found["trend"]) == found["commits"]
+    assert found["trend"]["starts"][0] == found["first_commit"]
+    assert sum(found["trend"]["commits"]) == found["commits"]
     cli.run("r c --json ./work")
     assert "trend" not in cli.logged.stdout
 
@@ -501,7 +508,7 @@ def test_contributors_json(cli, git):
 
     dates = [found.pop("as_of"), found.pop("first_commit"), people[0]["last_commit"]]
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", date) for date in dates)
-    assert found == {"since": None, "shallow": False, "commits": 9, "bot_commits": 1, "wrote_half": 1}
+    assert found == {"repo": "github.com/acme/project", "since": None, "shallow": False, "commits": 9, "bot_commits": 1, "wrote_half": 1}
 
     git.init("empty", include_readme=False)
     cli.run("r c --json ./empty")

@@ -60,7 +60,8 @@ On a [folder of checkouts](workspaces.md), mgit shows just the hints.
 
 ## For other tools
 
-`--json` includes every ignored entry and hint. To list repos missing a rule, use `jq`.
+`--json` includes every ignored entry and hint, by checkout, even if there's only one. To list repos
+missing a rule, use `jq`.
 
 ```console
 $ mgit r i --json ~/src | jq -r '.checkouts[] | select(any(.hints[]?; .kind == "missing")) | .name'

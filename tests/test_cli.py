@@ -640,7 +640,7 @@ def test_main(cli, git):
     # Cleanup verdicts are computed only for the snapshot shown, after the checkout
     cli.run("-vv m repo")
     assert cli.succeeded
-    assert stdout_lines(cli) == ["main (+2†)  checked out main"]
+    assert stdout_lines(cli) == ["main (+2†)  switched to main"]
     assert repo.current_branch == "main"
     assert sum("--merged=" in call for call in git_calls(cli)) == 1
 

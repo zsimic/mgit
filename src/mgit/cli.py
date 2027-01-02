@@ -42,7 +42,7 @@ from mgit.people import Bots, Contributors, iso_date, Periods, Since
 from mgit.repo_arg import clipped, Link, LocalPath, RepoArg
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Iterable
     from contextlib import AbstractContextManager
 
     from rich.console import Console, RenderableType
@@ -312,7 +312,7 @@ class PullCommand(FolderTargetCommand):
 
 
 class MainCommand(FolderTargetCommand):
-    """Check out the default branch, whatever its name (`main`, `master`...)."""
+    """Switch to the default branch, whatever its name (`main`, `master`...)."""
 
     short_name = "m"
     single_only = True
@@ -323,8 +323,8 @@ class MainCommand(FolderTargetCommand):
         if refs.head.branch == default:
             report.note("already on default branch")
 
-        elif not report.failed(f"can't check out {default}", checkout.checkout(default)):
-            report.note(f"checked out {default}")
+        elif not report.failed(f"can't switch to {default}", checkout.checkout(default)):
+            report.note(f"switched to {default}")
 
 
 class BranchesCommand(FolderTargetCommand):
@@ -760,7 +760,13 @@ class ReportCommand(CommandGroup, ABC):
                 found.count_trends(Periods.even(first, end))
 
             if self.as_json:
-                about = {"since": iso_date(start), "as_of": iso_date(snapshot.as_of), "shallow": snapshot.is_shallow}
+                repo = config.checkout_repo(checkout.path)
+                about: JsonObject = {
+                    "repo": str(repo) if repo else None,
+                    "since": iso_date(start),
+                    "as_of": iso_date(snapshot.as_of),
+                    "shallow": snapshot.is_shallow,
+                }
                 print(json.dumps(about | found.as_json(self.emails), indent=2))  # Plain, ASCII: control characters escaped
                 return True
 
@@ -844,10 +850,16 @@ class ReportCommand(CommandGroup, ABC):
         def from_namespace(cls, namespace: argparse.Namespace) -> ReportCommand.IgnoredCommand:
             return cls(namespace)
 
+        @staticmethod
+        def print_json(found: Iterable[tuple[str, JsonObject]]):
+            """What was `found` in each checkout, by name. The same for one as for a folder of them: a script needn't know which"""
+            checkouts = [{"name": name} | what for name, what in found]
+            print(json.dumps({"checkouts": checkouts}, indent=2))  # Plain, ASCII: control characters escaped
+
         def run_single(self, console: Console, checkout: Checkout) -> bool:
             ignored = Ignored(checkout)
             if self.as_json:
-                print(json.dumps(ignored.as_json(), indent=2))  # Plain, ASCII: control characters escaped
+                self.print_json([(checkout.name, ignored.as_json())])
 
             else:
                 console.print(render.IgnoredReport(ignored).parts())
@@ -869,8 +881,7 @@ class ReportCommand(CommandGroup, ABC):
 
             found = [(name, results[index]) for index, name in enumerate(names)]
             if self.as_json:
-                checkouts = [{"name": name} | ({"error": r.message} if isinstance(r, MgitError) else r[1]) for name, r in found]
-                print(json.dumps({"checkouts": checkouts}, indent=2))
+                self.print_json((name, {"error": r.message} if isinstance(r, MgitError) else r[1]) for name, r in found)
 
             else:
                 console.print(render.IgnoredReport.overview([(name, r if isinstance(r, MgitError) else r[0]) for name, r in found]))

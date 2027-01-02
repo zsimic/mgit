@@ -95,6 +95,7 @@ extend-enable = [  # Off by default
 
 [tool.rumdl.per-file-ignores]
 "guide/index.md" = ["MD041"]  # Starts with the `<div>` its title is in
+"guide/changelog.md" = ["MD080"]  # `### Added` and such for each version, no link goes to them
 
 [tool.rumdl.MD007]
 indent = 4  # What the guide's renderer needs, 2 would show a flat list

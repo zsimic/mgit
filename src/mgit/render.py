@@ -1685,7 +1685,8 @@ def problem(error: MgitError) -> RenderableType:
 
     header = Text().append_text(before).append(short_path(error.path), style=Style.config_file).append(after)
     docs = Text().append("More in ", style=Style.note).append(error.docs, style=f"{Style.link} link {error.docs}")
-    return Group(header, Text(), IniText(error.starter), Text(), docs)
+    note = [Text(error.note, style=Style.severities["manual"])] if isinstance(error, NoConfigError) and error.note else []
+    return Group(header, Text(), IniText(error.starter), Text(), docs, *note)
 
 
 def unused_rules(config: MgitConfig) -> list[Text]:
@@ -1743,6 +1744,9 @@ def unplaced_details(entry: AuditEntry) -> Group:
     rows = [("checkout", checkout_text(entry))]
     if entry.verdict.name == "NOT_PLACEABLE" and entry.detail:
         rows.append(("reason", Text(entry.detail.removeprefix(f"{entry.repo}: "))))
+
+    elif entry.verdict.name == "UNNAMED_FOLDER" and entry.detail:
+        rows.append(("needs", Text(entry.detail)))
 
     rows.extend(("same refs" if not i else "", Text(repr(repo))) for i, repo in enumerate(entry.lookalikes))
     return Group(*lines, *detail_lines(rows))

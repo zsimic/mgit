@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 CONFIG_DOCS = "https://zsimic.github.io/mgit/config/"  # The user guide's page, from guide/config.md
 FOLDERS_DOCS = "https://zsimic.github.io/mgit/rules/#share-rules-with-a-team"  # From guide/rules.md
+CHANGELOG = "https://zsimic.github.io/mgit/changelog/"
 BUILTIN_ALIASES = {  # Well-known other names of public hosts, on top of the config's, see docs/config.md#hosts
     "github.com": ["sourcegraph.com/github.com", "sourcegraph.com/r/github.com"],
     "gitlab.com": ["sourcegraph.com/gitlab.com", "sourcegraph.com/r/gitlab.com"],
@@ -63,16 +64,23 @@ def starter_config(host: str) -> str:
     return f"[clone]\n{clipped(host, 100)}/{{owner}}/{{name}} = ~/src/{{owner}}/{{name}}"
 
 
+def former_config(path: Path) -> str:
+    """What to say of a config file that mgit 2 read, for those who upgrade"""
+    return f"{short_path(path)} is from mgit 2, and not read anymore: see {CHANGELOG} to rewrite it as `mgit.ini`"
+
+
 class NoConfigError(MgitError):
     """No config file at `path`: the message suggests a first rule to paste (`starter`), `render.problem()` colors it"""
 
     docs = CONFIG_DOCS
 
-    def __init__(self, path: Path, starter: str):
+    def __init__(self, path: Path, starter: str, former: Path | None = None):
         self.path = path
         self.starter = starter
+        self.note = former_config(former) if former else None
         example = "\n".join(f"  {line}" for line in starter.splitlines())
-        super().__init__(f"No config file {short_path(path)}: it says where repos go, for example:\n\n{example}\n\nMore in {self.docs}")
+        end = f"More in {self.docs}" + (f"\n{self.note}" if self.note else "")
+        super().__init__(f"No config file {short_path(path)}: it says where repos go, for example:\n\n{example}\n\n{end}")
 
 
 class UnnamedFolderError(MgitError):
@@ -85,8 +93,8 @@ class UnnamedFolderError(MgitError):
         self.rules_file = rule.line.path.name
         self.path = path
         self.starter = f"[folders]\n{rule.unnamed} = ~/{rule.unnamed}"
-        needed = f"`{rule.unnamed} = <folder>` under [folders], in {short_path(path)}"
-        super().__init__(f"No folder for {repo}: {self.rules_file} has a rule for it, that needs {needed}")
+        self.needed = f"`{rule.unnamed} = <folder>` under [folders], in {short_path(path)}"
+        super().__init__(f"No folder for {repo}: {self.rules_file} has a rule for it, that needs {self.needed}")
 
 
 class Repo:
@@ -106,16 +114,55 @@ class Repo:
         return hash(repr(self).casefold())
 
 
+class RepoPaths:
+    """Which paths are a repo's on a host, and where it ends in the path of a web page. By default mgit can't tell, only a clone
+    rule does, by matching the start of it: see docs/clone.md#where-the-repo-ends
+    """
+
+    def problem(self, _levels: int, /) -> str | None:
+        """Why no repo has a path of that many levels, if that's so"""
+        return None
+
+    def levels_in(self, _path: list[str], /) -> int | None:
+        """How many levels of `path`, a page's, are the repo's"""
+        return None
+
+
+class GitHubPaths(RepoPaths):
+    """Always `owner/name`, its pages come after"""
+
+    def problem(self, levels: int, /) -> str | None:
+        return None if levels == 2 else "a repo on github.com is `owner/name`"
+
+    def levels_in(self, _path: list[str], /) -> int | None:
+        return 2
+
+
+class GitLabPaths(RepoPaths):
+    """A project can be in groups of groups, its pages come after a `/-/`. They didn't in old links: those to files are told by
+    names that no project can have. Others aren't (`/issues/3`), and are taken for a repo that no rule matches.
+    """
+
+    def problem(self, levels: int, /) -> str | None:
+        return None if levels >= 2 else "a repo on gitlab.com is `group/name`, or deeper"
+
+    def levels_in(self, path: list[str], /) -> int | None:
+        return next((i for i, name in enumerate(path) if i >= 2 and name in Link.file_views), len(path))
+
+
 class Host:
     """A host repos are cloned from, the other names it goes by (a web UI host, a code search prefix), and the URLs a
     checkout's `origin` should use: its lines in `[aliases]`, `[fetch]` and `[push]`, see docs/config.md#hosts
     """
+
+    known_paths: ClassVar[dict[str, RepoPaths]] = {"github.com": GitHubPaths(), "gitlab.com": GitLabPaths()}
 
     default_fetch = "https://{host}/{path}.git"
 
     def __init__(self, name: str):
         self.name = name
         self.aliases: list[list[str]] = []  # Each as segments, `search.example.com/r/git.example.com` -> 3 segments
+        self.paths = self.known_paths.get(name.lower()) or RepoPaths()
         self.fetch = self.default_fetch
         self.push: str | None = None  # `None`: push isn't checked, git pushes where it does (`pushInsteadOf`, `pushurl`, the fetch URL)
 
@@ -613,7 +660,7 @@ class ConfigFile:
         "commands": "group = ~/bin/repo-group {url}",
         "bots": "release-*",
     }
-    re_comment = re.compile(r"(^|\s)#.*")
+    re_comment = re.compile(r"(^|\s)#.*|^\s*;.*")  # `;` only for a whole line: it can be part of a command
     host_sections = ("aliases", "fetch", "push")  # A host on the left: its case doesn't matter
 
     def __init__(self, path: Path, text: str):
@@ -637,6 +684,9 @@ class ConfigFile:
     @classmethod
     def read(cls, path: Path) -> ConfigFile | None:
         """The file at `path`, `None` when it's not there, anything wrong in it an error"""
+        if path.suffix == ".toml" and path.exists():  # Named by `$MGIT_CONFIG`
+            raise MgitError(former_config(path))
+
         try:
             return cls(path, path.read_text(encoding="utf-8"))
 
@@ -690,6 +740,12 @@ class ConfigFiles:
         folder = Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser() / "mgit"
         main = folder / "mgit.ini"
         return cls(main, sorted(p for p in folder.glob("*.ini") if p != main and p.is_file() and not p.name.startswith(".")))
+
+    @property
+    def former(self) -> Path | None:
+        """The `mgit.toml` that mgit 2 read, when there's no `mgit.ini` yet: its rules are missed, without a word of it"""
+        path = self.main.parent / "mgit.toml"
+        return path if path.is_file() and not self.main.exists() else None
 
     @cached_property
     def files(self) -> list[ConfigFile]:
@@ -772,6 +828,7 @@ class MgitConfig:
 
     def __init__(self, config: ConfigFiles):
         self.path = config.main
+        self.former = config.former
         self.files = [file.path for file in config.files]
         self.hosts = Host.from_config(config)
         claimed = {tuple(alias) for host in self.hosts.values() for alias in host.aliases}
@@ -797,6 +854,9 @@ class MgitConfig:
             if (segments := self.unaliased(rule.segments)) != rule.segments:  # Links lose their alias first: it would match none
                 raise line.problem(f"starts with an alias, of {segments[0]}: use that one")
 
+            if problem := self.host(segments[0]).paths.problem(len(segments) - 1):
+                raise line.problem(problem)
+
             self.rules.append(rule)
 
         self.bots = [re.compile(".*".join(map(re.escape, line.text.split("*"))), re.IGNORECASE) for line in config.lines("bots")]
@@ -809,9 +869,9 @@ class MgitConfig:
         """
         config = cls.load_if_any()
         if not config.rules and config.path not in config.files:
-            segments = config.unaliased(link.segments) if link else ["github.com"]  # Rules are for hosts, not for their aliases
-            if not config.matching(segments, rules=config.unused_rules):  # Else `place()` says what that rule needs
-                raise NoConfigError(config.path, starter_config(segments[0]))
+            segments, whole = config.repo_segments(link) if link else (["github.com"], False)
+            if not config.matching(segments, whole, config.unused_rules):  # Else `place()` says what that rule needs
+                raise NoConfigError(config.path, starter_config(segments[0]), config.former)
 
         return config
 
@@ -830,6 +890,22 @@ class MgitConfig:
                     best = (len(alias), host.name)
 
         return segments if best is None else [best[1], *segments[best[0] :]]
+
+    def repo_segments(self, link: Link) -> tuple[list[str], bool]:
+        """What to `place()` for `link`: its host, not an alias, and its path, and whether that's all of the repo's (`whole`): the
+        link itself or its host can tell where the repo ends. An error when no repo of that host can have that path.
+        """
+        host, *path = self.unaliased(link.segments)
+        paths = self.host(host).paths
+        whole = link.is_whole
+        if not whole and (levels := paths.levels_in(path)) is not None:
+            path = path[:levels]
+            whole = True
+
+        if whole and (problem := paths.problem(len(path))):
+            raise link.invalid(problem)
+
+        return [host, *path], whole
 
     def matching(self, segments: list[str], whole=False, rules: list[CloneRule] | None = None) -> list[CloneRule]:
         """Rules (`rules`: among those) matching `segments`, the most specific first. `whole`: they're a repo's and nothing more

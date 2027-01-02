@@ -103,8 +103,11 @@ LINKS = {  # Each form of link a forge (or code search) shows, and the repo it p
         "git+https://github.com/psf/requests@feature/x",
         "https://github.com/psf/requests.git/info/refs",
         "https://github.com/psf/requests/tree/main/tests/testrepo.git",  # A folder of the repo, not a repo
+        "https://sourcegraph.com/github.com/psf/requests",
     ],
     "gitlab.com/group/repo": [
+        "https://gitlab.com/group/repo",
+        "https://gitlab.com/group/repo/tree/main/docs",  # Old links have no `/-/`
         "https://gitlab.com/group/repo/-/blob/main/x.py",
         "https://gitlab.com/group/repo/-/merge_requests/3",
         "git@gitlab.com:group/repo.git",
@@ -250,26 +253,43 @@ def test_link_forms(cli, config):
     assert "No rule in " in cli.logged.stderr
     assert " matches github.com/b/c" in cli.logged.stderr
 
+    # GitLab has groups in groups: with a rule for each depth, none takes a page of a repo for a deeper one
+    depths = ("{a}/{name}", "{a}/{b}/{name}", "{a}/{b}/{c}/{name}")
+    config.write_text("\n".join(["[clone]", *(f"gitlab.com/{depth} = ~/lab/{depth}" for depth in depths)]))
+    for repo in ("group/repo", "group/sub/repo", "group/sub/deeper/repo"):
+        for page in ("", "/", ".git", "/-/issues/3", "/blob/main/x.py"):
+            assert shown(cli, f"https://gitlab.com/{repo}{page}")["repo"] == f"gitlab.com/{repo}"
+
 
 @pytest.mark.usefixtures("config")
 def test_link_past_a_rule(cli, monkeypatch):
     """A link telling where its repo ends is never taken for the repo that a shorter rule sees at its start"""
     links = [
         "https://gitlab.com/group/sub/a.git",
-        "https://github.com/group/sub/a.git",
         "git@gitlab.com:group/sub/a",
         "ssh://git@gitlab.com/group/sub/a",
         "https://gitlab.com/group/sub/a/-/issues/3",
+        "https://gitlab.com/group/sub/a",  # On that host, a page of `group/sub` would have a `/-/`
     ]
     for link in links:
         cli.run("clone", "-n", link)
         assert cli.failed
         assert not cli.logged.stdout
-        assert f" matches git{'hub' if 'github' in link else 'lab'}.com/group/sub/a\n" in cli.logged.stderr
+        assert " matches gitlab.com/group/sub/a\n" in cli.logged.stderr
 
     run_list(cli, monkeypatch, links=links)
-    assert "lines 1, 3, 4, 5: No rule in " in cli.logged.stderr
-    assert "\n2 problems, nothing cloned\n" in cli.logged.stderr
+    assert "lines 1, 2, 3, 4, 5: No rule in " in cli.logged.stderr
+    assert "\n1 problem, nothing cloned\n" in cli.logged.stderr
+
+    for link, problem in (
+        ("https://github.com/group/sub/a.git", "a repo on github.com is `owner/name`"),
+        ("git@github.com:a.git", "a repo on github.com is `owner/name`"),
+        ("https://github.com/psf", "a repo on github.com is `owner/name`"),
+        ("https://gitlab.com/group", "a repo on gitlab.com is `group/name`, or deeper"),
+    ):
+        cli.run("clone", "-n", link)
+        assert cli.failed
+        assert cli.logged.stderr == f"Not a repo: '{link}', {problem}\n"
 
 
 @pytest.mark.usefixtures("config")
@@ -374,7 +394,34 @@ def test_config_files(cli, monkeypatch):
     assert "team.ini" not in cli.logged.stdout
 
 
-def test_named_folders(cli, monkeypatch):
+def test_former_config(cli, git, monkeypatch):
+    """Someone upgrading from mgit 2 is told that their `mgit.toml` isn't read, until they have an `mgit.ini`"""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(Path.cwd()))
+    git.init("src/one")
+    git.init("src/me/two")
+    former = Path.cwd() / "mgit/mgit.toml"
+    former.parent.mkdir()
+    former.write_text('[clone]\n"~/src/{owner}/{name}" = "github.com/{owner}/{name}"\n')
+    told = f"{short_path(former)} is from mgit 2, and not read anymore"
+    cli.run("src")  # Works without a config, but doesn't find `me/two`
+    assert cli.succeeded
+    assert cli.logged.stderr.startswith(f"WARNING {told}")
+    cli.run("config")
+    assert cli.failed
+    assert "No config file " in cli.logged.stderr
+    assert told in cli.logged.stderr
+
+    monkeypatch.setenv("MGIT_CONFIG", str(former))
+    cli.run("info", "github.com/me/two")
+    assert cli.logged.stderr.startswith(told)
+    monkeypatch.delenv("MGIT_CONFIG")
+    former.with_suffix(".ini").write_text(f"[clone]\ngithub.com/{{owner}}/{{name}} = {Path.cwd()}/src/{{owner}}/{{name}}\n")
+    cli.run("src")
+    assert "me/two" in cli.logged.stdout
+    assert not cli.logged.stderr
+
+
+def test_named_folders(cli, git, monkeypatch):
     """Rules shared by a team, each one says where their repos go: until then, these rules aren't used"""
     root = Path.cwd()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
@@ -399,6 +446,16 @@ def test_named_folders(cli, monkeypatch):
     cli.run("config")
     assert cli.succeeded
     assert cli.logged.stdout.endswith("\n\n2 rules in team.ini not used: no `work` in [folders]\n")
+
+    # A checkout of such a repo isn't one that no rule knows, nor "safe to remove"
+    git.init("src/acme/dev-kit").remote("add", "origin", "https://git.example.com/acme/dev-kit.git")
+    needed = f"`work = <folder>` under [folders], in {short_path(main)}"
+    cli.run("upkeep", "audit-clones", "--list", "src")
+    assert cli.failed
+    assert f"acme/dev-kit  rule needs a folder {needed}\n" in cli.logged.stdout
+    cli.run("info", "./src/acme/dev-kit")
+    assert cli.failed
+    assert cli.logged.stdout.endswith(f"/src/acme/dev-kit  rule needs a folder\n  needs     {needed}\n")
 
     # One's own rule does without the team's, its aliases still apply
     main.write_text(f"[clone]\ngit.example.com/{{owner}}/{{name}} = {root}/all/{{owner}}/{{name}}\n")
@@ -459,6 +516,8 @@ def test_info_errors(cli, config, monkeypatch):
         ("git@a.com:b/{x} = ~/a/{x}", "a repo is its host, then its path"),
         ("a.com/{x}.git = ~/a/{x}", "a repo is its host, then its path"),
         ("a.com = ~/a", "a repo is its host, then its path"),
+        ("github.com/{x} = ~/a/{x}", "mgit.ini:2: a repo on github.com is `owner/name`\n"),
+        ("sourcegraph.com/a.com/{x} = ~/a/{x}\n; github.com/x = ~/x\ngitlab.com/{x} = ~/b/{x}", "mgit.ini:4: a repo on gitlab.com is "),
         ("b.com/{x} = ~/b/{x}\n[aliases]\nb.com = a.com", "mgit.ini:2: starts with an alias, of a.com: use that one"),
         ('"a.com/{x}" = "~/a/{x}"', "no quotes nor brackets needed"),
         ("a.com/{x}", "expected something like `github.com/{owner}/{name} = ~/src/{owner}/{name}`"),

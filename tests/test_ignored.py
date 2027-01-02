@@ -91,7 +91,8 @@ def test_ignored(cli, work):
     assert cli.succeeded
     assert "git -C" in cli.logged.stderr
     assert " status" not in cli.logged.stderr  # It would walk into every ignored folder
-    report = json.loads(cli.logged.stdout)
+    (report,) = json.loads(cli.logged.stdout)["checkouts"]  # As for a folder of them
+    assert report["name"] == "work"
     assert report["ignored"][0].keys() == {"path", "rule"}
     assert by_rule(report["ignored"]) == {
         # Not `keep.log`, nor `logs/`: no rule is about it

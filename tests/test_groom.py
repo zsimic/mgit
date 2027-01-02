@@ -436,7 +436,7 @@ def test_groom_keeps_branch_used_by_another_worktree(cli, git, operation):
     assert stdout_lines(cli) == ["main (+1†)  pulled ↓-; deleted other †", kept]
 
     # From that worktree
-    reason = f"can't check out main: used by worktree at {short_path(work.cwd)}"
+    reason = f"can't switch to main: used by worktree at {short_path(work.cwd)}"
     if operation:
         reason = f"can't groom topic: {operation} in progress"
 

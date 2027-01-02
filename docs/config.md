@@ -14,6 +14,9 @@ class that its section describes: `CloneRule`, `NamedFolder`, `Host`, `Placehold
 - It looks like INI, but isn't read with `configparser`: that one takes an indented line for the rest of
   the value above, without a word, and doesn't tell the line of what it read.
 - TOML needs quotes around everything here, and forgetting them gives an error that doesn't say so.
+- mgit 2 read an `mgit.toml`. When it's there without an `mgit.ini`, `ConfigFiles.former` has
+  `NoConfigError` and `Workspace.scan()` say so: the latter works without rules, and would only find
+  fewer checkouts.
 
 ## Several files
 
@@ -41,7 +44,8 @@ to know about it.
 
 - **Not named, the rule isn't used**, when it's in another file than `mgit.ini` (`unused_rules`). In
   `mgit.ini` it's an error, more likely a typo. When only such a rule matches, `place()` raises
-  `UnnamedFolderError`, with the line to add.
+  `UnnamedFolderError`, with the line to add. An audit has its own verdict for that: these checkouts
+  aren't ones that no rule knows, "safe to remove".
 - **A shared file shouldn't name the folder itself.** Its rules can be more specific than those someone
   already has: their repos would go somewhere else from one day to the next.
 
@@ -58,7 +62,8 @@ same built-in Sourcegraph alias. Without a `[push]` URL, Git decides where to pu
 by literal character count and refuses a tie at the top. Comparing greedy and lazy captures
 detects ambiguous splits. Every pattern variable must be in the folder, but different patterns
 can still collide. [Clone](./clone.md) checks the destination. A pattern that no link could match is an
-error: a pasted URL, or one that starts with an alias.
+error: a pasted URL, one that starts with an alias, or `github.com/{name}`
+([no repo has such a path](./clone.md#where-the-repo-ends)).
 
 `Layout` walks only possible intermediate levels and stops at a checkout. It is shared by
 workspace discovery and audit. The former adds direct checkouts and filters hidden paths.

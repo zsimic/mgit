@@ -248,9 +248,8 @@ class CommitStats:
         trend = self.trend + other.trend if self.trend and other.trend else self.trend or other.trend
         return CommitStats(self.commits + other.commits, max(self.last_commit, other.last_commit), lines, trend)
 
-    def counted_json(self, prefix="") -> JsonObject:
-        """What was asked for (`--lines`, `--trend`)"""
-        return (self.lines.as_json(prefix) if self.lines else {}) | (self.trend.as_json(prefix) if self.trend else {})
+    def lines_json(self, prefix="") -> JsonObject:
+        return self.lines.as_json(prefix) if self.lines else {}
 
 
 @dataclass(frozen=True)
@@ -277,17 +276,17 @@ class AgentUse:
         return sorted(self.by_agent.items(), key=lambda item: (-item[1].commits, item[0]))
 
     def as_json(self, people: Counter[str] | None = None) -> JsonObject:
-        """`people`: how many use each"""
+        """`people`: how many use each. The trend of them all goes with the one of the commits they're part of"""
         agents: list[JsonObject] = []
         for name, signed in self.ranked:
             agent: JsonObject = {"name": name, "commits": signed.commits, "last_commit": iso_date(signed.last_commit)}
-            agent |= signed.counted_json()
+            agent |= signed.lines_json() | trend_json(commits=signed.trend)
             if people is not None:
                 agent["people"] = people[name]
 
             agents.append(agent)
 
-        return {"agent_commits": self.total.commits, **self.total.counted_json("agent_"), "agents": agents}
+        return {"agent_commits": self.total.commits, **self.total.lines_json("agent_"), "agents": agents}
 
 
 class Bots:
@@ -362,8 +361,11 @@ class Trend:
     def __add__(self, other: Trend) -> Trend:
         return Trend(tuple(a + b for a, b in zip_longest(self.counts, other.counts, fillvalue=0)))
 
-    def as_json(self, prefix="") -> JsonObject:
-        return {f"{prefix}trend": list(self.counts)}
+
+def trend_json(**counted: Trend | None) -> JsonObject:
+    """`{"trend": {"commits": [0, 2, ...]}}`, of what was `counted`: the same wherever there's a trend. Nothing without `--trend`"""
+    trends = {what: trend.counts for what, trend in counted.items() if trend}
+    return {"trend": trends} if trends else {}
 
 
 class LineCounter:
@@ -486,9 +488,7 @@ class Contributor:
         if self.lines:
             result |= self.lines.as_json()
 
-        if self.trend:
-            result |= self.trend.as_json()
-
+        result |= trend_json(commits=self.trend, agents=self.agents.total.trend if self.agents else None)
         if self.agents:
             result |= self.agents.as_json()
 
@@ -833,19 +833,21 @@ class Contributors:
 
         return found
 
+    def trend_json(self, periods: Periods) -> JsonObject:
+        """Once `count_trends()` ran: when each of the `periods` starts, and what there was in it"""
+        agents = self.agents.total.trend if self.agents else None
+        counted = {"commits": self.trend, "people": self.people_trend, "bots": self.bot_trend, "agents": agents}
+        starts = [iso_date(start) for start in periods.starts]
+        return {"starts": starts, **{what: trend.counts for what, trend in counted.items() if trend}}
+
     def as_json(self, with_emails=False) -> JsonObject:
         """For `--json`: everyone, bots included, nothing cut"""
         lines = self.lines.as_json() | self.bot_lines.as_json("bot_") if self.lines and self.bot_lines else {}
-        trends: JsonObject = {}
-        if self.periods and self.trend and self.bot_trend:
-            starts = [iso_date(start) for start in self.periods.starts]
-            trends = {"trend_starts": starts} | self.trend.as_json() | self.bot_trend.as_json("bot_")
-
         return {
             "commits": self.commits,
             "bot_commits": self.bot_commits,
             **lines,
-            **trends,
+            **({"trend": self.trend_json(self.periods)} if self.periods else {}),
             **(self.agents.as_json(self.agent_people) if self.agents else {}),
             "first_commit": iso_date(self.first_commit),
             "wrote_half": self.wrote_half,

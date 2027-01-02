@@ -203,7 +203,7 @@ def test_health_json(cli, api, github):
         "shallow": False,
         "window": {"commits": 3, "bot_commits": 1, "people_count": 2, "wrote_half": 1, "busiest_commits": 2},
         "before": {"commits": 3, "bot_commits": 0, "people_count": 1, "wrote_half": 1, "busiest_commits": 3},
-        "releases": 1,
+        "release_count": 1,
         "last_release": {"name": "v1.0"},
         "licenses": [{"file": "LICENSE", "id": "MIT"}],
         "forge": {"name": "acme/api", "archived": False, "stars": 1234, "has_issues": True, "issues": issues, "missing": None},
